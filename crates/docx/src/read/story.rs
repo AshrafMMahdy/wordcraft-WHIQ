@@ -835,6 +835,9 @@ impl Reader<'_> {
                 let rule = k.els().any(|v| v.attr("o:hr").is_some_and(|x| matches!(x, "t" | "true" | "1")));
                 if rule && let Some(o) = self.opaque(k, rels, "docx", true) {
                     pb.push_obj(o, props);
+                } else if let Some(o) = self.read_signature_line(sc, k, rels) {
+                    // A Word signature line stays signable (upstream).
+                    self.emit_obj(sc, pb, o, props);
                 } else {
                     // Every VML shape in it, and a `v:group`'s members (upstream #1662); one the
                     // reader can't show is kept as it is, as a drawing is (WHIQ item 30: an old
@@ -1860,6 +1863,23 @@ impl Reader<'_> {
         };
         if let InlineObject::Image { ole, .. } = &mut o {
             *ole = self.keep_embedded(obj, rels, &[]);
+        }
+        Some(o)
+    }
+
+    /// A Word signature line (Insert › Signature Line): a `w:pict` whose one VML picture carries
+    /// an `o:signatureline` (the suggested signer, title, e-mail and instructions). Shown as its
+    /// picture, and kept whole like an OLE object so saving writes the signature line back,
+    /// still signable in Word, not a plain picture. `None` for any other `w:pict`.
+    fn read_signature_line(&mut self, sc: &mut StoryCtx, pict: &El, rels: &Rels) -> Option<InlineObject> {
+        let mut drawings = pict.els().filter(|e| e.name.starts_with("v:") && e.local() != "shapetype");
+        let shape = drawings.next().filter(|s| s.name == "v:shape")?;
+        if drawings.next().is_some() || shape.child("o:signatureline").is_none() {
+            return None;
+        }
+        let mut o = self.read_vml_shape(sc, pict, shape, rels, None)?;
+        if let InlineObject::Image { ole, .. } = &mut o {
+            *ole = self.keep_embedded(pict, rels, &[]);
         }
         Some(o)
     }
