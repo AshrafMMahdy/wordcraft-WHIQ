@@ -541,3 +541,10 @@ the tables above: there is no `--max-result-bytes` / `max_bytes` any more, and a
 Tests: `tests/mcp-contract` (the answer rule pages 3,000 paragraphs, each answer within it; a part over the rule refused, the
 whole document to a file; wrong types refused), `crates/mcp/src/contract.rs` `arguments_are_forgiving` (what is still taken and
 what is refused).
+
+### Item 26, from DeckCraft's blind review (2026-11-28)
+
+The same faults looked for here: the warnings and the renamed files added after the answer rule, the status and every error are now
+held to the rules too (25 of a long list with its total and the file; the answer within 131,072 characters, cut by structure and
+saved whole).
+

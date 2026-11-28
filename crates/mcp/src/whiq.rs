@@ -395,6 +395,11 @@ pub fn error_result(e: &ToolError, warnings: &[String]) -> Value {
         body["warnings"] = json!(warnings);
         text.push_str(&format!("\nwarnings: {}", warnings.join("; ")));
     }
+    // (item 26, from DeckCraft's blind review: an error is held to the answer rule too — a message can echo what was sent)
+    let body = crate::answer_cap::cap(crate::answer_cap::listed(body, "error", None), "error", None, "");
+    if body.get("result_truncated").is_some() || body.get("warnings_total").is_some() {
+        text = serde_json::to_string(&body).unwrap_or_default();
+    }
     json!({"content": [{"type": "text", "text": text}], "isError": true, "structuredContent": body})
 }
 
@@ -412,7 +417,16 @@ pub fn json_result(v: Value, warnings: &[String]) -> Value {
     if !warnings.is_empty() {
         obj.insert("warnings".into(), json!(warnings));
     }
-    let v = Value::Object(obj);
+    // (item 26, from DeckCraft's blind review: what is added after the rules — the warnings, the renamed files — is held to them too:
+    // 25 of a long list with its total and the file, and the whole answer within the rule)
+    for k in ["warnings", "previous_files_renamed"] {
+        if obj.get(k).and_then(Value::as_array).is_some_and(|a| a.len() > crate::answer_cap::LISTED)
+            && let Value::Object(cut) = crate::answer_cap::listed(json!({ k: obj.remove(k).unwrap_or(Value::Null) }), "answer", None)
+        {
+            obj.extend(cut);
+        }
+    }
+    let v = crate::answer_cap::cap(Value::Object(obj), "answer", None, "");
     // (item 26: the text is the compact JSON, the size the answer rule measures; the pretty form was larger than the rule allowed)
     json!({"content": [{"type": "text", "text": serde_json::to_string(&v).unwrap_or_default()}], "isError": false, "structuredContent": v})
 }
