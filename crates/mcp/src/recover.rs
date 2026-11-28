@@ -44,6 +44,7 @@ impl Snapshot {
     pub fn stem(&self) -> String {
         let from_path = self.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned());
         let raw = from_path.or_else(|| self.file_name.clone()).unwrap_or_else(|| "untitled".into());
+        // AGREED LIMIT (owner, 2026-11-28): 80 characters — a recovered file's name keeps the first 80 of the document's (other characters as `_`) — why: item 26 rule 6, "Necessary limits - agreed" — necessary because the name with its stamp must fit a file name on every system (the path is in the answer).
         let clean: String = raw.chars().map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ' | '.') { c } else { '_' }).take(80).collect();
         if clean.trim().is_empty() { "untitled".into() } else { clean.trim().to_string() }
     }
@@ -96,7 +97,8 @@ pub fn scan(dir: &Path) -> Vec<Value> {
         })
         .collect();
     found.sort_by_key(|x| std::cmp::Reverse(x.0));
-    found.into_iter().take(50).map(|(_, v)| v).collect()
+    // (item 26: every recovered file is reported, newest first; past the newest 50 they were left out without a word)
+    found.into_iter().map(|(_, v)| v).collect()
 }
 
 /// Where recovered documents go: the write root, else the document's folder, else the working
@@ -150,7 +152,8 @@ fn save_recovery(snap: &Snapshot, dir: &Path, reason: &str, checkpoint: bool) ->
             let base = format!("{}.recovered-{}", snap.stem(), stamp());
             let mut path = dir.join(format!("{base}.{ext}"));
             let mut n = 2;
-            while path.exists() && n < 1000 {
+            // (item 26: no count — after 999 clashes the last name was replaced)
+            while path.exists() {
                 path = dir.join(format!("{base}-{n}.{ext}"));
                 n += 1;
             }

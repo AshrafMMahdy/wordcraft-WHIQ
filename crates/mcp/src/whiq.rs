@@ -12,6 +12,7 @@
 //!   `render_page` with a DPI, a page range and markup, `export_pdf`, `close_document`.
 
 use serde_json::{Map, Value, json};
+use std::path::Path;
 use wordcraft_engine::file_access::{Overwrite, with_overwrite};
 
 use crate::backend::Backend;
@@ -21,8 +22,6 @@ use crate::tools::{self, ToolResult};
 /// Limits a call works within (set from `wordcraft-cli mcp` flags).
 #[derive(Clone, Debug)]
 pub struct Limits {
-    /// Largest JSON result before it is trimmed.
-    pub max_result_bytes: usize,
     /// Largest total of PNG data (base64) one `render_page` call returns.
     pub max_image_bytes: usize,
     /// Hidden test tools (`__sleep`, `__panic`) are available (`WORDCRAFT_MCP_TEST_HOOKS=1`).
@@ -37,7 +36,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { max_result_bytes: 100_000, max_image_bytes: 16 * 1024 * 1024, test_hooks: false, max_memory_bytes: None, keep_old: true }
+        Limits { max_image_bytes: 16 * 1024 * 1024, test_hooks: false, max_memory_bytes: None, keep_old: true }
     }
 }
 
@@ -127,9 +126,13 @@ fn common_props(name: &str) -> Vec<(&'static str, Value)> {
     let mut v = vec![
         ("caller", s("Who is calling: the author of tracked changes and comments made by this call (default: --author)")),
         ("async", b("Run as a job: answer at once with a job_id; job_status gives progress and the result (also read as `background`)")),
-        ("continue_from", n("Where to resume a trimmed result (its continue_from)")),
-        ("max_bytes", n("Largest result to return before trimming (default --max-result-bytes)")),
     ];
+    // WHIQ (item 26): a read-only tool pages a long answer by size (continue_from; calling it again changes nothing). Any other
+    // tool's long answer is cut by structure and saved whole to a file (answer_cap): it takes no continue_from, as calling it
+    // again would repeat its changes.
+    if ann(name).read_only {
+        v.push(("continue_from", n("Where to resume an answer cut by size (its continue_from)")));
+    }
     if !NO_DOCUMENT.contains(&name) && !OPENS_DOCUMENT.contains(&name) {
         v.push((
             "document",
@@ -409,7 +412,8 @@ pub fn json_result(v: Value, warnings: &[String]) -> Value {
         obj.insert("warnings".into(), json!(warnings));
     }
     let v = Value::Object(obj);
-    json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default()}], "isError": false, "structuredContent": v})
+    // (item 26: the text is the compact JSON, the size the answer rule measures; the pretty form was larger than the rule allowed)
+    json!({"content": [{"type": "text", "text": serde_json::to_string(&v).unwrap_or_default()}], "isError": false, "structuredContent": v})
 }
 
 /// What a tool produced.
@@ -1042,15 +1046,22 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
             kept_json.iter().filter_map(|k| k["previous"].as_str()).collect::<Vec<_>>().join(", ")
         )
     });
-    let max = args.get("max_bytes").and_then(Value::as_u64).map_or(limits.max_result_bytes, |m| (m as usize).clamp(1024, 4 << 20));
-    let from = args.get("continue_from").and_then(Value::as_u64).unwrap_or(0) as usize;
+    // WHIQ (item 26): the answer-size rule, the platform's (answer_cap). A read-only tool pages by size under it; any other tool's
+    // answer has each list over 25 cut with its count (the list rule) and, over the rule, is cut by structure, the whole answer
+    // saved in the write root.
+    let max = crate::answer_cap::MAX_ANSWER_CHARS;
+    let read_only = ann(&name).read_only;
+    let from = if read_only { args.get("continue_from").and_then(Value::as_u64).unwrap_or(0) as usize } else { 0 };
+    let dir = wordcraft_engine::file_access::current().and_then(|r| r.write_root().map(Path::to_path_buf));
     match out {
         Ok(Out::Json(v)) => {
             let mut v = match name.as_str() {
                 // WHIQ: these come in parts of the caller's size: never cut.
                 "render_page" | "render_preview" | "export_markdown" => v,
-                "inspect_document" => trim_window(v, from, max),
-                _ => trim(v, from, max),
+                // (a page that still does not fit — one item larger than the rule — is cut by structure, the whole in a file)
+                "inspect_document" => crate::answer_cap::cap(trim_window(v, from, max), &name, dir.as_deref(), ""),
+                _ if read_only => crate::answer_cap::cap(trim(v, from, max), &name, dir.as_deref(), ""),
+                _ => crate::answer_cap::cap(crate::answer_cap::listed(v, &name, dir.as_deref()), &name, dir.as_deref(), ""),
             };
             if !kept_json.is_empty() {
                 if !v.is_object() {

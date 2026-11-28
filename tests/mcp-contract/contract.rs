@@ -461,32 +461,36 @@ fn inspect_document_reaches_every_block_and_export_text_writes_it_all() {
 // §4 Oversized results are trimmed with a marker and a way to continue; server_status reports.
 #[test]
 fn oversized_results_are_trimmed_with_continue_from() {
+    // WHIQ (item 26): the answer-size rule, 131,072 characters, the platform's (no max_bytes any more): a reading tool pages by
+    // size with continue_from, every block once and in order, each answer within the rule
     let d = Dir::new("big");
     let mut m = Mcp::start(&d.0, &[]);
-    let lines: Vec<String> = (0..400).map(|i| format!("Paragraph number {i} with some words in it.")).collect();
+    let lines: Vec<String> = (0..3000).map(|i| format!("Paragraph number {i} with some words in it, and a few more.")).collect();
     m.ok("type_text", json!({"text": lines.join("\n"), "paragraphs": true}));
-    let first = m.ok("inspect_document", json!({"max_bytes": 8000}));
+    let first = m.ok("inspect_document", json!({}));
     assert_eq!(first["truncated"], true, "{}", &first.to_string()[..300]);
-    let total = first["total"].as_u64().unwrap();
-    assert_eq!(total, 400);
+    assert!(first.to_string().len() <= 131_072);
     let mut seen = first["blocks"].as_array().unwrap().len() as u64;
     let mut from = first["continue_from"].as_u64().unwrap();
     assert_eq!(from, seen);
     let mut rounds = 0;
-    while seen < total {
-        let next = m.ok("inspect_document", json!({"max_bytes": 8000, "continue_from": from}));
-        assert!(next.to_string().len() <= 8000 + 512, "trimmed to the limit");
+    while from < 3000 {
+        let next = m.ok("inspect_document", json!({"continue_from": from}));
+        assert!(next.to_string().len() <= 131_072, "within the rule");
         let got = next["blocks"].as_array().unwrap();
-        assert_eq!(got[0]["text"], format!("Paragraph number {from} with some words in it."));
+        assert_eq!(got[0]["text"], format!("Paragraph number {from} with some words in it, and a few more."));
         seen += got.len() as u64;
-        from = next["continue_from"].as_u64().unwrap_or(total);
+        from = next["continue_from"].as_u64().unwrap_or(3000);
         rounds += 1;
         assert!(rounds < 200);
     }
+    assert_eq!(seen, 3000);
     // Text too.
-    let t = m.ok("get_text", json!({"max_bytes": 2000}));
+    let t = m.ok("get_text", json!({}));
     assert_eq!(t["truncated"], true);
     assert!(t["text"].as_str().unwrap().starts_with("Paragraph number 0"));
+    // max_bytes is no argument any more: it is said to be ignored
+    assert!(m.call("get_text", json!({"max_bytes": 2000}))["structuredContent"]["warnings"].to_string().contains("`max_bytes` is not one this tool takes"));
     // server_status reports memory, the document, jobs, roots and version.
     let st = m.ok("server_status", json!({}));
     for k in [
@@ -509,7 +513,7 @@ fn oversized_results_are_trimmed_with_continue_from() {
     ] {
         assert!(st.get(k).is_some(), "server_status lacks {k}: {st}");
     }
-    assert_eq!(st["documents"][0]["paragraphs"], 400);
+    assert_eq!(st["documents"][0]["paragraphs"], 3000);
     assert!(st["fonts"]["faces"].is_number(), "{st}");
     assert_eq!(st["roots"]["write"], d.0.to_string_lossy().as_ref());
 }
@@ -522,13 +526,16 @@ fn inputs_are_forgiving_with_warnings() {
     let r = m.ok("TypeText", json!({"Text": "Hello", "colour": "red"}));
     let w = r["warnings"].to_string();
     assert!(w.contains("read as `type_text`") && w.contains("read as `text`") && w.contains("`colour`"), "{w}");
-    let r = m.ok("select-text", json!({"text": "hello", "occurrence": "1"}));
+    // (item 26: a number sent as text is refused, saying so)
+    let e = m.err("select-text", json!({"text": "hello", "occurrence": "1"}), "invalid_argument");
+    assert!(e["reason"].as_str().unwrap().contains("`occurrence` takes"), "{e}");
+    let r = m.ok("select-text", json!({"text": "hello", "occurrence": 1}));
     assert!(r.get("anchor").is_some(), "{r}");
     assert!(r["warnings"].to_string().contains("ignoring case"), "{r}");
     let r = m.ok("execute", json!({"command": "FORMAT_BOLD"}));
     assert!(r["warnings"].to_string().contains("format.bold"), "{r}");
     let r =
-        m.ok("batch", json!({"commands": [{"command": "caret.DocEnd"}, {"command": "text.insert", "params": {"text": "!"}}], "keep_going": "true"}));
+        m.ok("batch", json!({"commands": [{"command": "caret.DocEnd"}, {"command": "text.insert", "params": {"text": "!"}}], "keep_going": true}));
     assert_eq!(r["ran"], 2, "{r}");
     assert_eq!(text_of(&mut m), "Hello!");
     let r = m.ok("status", json!({}));
@@ -1178,9 +1185,11 @@ fn render_preview_and_export_markdown_draw_the_document_in_parts() {
         joined.push_str("\n\n");
     }
     assert_eq!(joined.matches("Paragraph ").count(), 1500);
-    let big = m.ok("export_markdown", json!({"part_size": 100_000_000u64}));
-    assert_eq!(big["parts"], 1, "no cap on the part size");
-    assert!(big["markdown"].as_str().unwrap().len() > 100_000, "past --max-result-bytes, whole");
+    // (item 26) a part larger than the answer rule allows is refused in words; the whole document goes to a file
+    let e = m.err("export_markdown", json!({"part_size": 100_000_000u64}), "invalid_argument");
+    assert!(e["reason"].as_str().unwrap().contains("partSize is from 200 to 114688 characters"), "{e}");
+    m.ok("export_markdown", json!({"out": "whole.md"}));
+    assert_eq!(std::fs::read_to_string(d.path("whole.md")).unwrap().matches("Paragraph ").count(), 1500, "the file holds the whole document");
     let last = m.ok("render_preview", json!({"part_size": 20000, "part": parts}));
     assert_eq!(last["next_part"], Value::Null);
     let e = m.err("render_preview", json!({"part_size": 20000, "part": parts + 5}), "out_of_range");
@@ -1229,7 +1238,7 @@ fn hundreds_of_edits_go_in_one_call() {
     let took = t0.elapsed();
     assert_eq!((r["applied"].as_u64(), r["failed"].as_u64()), (Some(300), Some(0)), "{}", &r.to_string()[..500.min(r.to_string().len())]);
     eprintln!("review_edit, 300 operations: {took:?}");
-    let text = m.ok("export_markdown", json!({"part_size": 1_000_000}))["markdown"].as_str().unwrap().to_string();
+    let text = m.ok("export_markdown", json!({"part_size": 114_688}))["markdown"].as_str().unwrap().to_string();
     assert_eq!(text.matches("{++Supplier++}{--Contractor--}").count(), 200, "replace all, tracked: {}", &text[..1500.min(text.len())]);
     assert_eq!(text.matches("Note ").count(), 100);
     assert_eq!(text.matches("{>>C").count(), 100);
@@ -1254,7 +1263,7 @@ fn hundreds_of_edits_go_in_one_call() {
     let r = m
         .ok("review_edit", json!({"ops": [{"op": "replace", "anchor": "shall deliver", "with": "delivers", "occurrence": "all"}], "tracked": false}));
     assert_eq!(r["applied"], 1);
-    let after = m.ok("export_markdown", json!({"part_size": 1_000_000}))["markdown"].as_str().unwrap().to_string();
+    let after = m.ok("export_markdown", json!({"part_size": 114_688}))["markdown"].as_str().unwrap().to_string();
     assert_eq!(after.matches("delivers ").count(), 200);
     assert!(!after.contains("shall deliver"));
     assert!(!after.contains("{++delivers"));

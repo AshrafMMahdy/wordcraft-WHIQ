@@ -37,6 +37,7 @@ pub fn watch_this_thread() {
 /// The running call is at step `done` of `total` of `phase`.
 pub fn report(done: u64, total: u64, phase: &str) {
     if let Ok(mut p) = PROGRESS.lock() {
+        // AGREED LIMIT (owner, 2026-11-28): 200 characters a stage name, 64 stages listed — how a call's progress names its stages — why: item 26 rule 5 — arbitrary by agreement (harmless: a name for people).
         let phase: String = phase.chars().take(200).collect();
         let total = total.max(done);
         let (mut stages, before) = p.take().map(|q| (q.stages, q.overall)).unwrap_or_default();

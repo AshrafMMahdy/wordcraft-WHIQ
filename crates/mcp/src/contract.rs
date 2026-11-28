@@ -68,8 +68,8 @@ pub struct ToolError {
 impl ToolError {
     pub fn new(code: &'static str, reason: impl Into<String>, next_step: impl Into<String>) -> Self {
         let reason: String = reason.into();
-        // One line: the first line of the engine's message.
-        let reason = reason.lines().next().unwrap_or("").trim().to_string();
+        // (item 26: the whole message — only its first line reached the agent)
+        let reason = reason.trim().to_string();
         Self { code, reason, next_step: next_step.into(), extra: Map::new() }
     }
 
@@ -211,7 +211,7 @@ pub fn find_ci(hay: &str, needle: &str, occurrence: usize) -> Option<usize> {
 
 /// Arguments every tool takes besides its own (see [`crate::tools::tool_definitions`]): the same
 /// in every craft app (`background` is WordCraft's older name for `async`, still read).
-pub const COMMON_ARGS: &[&str] = &["caller", "async", "background", "overwrite", "continue_from", "max_bytes"];
+pub const COMMON_ARGS: &[&str] = &["caller", "async", "background", "overwrite"];
 
 /// Other names agents give arguments: (alias, the argument it means when the tool takes it).
 const ARG_SYNONYMS: &[(&str, &str)] = &[
@@ -273,8 +273,15 @@ pub fn normalise_args(args: &Value, schema: &Value) -> Result<(Value, Vec<String
                     warnings.push(format!("argument `{k}` is not one this tool takes and was ignored{hint}"));
                     continue;
                 };
-                let ty = props.get(&key).and_then(|p| p.get("type")).and_then(Value::as_str).unwrap_or("");
-                let mut v = coerce(v, ty, props.get(&key).and_then(|p| p.pointer("/items/type")).and_then(Value::as_str));
+                let ty = props.get(&key).and_then(|p| p.get("type")).cloned().unwrap_or(Value::Null);
+                let mut v = coerce(v, ty.as_str().unwrap_or(""));
+                // (item 26, rule 1: a value of another type is refused, saying what was sent; null is a value left out)
+                if v.is_null() {
+                    continue;
+                }
+                if !type_fits(&v, &ty) {
+                    return Err(type_error(&key, &v, &ty));
+                }
                 // Enumerated values in any case or spelling.
                 if let (Some(allowed), Some(given)) = (props.get(&key).and_then(|p| p.get("enum")).and_then(Value::as_array), v.as_str())
                     && !allowed.iter().any(|a| a.as_str() == Some(given))
@@ -331,28 +338,53 @@ fn kind(v: &Value) -> &'static str {
     }
 }
 
-/// `v` read as `ty` where that is safe: `"2"` as 2 for a number, `"true"` as true for a boolean,
-/// `"a, b"` as a list for an array, one value as a list of one.
-fn coerce(v: &Value, ty: &str, items: Option<&str>) -> Value {
+/// `v` read as `ty` only where nothing can be misread: a whole number written as 2.0 for an integer. (Item 26: "2" was read as a
+/// number, "yes" / "on" / 1 as true, "a, b" as a list, a number as text — each now refused in words by [`type_error`].)
+fn coerce(v: &Value, ty: &str) -> Value {
     match (ty, v) {
-        ("array", Value::String(s)) if matches!(items, Some("string" | "number" | "integer") | None) => {
-            let parts: Vec<&str> = s.split(',').map(str::trim).filter(|p| !p.is_empty()).collect();
-            let as_num = matches!(items, Some("number" | "integer"));
-            Value::Array(parts.iter().map(|p| if as_num { p.parse::<f64>().ok().map_or_else(|| json!(p), |n| json!(n)) } else { json!(p) }).collect())
+        ("integer", Value::Number(n)) if n.as_f64().is_some_and(|f| f.fract() == 0.0 && f.abs() < 9.0e15) && !n.is_i64() && !n.is_u64() => {
+            json!(n.as_f64().unwrap_or(0.0) as i64)
         }
-        ("array", Value::Number(_) | Value::Bool(_)) => json!([v]),
-        ("number" | "integer", Value::String(s)) => {
-            s.trim().parse::<f64>().ok().and_then(|n| serde_json::Number::from_f64(n).map(Value::Number)).unwrap_or_else(|| v.clone())
-        }
-        ("boolean", Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
-            "true" | "yes" | "1" | "on" => Value::Bool(true),
-            "false" | "no" | "0" | "off" => Value::Bool(false),
-            _ => v.clone(),
-        },
-        ("boolean", Value::Number(n)) => Value::Bool(n.as_f64().is_some_and(|f| f != 0.0)),
-        ("string", Value::Number(n)) => Value::String(n.to_string()),
         _ => v.clone(),
     }
+}
+
+/// Whether `v` is of the schema type `ty` (a type name, or a list of them).
+fn type_fits(v: &Value, ty: &Value) -> bool {
+    let one = |t: &str| match t {
+        "string" => v.is_string(),
+        "number" => v.is_number(),
+        "integer" => v.is_i64() || v.is_u64(),
+        "boolean" => v.is_boolean(),
+        "array" => v.is_array(),
+        "object" => v.is_object(),
+        "null" => v.is_null(),
+        _ => true,
+    };
+    match ty {
+        Value::String(t) => one(t),
+        Value::Array(ts) => ts.iter().filter_map(Value::as_str).any(one),
+        _ => true,
+    }
+}
+
+/// The refusal of an argument of the wrong type: what was sent, what is taken (item 26, rule 1).
+fn type_error(key: &str, v: &Value, ty: &Value) -> ToolError {
+    let want = match ty {
+        Value::Array(ts) => ts.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" or "),
+        t => t.as_str().unwrap_or("").to_string(),
+    };
+    let quoted = v.as_str().is_some_and(|s| {
+        let t = s.trim();
+        t.parse::<f64>().is_ok() || matches!(t.to_ascii_lowercase().as_str(), "true" | "false")
+    });
+    let shown = v.to_string();
+    let shown = if shown.chars().count() > 80 { format!("{}…", shown.chars().take(80).collect::<String>()) } else { shown };
+    ToolError::new(
+        code::INVALID_ARGUMENT,
+        format!("`{key}` takes {want}, and {} was sent ({shown})", kind(v)),
+        if quoted { format!("send `{key}` as {want}, without quotes") } else { format!("send `{key}` as {want} (tools/list has the tool's schema)") },
+    )
 }
 
 /// An engine error message in the contract's shape. `tool` and `args` name the call (for the
@@ -393,19 +425,19 @@ pub fn classify(msg: &str, tool: &str, args: &Value, commands: &[String]) -> Too
             .with("read_root", json!(roots.as_deref().and_then(|r| show(r.read_root()))))
             .with("write_root", json!(roots.as_deref().and_then(|r| show(r.write_root()))));
     }
-    if lower.contains("os error 32")
-        || lower.contains("os error 33")
-        || lower.contains("being used by another process")
-        || lower.contains("permission denied")
-        || lower.contains("access is denied")
-    {
-        let name = std::path::Path::new(path).file_name().map_or_else(|| "the file".to_string(), |n| n.to_string_lossy().into_owned());
+    // (item 26: a file in use is retried; a permission refused is not, and says so — it was told to retry in 5 s)
+    let name = || std::path::Path::new(path).file_name().map_or_else(|| "the file".to_string(), |n| n.to_string_lossy().into_owned());
+    if lower.contains("os error 32") || lower.contains("os error 33") || lower.contains("being used by another process") {
+        // AGREED LIMIT (owner, 2026-11-28): 5 s — the wait an agent is told before retrying a file another program holds — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement.
+        return ToolError::new(code::LOCKED, msg, format!("{} is open in another program: close it there and retry, or save under another name", name()))
+            .with("retry_after_ms", json!(5000));
+    }
+    if lower.contains("permission denied") || lower.contains("access is denied") {
         return ToolError::new(
             code::LOCKED,
             msg,
-            format!("{name} is open in another program or read-only: close it there and retry, or save under another name"),
-        )
-        .with("retry_after_ms", json!(5000));
+            format!("{} or its folder cannot be changed by this server (read-only, or no permission): save under another name or in another folder inside the write root", name()),
+        );
     }
     if lower.contains("no space left") || lower.contains("os error 28") || lower.contains("os error 112") || lower.contains("disk full") {
         return ToolError::new(code::DISK_FULL, msg, "free space on the disk and save again; the document is still open");
@@ -570,16 +602,29 @@ mod tests {
     #[test]
     fn arguments_are_forgiving() {
         let schema = json!({"type": "object", "properties": {"keepGoing": {"type": "boolean"}, "page": {"type": "number"}, "path": {"type": "string"}}, "required": ["path"]});
-        let (a, w) = normalise_args(&json!({"keep_going": "true", "PAGE": "3", "path": "x", "bogus": 1}), &schema).unwrap();
-        assert_eq!(a, json!({"keepGoing": true, "page": 3.0, "path": "x"}));
+        let (a, w) = normalise_args(&json!({"keep_going": true, "PAGE": 3, "path": "x", "bogus": 1}), &schema).unwrap();
+        assert_eq!(a, json!({"keepGoing": true, "page": 3, "path": "x"}));
         assert_eq!(w.len(), 3, "{w:?}");
         let e = normalise_args(&json!({}), &schema).unwrap_err();
         assert_eq!(e.code, "invalid_argument");
-        // Synonyms, enumerations in any case, lists given as text, `background` as `async`.
-        let schema = json!({"properties": {"path": {"type": "string"}, "kind": {"type": "string", "enum": ["bar", "line"]}, "ids": {"type": "array", "items": {"type": "string"}}}});
-        let (a, _) = normalise_args(&json!({"file": "a.docx", "kind": "BAR", "ids": "x, y", "background": true}), &schema).unwrap();
-        assert_eq!(a, json!({"path": "a.docx", "kind": "bar", "ids": ["x", "y"], "async": true}));
         assert!(e.next_step.contains("`path`"), "{e:?}");
+        // (item 26, rule 1) a value of another type is refused, saying what was sent: "true" / "3" as text, a number as text
+        for (args, says) in [
+            (json!({"keepGoing": "true", "path": "x"}), "`keepGoing` takes boolean, and a string was sent (\"true\")"),
+            (json!({"page": "3", "path": "x"}), "`page` takes number, and a string was sent (\"3\")"),
+            (json!({"path": 5}), "`path` takes string, and a number was sent (5)"),
+        ] {
+            let e = normalise_args(&args, &schema).unwrap_err();
+            assert_eq!(e.code, "invalid_argument");
+            assert!(e.reason.contains(says), "{}", e.reason);
+        }
+        assert!(normalise_args(&json!({"keepGoing": "true", "path": "x"}), &schema).unwrap_err().next_step.contains("without quotes"));
+        // Synonyms, enumerations in any case, `background` as `async`; a list is a list (text is refused)
+        let schema = json!({"properties": {"path": {"type": "string"}, "kind": {"type": "string", "enum": ["bar", "line"]}, "ids": {"type": "array", "items": {"type": "string"}}, "n": {"type": "integer"}, "async": {"type": "boolean"}}});
+        let (a, _) = normalise_args(&json!({"file": "a.docx", "kind": "BAR", "ids": ["x", "y"], "background": true, "n": 2.0}), &schema).unwrap();
+        assert_eq!(a, json!({"path": "a.docx", "kind": "bar", "ids": ["x", "y"], "async": true, "n": 2}));
+        assert!(normalise_args(&json!({"ids": "x, y"}), &schema).unwrap_err().reason.contains("`ids` takes array"));
+        assert!(normalise_args(&json!({"n": 2.5}), &schema).unwrap_err().reason.contains("`n` takes integer"));
     }
 
     #[test]

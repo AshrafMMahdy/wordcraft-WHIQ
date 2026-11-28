@@ -5,6 +5,7 @@
 //! agents can also click, type and screenshot the real UI.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+pub mod answer_cap;
 pub mod backend;
 pub mod contract;
 pub mod recover;

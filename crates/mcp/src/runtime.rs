@@ -78,10 +78,7 @@ impl Shared {
         self.unannounced.retain(|e| e["path"] != path);
         self.recovered.push(entry.clone());
         self.unannounced.push(entry);
-        let n = self.recovered.len();
-        if n > 500 {
-            self.recovered.drain(..n - 500);
-        }
+        // (item 26: every recovered file is listed; the oldest past 500 were dropped from the list without a word)
     }
 }
 
@@ -113,6 +110,7 @@ fn progress_notification(f: &mut Inflight) -> Option<Value> {
     let p = wordcraft_engine::whiq_progress::current().unwrap_or_default();
     let now = Instant::now();
     let counted = p.total > 0 && (p.done as f64) > f.sent;
+    // AGREED LIMIT (owner, 2026-11-28): 1 s — a call with a progressToken gets a progress notification at least this often — why: item 26 rule 5 — arbitrary by agreement.
     let beat = f.sent_at.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1));
     if !counted && !beat {
         return None;
@@ -157,11 +155,16 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Options {
+            // AGREED LIMIT (owner, 2026-11-28): 15 s — a call still running then answers with a job_id and goes on (job_status gives it) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement (--job-after-ms sets it).
             job_after: Duration::from_millis(15_000),
+            // AGREED LIMIT (owner, 2026-11-28): 300 ms — a call arriving while another runs waits this long, then is answered busy with retry_after_ms — why: item 26 rule 5 — arbitrary by agreement (--busy-after-ms sets it).
             busy_after: Duration::from_millis(300),
+            // AGREED LIMIT (owner, 2026-11-28): 20 MB — opening a file this large is a job from the start — why: item 26 rule 5 — arbitrary by agreement (--open-job-mb sets it).
             open_job_bytes: 20 * 1024 * 1024,
             idle_evict: None,
+            // AGREED LIMIT (owner, 2026-11-28): 30 s — after the client hangs up, a running call gets this long before unsaved work is auto-saved and the server exits — why: item 26 rule 5 — arbitrary by agreement (the client is gone: nobody to tell).
             drain: Duration::from_secs(30),
+            // AGREED LIMIT (owner, 2026-11-28): 20 edits / 60 s — unsaved work is checkpointed to the recovered file this often — why: item 26 rule 5 — arbitrary by agreement (--checkpoint-edits / --checkpoint-secs set them; server_status shows them).
             checkpoint_edits: 20,
             checkpoint_every: Some(Duration::from_secs(60)),
         }
@@ -367,6 +370,7 @@ fn job_elapsed(j: &Job) -> u64 {
     j.finished.unwrap_or_else(Instant::now).duration_since(j.started).as_millis() as u64
 }
 
+// AGREED LIMIT (owner, 2026-11-28): 250 ms to 5 s, a quarter of the time the call has run — the retry_after_ms a busy answer and a running job give — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement (a hint, said in the answer).
 fn retry_after(elapsed_ms: u64) -> u64 {
     (elapsed_ms / 4).clamp(250, 5000)
 }
@@ -521,7 +525,7 @@ fn status_json_with(
         "calls": shared.calls,
         "busy_replies": shared.busy_replies,
         "limits": {
-            "max_result_bytes": limits.max_result_bytes,
+            "max_answer_chars": crate::answer_cap::MAX_ANSWER_CHARS,
             "max_image_bytes": limits.max_image_bytes,
             "max_memory_mb": limits.max_memory_bytes.map(|b| b / (1024 * 1024)),
             "busy_after_ms": options.busy_after.as_millis() as u64,
@@ -742,11 +746,8 @@ pub fn serve(
             let id: Value = $id;
             let name: String = $name;
             let args = msg.pointer("/params/arguments").cloned().unwrap_or(Value::Null);
-            let flag = |k: &str| match args.get(k) {
-                Some(Value::Bool(b)) => *b,
-                Some(Value::String(s)) => matches!(s.trim().to_ascii_lowercase().as_str(), "true" | "yes" | "1"),
-                _ => false,
-            };
+            // (item 26: `async` is true or false; text is refused by the tool's argument check, not read here as a third way)
+            let flag = |k: &str| matches!(args.get(k), Some(Value::Bool(true)));
             let as_job = flag("async") || flag("background") || is_big_open(&name, &args, options.open_job_bytes);
             let now = Instant::now();
             let token = msg.pointer("/params/_meta/progressToken").cloned().filter(|t| t.is_string() || t.is_number());
@@ -853,8 +854,10 @@ pub fn serve(
                             && let Some(s) = r["instructions"].as_str()
                         {
                             r["instructions"] = json!(format!(
-                                "{s} Recovered files are waiting: {} (open_document on one to continue that work).",
-                                found.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
+                                "{s} Recovered files are waiting: {}{} (open_document on one to continue that work).",
+                                found.iter().take(5).cloned().collect::<Vec<_>>().join(", "),
+                                // (item 26: the rest are counted, and server_status lists them all)
+                                if found.len() > 5 { format!(" and {} more (server_status lists them all)", found.len() - 5) } else { String::new() }
                             ));
                         }
                         Some(r)
@@ -976,9 +979,12 @@ pub fn serve(
                         _ => {}
                     }
                 }
-                // Old finished jobs are let go (the newest 64 are kept).
+                // Old finished jobs are let go (the newest 64 are kept), the oldest first by its number (item 26: by the key's text,
+                // job-10 went before job-2)
+                // AGREED LIMIT (owner, 2026-11-28): 64 jobs — a finished job is forgotten once 64 newer ones are kept; job_status says so — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement (a job's result is held in memory).
                 while jobs.len() > 64 {
-                    let Some(oldest) = jobs.iter().find(|(_, j)| j.finished.is_some()).map(|(k, _)| k.clone()) else { break };
+                    let number = |k: &str| k.rsplit('-').next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(u64::MAX);
+                    let Some(oldest) = jobs.iter().filter(|(_, j)| j.finished.is_some()).min_by_key(|(k, _)| number(k)).map(|(k, _)| k.clone()) else { break };
                     jobs.remove(&oldest);
                 }
                 // The next call that waited behind this one.
@@ -1062,7 +1068,7 @@ fn no_such_job(key: &str, jobs: &BTreeMap<String, Job>) -> Value {
         if known.is_empty() {
             "no jobs ran yet: call the tool again".to_string()
         } else {
-            "use a job_id a call returned; list_jobs lists them".to_string()
+            "use a job_id a call returned; list_jobs lists them (a finished job is forgotten once 64 newer ones are kept: call the tool again)".to_string()
         },
     )
     .with("closest", json!(crate::contract::closest(key, known.iter().copied(), 5)));

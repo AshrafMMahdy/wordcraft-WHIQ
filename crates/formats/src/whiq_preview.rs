@@ -38,14 +38,18 @@ use crate::html::esc;
 use crate::model::{base64_encode, decode_bounded, mime_of, sniff_image};
 
 /// Characters of text in a part of the page (about 60 printed pages).
+// AGREED LIMIT (owner, 2026-11-28): 200,000 characters, 12 MiB of pictures — a preview part when partSize / pictureBudget are not given (said in the answer's part fields) — why: item 26 rule 4, "Defaults - agreed" — arbitrary by agreement.
 pub const PART_CHARS: usize = 200_000;
 /// Characters of text in a part of the Markdown (about 10,000 tokens).
+// AGREED LIMIT (owner, 2026-11-28): 40,000 characters — a Markdown part when partSize is not given — why: item 26 rule 4, "Defaults - agreed" — arbitrary by agreement.
 pub const MARKDOWN_PART_CHARS: usize = 40_000;
 /// Bytes of pictures embedded in a part of the page.
 pub const PICTURE_BUDGET: u64 = 12 << 20;
-/// The smallest part a caller may ask for (a smaller number is read as this).
+/// The smallest part a caller may ask for (a smaller one is refused).
+// AGREED LIMIT (owner, 2026-11-28): 200 characters — the smallest part asked for; smaller is refused — why: item 26 rule 6, "Necessary limits - agreed" — necessary because a part holds at least one paragraph's start.
 pub const MIN_PART_CHARS: usize = 200;
 /// Tables in tables, text boxes in text boxes: deeper ones are flattened to text.
+// AGREED LIMIT (owner, 2026-11-28): 8 tables deep, and text boxes as deep as the document model holds (MAX_TEXT_BOX_DEPTH) — deeper ones are drawn as their text — why: item 26 rule 6, "Necessary limits - agreed" — necessary because a hostile file nests without end (Word nests tables far less).
 const MAX_DEPTH: usize = 8;
 const MAX_BOX_DEPTH: usize = wordcraft_doc::MAX_TEXT_BOX_DEPTH;
 

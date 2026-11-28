@@ -53,24 +53,46 @@ fn window(s: &Session, v: &Value) -> Result<Option<(Window, Value)>, CmdError> {
     }
     if let Some(n) = p::u64(v, "section") {
         let secs = s.doc.sections();
-        let k = (n.max(1) - 1) as usize;
+        // (item 26: section 0 is refused; it was read as section 1)
+        if n == 0 {
+            return Err(CmdError::Params(format!("section is from 1 to {} (got 0)", secs.len())));
+        }
+        let k = (n - 1) as usize;
         let Some((end, _)) = secs.get(k) else {
             return Err(CmdError::Params(format!("section {n} is out of range: the document has {} sections", secs.len())));
         };
         let from = if k == 0 { 0 } else { secs.get(k - 1).map_or(0, |(e, _)| e + 1) };
         return Ok(Some((Window::Blocks { from, to: end + 1 }, json!({"section": {"index": k + 1, "total": secs.len()}}))));
     }
-    Ok(p::u64(v, "part").map(|n| (Window::Part(n.clamp(1, u32::MAX as u64) as usize), json!({}))))
+    // (item 26: part 0 is refused; it was read as part 1)
+    match p::u64(v, "part") {
+        Some(0) => Err(CmdError::Params("part is from 1 (the first part); the answer's `parts` says how many there are".into())),
+        n => Ok(n.map(|n| (Window::Part(n.min(u32::MAX as u64) as usize), json!({})))),
+    }
 }
 
-fn options(s: &Session, v: &Value, default_chars: usize) -> wp::Options {
-    wp::Options {
-        title: title(s, v),
-        part_chars: p::u64(v, "partSize").map_or(default_chars, |n| (n.min(usize::MAX as u64) as usize).max(wp::MIN_PART_CHARS)),
-        picture_budget: p::u64(v, "pictureBudget").map_or(wp::PICTURE_BUDGET, |n| n.clamp(1, 1 << 30)),
-        markup: p::bool(v, "markup").unwrap_or(true),
-        pictures: p::bool(v, "pictures").unwrap_or(true),
-    }
+/// The answer-size rule less 16 KiB (the room the rest of the answer and the escaping take): the most text a Markdown part in the
+/// answer holds (item 26: a part of any size was answered whole).
+// AGREED LIMIT (owner, 2026-11-28): 114,688 characters — the most a Markdown part answered (not written to a file) holds; more is refused, naming it — why: item 26 rule 2, "Answer Size - Agreed, unify it" — necessary because the part must fit the answer rule (131,072) with the answer around it.
+pub const MOST_ANSWERED_CHARS: usize = 128 * 1024 - 16 * 1024;
+
+/// The part's options; `most`: the largest part this call may answer. (Item 26: a size outside what works is refused, naming it —
+/// a part under 200 characters was read as 200, a picture budget over 1 GiB as 1 GiB.)
+fn options(s: &Session, v: &Value, default_chars: usize, most: usize) -> Result<wp::Options, CmdError> {
+    let part_chars = match p::u64(v, "partSize") {
+        None => default_chars,
+        Some(n) if n >= wp::MIN_PART_CHARS as u64 && n <= most as u64 => n as usize,
+        Some(n) => {
+            let top = if most == usize::MAX { "any number".to_string() } else { most.to_string() };
+            return Err(CmdError::Params(format!("partSize is from {} to {top} characters (got {n})", wp::MIN_PART_CHARS)));
+        }
+    };
+    let picture_budget = match p::u64(v, "pictureBudget") {
+        None => wp::PICTURE_BUDGET,
+        Some(n) if (1..=1 << 30).contains(&n) => n,
+        Some(n) => return Err(CmdError::Params(format!("pictureBudget is from 1 byte to 1 GiB (1073741824) (got {n})"))),
+    };
+    Ok(wp::Options { title: title(s, v), part_chars, picture_budget, markup: p::bool(v, "markup").unwrap_or(true), pictures: p::bool(v, "pictures").unwrap_or(true) })
 }
 
 /// What every answer says about the part.
@@ -107,7 +129,7 @@ fn summary(r: &Rendered, o: &wp::Options, extra: Value) -> Value {
 }
 
 fn preview(s: &mut Session, v: &Value) -> CmdResult {
-    let o = options(s, v, wp::PART_CHARS);
+    let o = options(s, v, wp::PART_CHARS, usize::MAX)?;
     let (w, extra) = window(s, v)?.unwrap_or((Window::Part(1), json!({})));
     let r = wp::render_html(&s.doc, &o, w).map_err(CmdError::Params)?;
     let mut out = summary(&r, &o, extra);
@@ -138,7 +160,7 @@ fn markdown(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(out) = path {
         check_out(s, out)?;
     }
-    let mut o = options(s, v, wp::MARKDOWN_PART_CHARS);
+    let mut o = options(s, v, wp::MARKDOWN_PART_CHARS, if path.is_some() { usize::MAX } else { MOST_ANSWERED_CHARS })?;
     let named = window(s, v)?;
     // A file of the whole document unless a part or window is named.
     let whole = path.is_some() && named.is_none() && p::u64(v, "partSize").is_none();

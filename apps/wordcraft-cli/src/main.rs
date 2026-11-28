@@ -38,7 +38,7 @@ USAGE:
   wordcraft-cli commands [--json]             list every command
   wordcraft-cli parity [--markdown]           feature-catalog parity
   wordcraft-cli mcp [--connect HOST:PORT | --author NAME] [--automation-read-root DIR] [--automation-write-root DIR]
-                    [--job-after-ms N] [--busy-after-ms N] [--open-job-mb N] [--max-result-bytes N]
+                    [--job-after-ms N] [--busy-after-ms N] [--open-job-mb N]
                     [--max-memory-mb N] [--idle-evict-secs N] [--checkpoint-edits N] [--checkpoint-secs N]
                     [--automation-no-old-copies]
                                               MCP server on stdio (headless, or bridged to the app).
@@ -53,8 +53,9 @@ USAGE:
                                               --open-job-mb (default 20) or more, become a job
                                               (job_status); a call arriving while another runs waits
                                               --busy-after-ms (default 300) then answers busy;
-                                              results over --max-result-bytes (default 100000) are
-                                              trimmed with continue_from; past --max-memory-mb, or
+                                              an answer over 131,072 characters is cut by structure
+                                              and saved whole in the write root (a reading tool's
+                                              pages instead, continue_from); past --max-memory-mb, or
                                               after --idle-evict-secs without calls, the document is
                                               auto-saved and closed (evicted).
                                               SIGTERM / SIGINT auto-save unsaved work to
@@ -309,7 +310,6 @@ const MCP_OPTIONS: &[OptionSpec] = &[
     OptionSpec { name: "--busy-after-ms", takes_value: true },
     OptionSpec { name: "--open-job-mb", takes_value: true },
     OptionSpec { name: "--idle-evict-secs", takes_value: true },
-    OptionSpec { name: "--max-result-bytes", takes_value: true },
     OptionSpec { name: "--max-memory-mb", takes_value: true },
     OptionSpec { name: "--checkpoint-edits", takes_value: true },
     OptionSpec { name: "--checkpoint-secs", takes_value: true },
@@ -632,12 +632,19 @@ fn run<S: AsRef<OsStr>>(args: &[S]) -> Result<(), Failure> {
                     .map(|v| v.trim().parse::<u64>().map_err(|_| format!("mcp: {flag} needs a whole number, got `{v}`")))
                     .transpose()
             };
+            // WHIQ (item 26): a flag outside what works is refused, naming the range (they were raised, lowered or cut without a word)
+            let within = |flag: &str, lo: u64, hi: u64| -> Result<Option<u64>, String> {
+                match number(flag)? {
+                    Some(n) if n < lo || n > hi => Err(format!("mcp: {flag} is from {lo} to {hi} (got {n})")),
+                    n => Ok(n),
+                }
+            };
             let mut options = wordcraft_mcp::runtime::Options::default();
-            if let Some(ms) = number("--job-after-ms")? {
-                options.job_after = std::time::Duration::from_millis(ms.clamp(10, 600_000));
+            if let Some(ms) = within("--job-after-ms", 10, u64::MAX)? {
+                options.job_after = std::time::Duration::from_millis(ms);
             }
-            if let Some(ms) = number("--busy-after-ms")? {
-                options.busy_after = std::time::Duration::from_millis(ms.min(600_000));
+            if let Some(ms) = within("--busy-after-ms", 0, 600_000)? {
+                options.busy_after = std::time::Duration::from_millis(ms);
             }
             if let Some(v) = arg_value(&rest, "--open-job-mb") {
                 let mb: f64 = v
@@ -648,20 +655,20 @@ fn run<S: AsRef<OsStr>>(args: &[S]) -> Result<(), Failure> {
                     .ok_or_else(|| format!("mcp: --open-job-mb needs a number, got `{v}`"))?;
                 options.open_job_bytes = (mb * 1024.0 * 1024.0) as u64;
             }
+            // (0 turns idle eviction off; any number of seconds else — it was cut to 30 days)
             if let Some(s) = number("--idle-evict-secs")? {
-                options.idle_evict = (s > 0).then(|| std::time::Duration::from_secs(s.min(30 * 86_400)));
+                options.idle_evict = (s > 0).then(|| std::time::Duration::from_secs(s));
             }
-            if let Some(n) = number("--checkpoint-edits")? {
-                options.checkpoint_edits = n.min(1_000_000) as u32;
+            if let Some(n) = within("--checkpoint-edits", 0, u64::from(u32::MAX))? {
+                options.checkpoint_edits = n as u32;
             }
+            // (0 turns the timed checkpoint off; any number of seconds else — it was cut to a day)
             if let Some(s) = number("--checkpoint-secs")? {
-                options.checkpoint_every = (s > 0).then(|| std::time::Duration::from_secs(s.min(86_400)));
+                options.checkpoint_every = (s > 0).then(|| std::time::Duration::from_secs(s));
             }
             let mut limits = wordcraft_mcp::whiq::Limits::default();
-            if let Some(b) = number("--max-result-bytes")? {
-                limits.max_result_bytes = (b as usize).clamp(1024, 64 << 20);
-            }
-            limits.max_memory_bytes = number("--max-memory-mb")?.map(|mb| mb.saturating_mul(1024 * 1024));
+            // (0 MB evicted every document after every call: refused — item 26)
+            limits.max_memory_bytes = within("--max-memory-mb", 1, u64::MAX / (1024 * 1024))?.map(|mb| mb * 1024 * 1024);
             // WHIQ: the readers' in-memory limits are shares of this budget.
             if let Some(b) = limits.max_memory_bytes {
                 wordcraft_engine::doc::memory::set_budget(b);
