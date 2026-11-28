@@ -245,8 +245,10 @@ mod tests {
         assert_eq!((r["parts"].clone(), r.get("markdown").is_none()), (json!(1), true), "{r}");
         let all = std::fs::read_to_string(&path).unwrap();
         assert!(all.starts_with("Paragraph 0 ") && all.trim_end().ends_with(&format!("Paragraph 499 {}", "lorem ipsum ".repeat(12).trim_end())));
-        // A part size larger than the document: one part, nothing capped.
-        let r = s.run("document.markdown", &json!({"partSize": 50_000_000u64})).unwrap();
+        // (item 26) a part answered is at most what the answer rule holds; larger is refused in words. The whole document fits one.
+        let e = s.run("document.markdown", &json!({"partSize": 50_000_000u64})).unwrap_err().to_string();
+        assert!(e.contains("partSize is from 200 to 114688 characters (got 50000000)"), "{e}");
+        let r = s.run("document.markdown", &json!({"partSize": super::MOST_ANSWERED_CHARS})).unwrap();
         assert_eq!(r["parts"], 1);
         assert_eq!(r["markdown"].as_str().unwrap().trim_end(), all.trim_end());
         // Parts put together are the whole document.

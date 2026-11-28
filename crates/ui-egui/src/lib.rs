@@ -330,6 +330,7 @@ pub struct UiState {
 /// Ribbon). Word opens on Home every launch; see [`UiState::tab`].
 pub const DEFAULT_TAB: &str = "Home";
 /// Most recent documents kept (File › Options › Advanced offers 0–50, as Word does).
+// AGREED LIMIT (owner, 2026-11-28): 50 recent files, 10,000 words of the custom dictionary (recent colours 10, symbols 20) — why: item 26 rule 8 (the desktop app) — arbitrary by agreement (harmless).
 pub const MAX_RECENT: usize = 50;
 /// Most custom dictionary words read back from `ui.json`.
 pub const MAX_DICTIONARY: usize = 10_000;

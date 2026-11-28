@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use wordcraft_ui_egui::ControlRequest;
 
 /// Longer request lines are refused (and the connection closed).
+// AGREED LIMIT (owner, 2026-11-28): 1 MiB a request line, 30 s for the first request, 60 s a wait — the app's control channel — why: item 26 rule 8 (the desktop app) — necessary because the channel reads a line into memory and must not hang on a silent peer.
 const MAX_LINE: usize = 1 << 20;
 
 /// A connection that sends no authorised request in this time is closed.

@@ -12,13 +12,19 @@ pub const FORMAT_WORD_2003: &str = "wordml2003";
 /// `format` for an `.xml` file as a Word XML Document (Flat OPC), the default.
 pub const FORMAT_FLAT_OPC: &str = "flatopc";
 
+// AGREED LIMIT (owner, 2026-11-28): 255 characters an author's name — longer is refused — why: item 26 rule 6, "Necessary limits - agreed" — necessary because Word stores the name in a field of that size.
 pub const MAX_AUTHOR_CHARS: usize = 255;
 
 /// Sets the user name that new tracked changes and comments are recorded under. The name is
 /// trimmed, stripped of control characters (they can't go into the saved XML) and cut to
 /// [`MAX_AUTHOR_CHARS`]; a blank name is refused so revisions always carry an author.
 pub(crate) fn set_author(s: &mut Session, v: &Value) -> CmdResult {
-    let name: String = p::req_str(v, "name")?.trim().chars().filter(|c| !c.is_control()).take(MAX_AUTHOR_CHARS).collect();
+    // (item 26: a name longer than 255 characters is refused; it was cut)
+    let given = p::req_str(v, "name")?.trim();
+    if given.chars().count() > MAX_AUTHOR_CHARS {
+        return Err(CmdError::Params(format!("an author's name is at most {MAX_AUTHOR_CHARS} characters (got {})", given.chars().count())));
+    }
+    let name: String = given.chars().filter(|c| !c.is_control()).collect();
     let name = name.trim_end();
     if name.is_empty() {
         return Err(CmdError::Params("`name` must not be blank".into()));
@@ -35,6 +41,7 @@ pub(crate) fn set_author(s: &mut Session, v: &Value) -> CmdResult {
 fn rename(s: &mut Session, v: &Value) -> CmdResult {
     let name = p::req_str(v, "name")?.trim();
     if name.is_empty()
+        // AGREED LIMIT (owner, 2026-11-28): 200 characters a file name (file.rename) — longer is refused — why: item 26 rule 6 — necessary because a name must fit a file system.
         || name.chars().count() > 200
         || name.ends_with(['.', ' '])
         || name.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
@@ -195,12 +202,14 @@ fn privacy(s: &Session) -> Value {
 }
 
 fn new(s: &mut Session, v: &Value) -> CmdResult {
+    // (item 26: a template that is not one of these is refused; "invoice" made a blank document without a word)
     let doc = match p::str(v, "template").unwrap_or("blank") {
         "sample" => crate::sample::sample_document(),
         "letter" => crate::sample::letter(),
         "resume" => crate::sample::resume(),
         "report" => crate::sample::report(),
-        _ => normal_document(s),
+        "blank" | "" => normal_document(s),
+        other => return Err(CmdError::Params(format!("there is no template \"{other}\": blank, sample, letter, resume or report"))),
     };
     s.set_document(doc);
     s.path = None;
@@ -352,8 +361,16 @@ pub fn export_options(s: &Session, v: &Value) -> crate::io::ExportOptions {
 
 fn export_png(s: &mut Session, v: &Value) -> CmdResult {
     let path = p::req_str(v, "path")?;
-    let page = p::u64(v, "page").unwrap_or(1).max(1) as usize - 1;
-    let scale = p::f32(v, "scale").unwrap_or(2.0).clamp(0.1, 8.0);
+    // (item 26: page 0 and a scale outside 0.1 to 8 are refused; they were moved into range)
+    let page = match p::u64(v, "page") {
+        Some(0) => return Err(CmdError::Params("page counts from 1".into())),
+        n => n.unwrap_or(1) as usize - 1,
+    };
+    let scale = match p::f32(v, "scale") {
+        None => 2.0,
+        Some(x) if (0.1..=8.0).contains(&x) => x,
+        Some(x) => return Err(CmdError::Params(format!("scale is from 0.1 to 8 (got {x})"))),
+    };
     let l = s.export_layout_with(export_options(s, v).markup);
     let pg = l.pages.get(page).ok_or_else(|| CmdError::Params(format!("no page {}", page + 1)))?;
     // A page image is the printed page: headers and footers at full strength. Dimming them is
@@ -405,6 +422,7 @@ fn properties(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 /// Longest custom property name (Word's limit).
+// AGREED LIMIT (owner, 2026-11-28): 255 characters a custom property's name (Word's), 1 MiB its value — longer is refused — why: item 26 rule 6 — necessary (the name: Word's own limit; the value: held in the file's XML).
 const MAX_CUSTOM_NAME: usize = 255;
 /// Largest custom property value we accept from a command.
 const MAX_CUSTOM_VALUE: usize = 1024 * 1024;
@@ -453,7 +471,7 @@ fn inspect(s: &mut Session, v: &Value) -> CmdResult {
                     .run_ranges()
                     .filter(|(_, c)| !c.is_empty())
                     .map(|(r, c)| json!({"start": r.start, "end": r.end, "props": c}))
-                    .take(50)
+                    // (item 26: every formatting run of the paragraph; past 50 the rest were left out without a word)
                     .collect();
                 if !runs.is_empty() {
                     o["runs"] = json!(runs);

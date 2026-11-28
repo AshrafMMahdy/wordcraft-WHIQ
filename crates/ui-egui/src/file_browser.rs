@@ -16,6 +16,7 @@ use crate::theme::{APP_COLOR, Tokens, regular};
 use crate::{WordApp, icons};
 
 /// At most this many entries are listed; a bigger folder shows the first ones and says so.
+// AGREED LIMIT (owner, 2026-11-28): the app's file browser lists 5,000 entries of a folder (scanning at most 100,000) — why: item 26 rule 8 (the desktop app) — arbitrary by agreement.
 const MAX_LISTED: usize = 5000;
 /// At most this many folder entries are read, so a huge folder can't stall the window.
 const MAX_SCANNED: usize = 100_000;

@@ -12,6 +12,7 @@ use quick_xml::reader::NsReader;
 use crate::DocxError;
 
 /// Maximum element nesting accepted by the parser.
+// AGREED LIMIT (owner, 2026-11-28): 256 levels of XML, 8,000,000 elements (or one per 64 bytes of the budget) — a file past them is refused — why: item 26 rule 6 — necessary because a hostile file nests or repeats without end.
 pub const MAX_DEPTH: usize = 256;
 /// Maximum number of elements in one part at the smallest memory budget. WHIQ: the working limit
 /// ([`max_elements`]) is one element per 64 bytes of the memory budget when that is more.

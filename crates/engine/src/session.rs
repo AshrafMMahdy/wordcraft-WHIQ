@@ -571,6 +571,7 @@ fn doc_bib_style(doc: &Document) -> String {
 }
 
 /// Maximum undo depth.
+// AGREED LIMIT (owner, 2026-11-28): 500 steps of undo, 100 listed for edit.undoTo — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement (each step holds a copy of what changed).
 const MAX_UNDO: usize = 500;
 /// How many steps the Undo button's list shows (#701); `edit.undoTo` reaches no further.
 pub const UNDO_LIST_MAX: usize = 100;

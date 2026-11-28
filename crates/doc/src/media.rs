@@ -20,6 +20,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Pictures under this size always stay in memory (they cost less than the file handling does).
+// AGREED LIMIT (owner, 2026-11-28): pictures held in memory up to an eighth of the budget (at least 32 MiB), later ones from 256 KB kept on disk — no effect on what a call answers — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because pictures are most of a large document's memory.
 pub const SPILL_MIN: u64 = 256 << 10;
 
 static SHARE: AtomicU64 = AtomicU64::new(0);
@@ -102,6 +103,7 @@ static CLAIM: std::sync::OnceLock<Option<(PathBuf, std::fs::File)>> = std::sync:
 
 /// Waits between tries to take the lock of `pid-<pid>` when someone else holds it for a moment (a
 /// sweeper looking at the folder of a dead process that had our PID).
+// AGREED LIMIT (owner, 2026-11-28): about 1.3 s of retries for the spill folder's lock, then another folder (16 tries) — why: item 26 rule 5 — necessary because two processes may start at once.
 const CLAIM_WAITS_MS: [u64; 7] = [10, 20, 40, 80, 160, 320, 640];
 
 /// Claim a spill folder for process `pid` under `base`: `pid-<pid>` when its lock can be taken
@@ -281,7 +283,8 @@ impl Drop for SpillFile {
 /// folder of a live process (its lock is held) is never touched, whatever its age; one with no lock
 /// file yet is left for a minute (it is being made). Files of the old layout (`<pid>-<n>.part` in the
 /// base folder) go when the system tells their process is gone (Linux). Returns how many files.
-pub fn sweep_stale(_age: std::time::Duration) -> usize {
+/// (item 26: it took an age it never used; a caller passing 24 hours was told nothing)
+pub fn sweep_stale() -> usize {
     let base = spill_base();
     let Ok(rd) = std::fs::read_dir(&base) else { return 0 };
     let mine = spill_dir();

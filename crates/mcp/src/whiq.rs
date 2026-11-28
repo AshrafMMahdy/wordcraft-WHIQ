@@ -36,6 +36,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
+        // AGREED LIMIT (owner, 2026-11-28): 16 MiB of PNG in one render_page answer — a range stops before the page past it (continue_from), one page over it is refused with the dpi that fits — why: item 26 rule 6 — necessary because pictures travel in the answer.
         Limits { max_image_bytes: 16 * 1024 * 1024, test_hooks: false, max_memory_bytes: None, keep_old: true }
     }
 }
@@ -638,6 +639,7 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
             // WHIQ: the engine reads a window of blocks from `continue_from` (every block is
             // reachable; nothing is laid out to count the pages).
             let from = a.get("continue_from").or_else(|| a.get("offset")).and_then(Value::as_u64).unwrap_or(0);
+            // AGREED LIMIT (owner, 2026-11-28): 2,000 blocks a window of inspect_document — the answer continues with continue_from — why: item 26 rule 5 — arbitrary by agreement (the window one call lays out).
             let mut p = json!({"offset": from, "limit": 2000});
             if let Some(t) = a.get("text").and_then(Value::as_bool) {
                 p["text"] = json!(t);
@@ -844,7 +846,11 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
         }
         "select_text" => {
             let text = st("text").unwrap_or("");
-            let occ = a.get("occurrence").and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
+            // (item 26: occurrence 0 is refused; it was read as 1)
+            let occ = match a.get("occurrence").and_then(Value::as_u64) {
+                Some(0) => return Err(ToolError::new("invalid_argument", "`occurrence` counts from 1 (the first match)", "give occurrence 1 for the first match, 2 for the second…")),
+                n => n.unwrap_or(1) as usize,
+            };
             match exec(b, "select.text", json!({"text": text, "occurrence": occ})) {
                 Ok(v) => Ok(Out::Json(v)),
                 Err(e) if e.contains("not found") => {
@@ -977,6 +983,8 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     // WHIQ "Undo the call": the document as it is before this call (after the open slot and the
     // `document` switch), so a call that fails half way, is cancelled or panics puts it back.
     b.begin_call();
+    // (item 26: what a reader leaves out of a file at one of its limits is noted; a note of an earlier call is not this one's)
+    let _ = wordcraft_engine::doc::notes::take();
     // Who is calling: their name on tracked changes and comments made by this call.
     let caller = args.get("caller").and_then(Value::as_str).map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
     let before = caller.as_ref().and_then(|_| b.author());
@@ -1049,6 +1057,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     // WHIQ (item 26): the answer-size rule, the platform's (answer_cap). A read-only tool pages by size under it; any other tool's
     // answer has each list over 25 cut with its count (the list rule) and, over the rule, is cut by structure, the whole answer
     // saved in the write root.
+    warnings.extend(wordcraft_engine::doc::notes::take());
     let max = crate::answer_cap::MAX_ANSWER_CHARS;
     let read_only = ann(&name).read_only;
     let from = if read_only { args.get("continue_from").and_then(Value::as_u64).unwrap_or(0) as usize } else { 0 };

@@ -2145,7 +2145,10 @@ fn set_author_refuses_blank_names_and_clamps_long_ones() {
     }
     run(&mut s, "file.setAuthor", json!({"name": "Ada\u{0}\u{1b} Lovelace"}));
     assert_eq!(s.author, "Ada Lovelace", "control characters can't reach the saved XML");
-    run(&mut s, "file.setAuthor", json!({"name": "é".repeat(100_000)}));
+    // (item 26) a name over 255 characters is refused in words, not cut; 255 is taken
+    let e = s.run("file.setAuthor", &json!({"name": "é".repeat(100_000)})).unwrap_err().to_string();
+    assert!(e.contains("an author's name is at most 255 characters (got 100000)"), "{e}");
+    run(&mut s, "file.setAuthor", json!({"name": "é".repeat(cmd::file::MAX_AUTHOR_CHARS)}));
     assert_eq!(s.author.chars().count(), cmd::file::MAX_AUTHOR_CHARS);
 }
 

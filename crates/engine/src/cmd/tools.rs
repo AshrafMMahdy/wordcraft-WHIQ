@@ -1009,13 +1009,20 @@ impl CompareOptions {
 
 /// Changed paragraphs longer than this (in characters) are compared word by word even at
 /// character level, so the comparison table stays small.
+// AGREED LIMIT (owner, 2026-11-28): 2,000 characters — a paragraph longer than this is compared word by word at `level: character`; the answer says how many were — why: item 26 rule 7, "Analysis thresholds - agreed as long as it is visible" — necessary because a character diff costs the square of the length.
 const MAX_CHAR_DIFF: usize = 2000;
+thread_local! {
+    /// (item 26) how many paragraphs this compare took word by word for their length, and how many changed stretches it compared
+    /// as one block past MAX_LCS tokens: said in the answer
+    static COARSE: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
 
 /// Compare the current document (original, or `original` from a file) with a revised one: the
 /// result shows the differences as tracked insertions, deletions and formatting changes, labelled
 /// with `author`. Options Word offers that the comparison can't honour yet (moves, comments,
 /// headers and footers, footnotes, text boxes, fields) are accepted and listed in the result.
 fn compare(s: &mut Session, v: &Value) -> CmdResult {
+    COARSE.with(|c| c.set((0, 0)));
     let revised = if let Some(t) = p::str(v, "text") {
         Document::from_text(t)
     } else if let Some(path) = p::str(v, "path") {
@@ -1117,7 +1124,19 @@ fn compare(s: &mut Session, v: &Value) -> CmdResult {
         s.file_name = None;
     }
     s.sel = Selection::caret(s.doc.start_of(StoryRef::Body));
-    Ok(json!({"changes": changes, "author": author, "notHonoured": not_honoured}))
+    let (by_word, as_block) = COARSE.with(|c| c.replace((0, 0)));
+    let mut notes = Vec::new();
+    if by_word > 0 {
+        notes.push(format!("{by_word} paragraph(s) longer than {MAX_CHAR_DIFF} characters were compared word by word, not by character"));
+    }
+    if as_block > 0 {
+        notes.push(format!("{as_block} changed stretch(es) longer than {MAX_LCS} words were compared as one block (deleted and inserted whole past that)"));
+    }
+    let mut out = json!({"changes": changes, "author": author, "notHonoured": not_honoured});
+    if !notes.is_empty() {
+        out["notes"] = json!(notes);
+    }
+    Ok(out)
 }
 
 /// A block's text (a table's cells in order), for matching blocks.
@@ -1161,6 +1180,7 @@ enum Op {
 
 /// Longest sequence the comparison table is built for; the rest of a longer sequence is
 /// compared as deleted and inserted, never dropped.
+// AGREED LIMIT (owner, 2026-11-28): 4,000 tokens — a changed stretch longer than this is compared as one block; the answer says how many were — why: item 26 rule 7 — necessary because the comparison table is the square of the length (4,000 × 4,000 is 64 MB).
 const MAX_LCS: usize = 4000;
 
 /// LCS edit script between two sequences: the common start and end are matched first, then the
@@ -1171,6 +1191,9 @@ fn lcs_ops<T: PartialEq>(a: &[T], b: &[T]) -> Vec<Op> {
     let suf = ra.iter().rev().zip(rb.iter().rev()).take_while(|(x, y)| x == y).count();
     let (a, b) = (ra.get(..ra.len() - suf).unwrap_or_default(), rb.get(..rb.len() - suf).unwrap_or_default());
     let mut ops = vec![Op::Same; pre];
+    if a.len() > MAX_LCS || b.len() > MAX_LCS {
+        COARSE.with(|c| c.set((c.get().0, c.get().1 + 1)));
+    }
     let (n, m) = (a.len().min(MAX_LCS), b.len().min(MAX_LCS));
     let mut t = vec![vec![0u32; m + 1]; n + 1];
     for i in (0..n).rev() {
@@ -1227,6 +1250,9 @@ fn tokens(s: &str, characters: bool) -> Vec<String> {
 fn word_diff(a: &Paragraph, b: &Paragraph, ins: u32, del: u32, opts: &CompareOptions) -> Paragraph {
     let (at, bt) = (a.plain_text(), b.plain_text());
     let chars = opts.characters && at.chars().count().max(bt.chars().count()) <= MAX_CHAR_DIFF;
+    if opts.characters && !chars {
+        COARSE.with(|c| c.set((c.get().0 + 1, c.get().1)));
+    }
     let (ta, tb) = (tokens(&at, chars), tokens(&bt, chars));
     let ops = lcs_ops(&ta.iter().map(|t| opts.key(t)).collect::<Vec<_>>(), &tb.iter().map(|t| opts.key(t)).collect::<Vec<_>>());
     let mut p = Paragraph::new();
@@ -1310,6 +1336,7 @@ fn inspect_doc(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 /// Most hidden pieces (and removed notes) `file.inspect` lists (the count is always exact).
+// AGREED LIMIT (owner, 2026-11-28): 1,000 hidden pieces listed (the answer says truncated), 1,000 characters of a removed note (marked with … when cut) — why: item 26 rule 3, "Lists inside Answers, Agreed" — arbitrary by agreement.
 const MAX_HIDDEN_LISTED: usize = 1000;
 /// Most characters of a removed note's text `file.inspect` echoes.
 const MAX_NOTE_TEXT: usize = 1000;
@@ -1368,7 +1395,13 @@ fn remove_hidden(doc: &mut Document) -> Result<Vec<Value>, CmdError> {
         }
         // Only the echo is capped; every such note goes.
         if out.len() < MAX_HIDDEN_LISTED {
-            let text: String = doc.plain_text(StoryRef::Part(id)).replace('\u{FFFC}', "").trim().chars().take(MAX_NOTE_TEXT).collect();
+            // (item 26: a note cut to its first 1,000 characters ends with … — it was cut without a word)
+            let whole = doc.plain_text(StoryRef::Part(id)).replace('\u{FFFC}', "");
+            let whole = whole.trim();
+            let mut text: String = whole.chars().take(MAX_NOTE_TEXT).collect();
+            if whole.chars().count() > MAX_NOTE_TEXT {
+                text.push('…');
+            }
             out.push(json!({"kind": story_kind(doc, StoryRef::Part(id)), "part": id, "text": text}));
         }
         doc.parts.remove(&id);

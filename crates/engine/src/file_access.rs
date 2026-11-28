@@ -230,7 +230,8 @@ pub(crate) fn keep_old(dest: &Path) -> std::io::Result<()> {
     }
     let (Some(dir), Some(name)) = (dest.parent(), dest.file_name()) else { return Ok(()) };
     let name = name.to_string_lossy();
-    for n in 1..1000u32 {
+    // (item 26: no count — past OLD_999 the save failed)
+    for n in 1..u32::MAX {
         let old = if n == 1 { dir.join(format!("OLD_{name}")) } else { dir.join(format!("OLD_{n}_{name}")) };
         let made = match std::fs::hard_link(dest, &old) {
             Ok(()) => Ok(()),

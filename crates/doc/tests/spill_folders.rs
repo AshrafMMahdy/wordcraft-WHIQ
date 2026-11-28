@@ -38,7 +38,7 @@ fn a_live_process_keeps_its_spill_files_and_a_dead_ones_go() {
     assert!(m.is_spilled("a.png"));
     assert!(spill_dir().starts_with(&base) && spill_dir().ends_with(format!("pid-{}", std::process::id())));
 
-    let n = sweep_stale(Duration::from_secs(0));
+    let n = sweep_stale();
     assert_eq!(n, 1, "only the dead process's file");
     assert!(live.join("0.part").exists(), "a live process's picture is never swept, whatever its age");
     assert!(!dead.exists());

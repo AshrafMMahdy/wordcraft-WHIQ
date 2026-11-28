@@ -11,10 +11,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static BUDGET: AtomicU64 = AtomicU64::new(0);
 
 /// The memory budget in bytes.
+// AGREED LIMIT (owner, 2026-11-28): without --max-memory-mb, half the machine's memory (4 GiB where the system does not tell it), at least 256 MiB — every reader's limit is a share of it; server_status says which — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because the readers must stop before the machine runs out.
 pub fn budget() -> u64 {
     match BUDGET.load(Ordering::Relaxed) {
         0 => machine_memory().map(|m| m / 2).unwrap_or(4 << 30).max(256 << 20),
         b => b,
+    }
+}
+
+/// Where the budget comes from, for server_status (item 26).
+pub fn budget_source() -> &'static str {
+    if BUDGET.load(Ordering::Relaxed) != 0 {
+        "--max-memory-mb"
+    } else if machine_memory().is_some() {
+        "half the machine's memory"
+    } else {
+        "4 GiB (the system does not tell its memory)"
     }
 }
 

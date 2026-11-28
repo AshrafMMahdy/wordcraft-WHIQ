@@ -15,6 +15,7 @@ pub mod chart;
 mod cjk_numbers;
 pub mod cluster;
 pub mod collate;
+pub mod notes;
 pub mod connector;
 pub mod control;
 pub mod edit;

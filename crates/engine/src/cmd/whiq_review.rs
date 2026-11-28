@@ -229,6 +229,7 @@ fn distance(a: &[char], b: &[char]) -> usize {
 /// The best fuzzy matches of `needle` (windows starting and ending at word boundaries, of about
 /// its length), best first.
 fn fuzzy_hits(vis: &[Vis], needle: &[char], min_score: f64, limit: usize) -> Vec<Hit> {
+    // AGREED LIMIT (owner, 2026-11-28): a fuzzy anchor compared on its first 400 characters, over at most 400,000 windows — why: item 26 rule 7, "Analysis thresholds - agreed as long as it is visible" — necessary because the search costs the length times the document (each match's score is in the answer).
     const MAX_NEEDLE: usize = 400;
     const MAX_WINDOWS: usize = 400_000;
     let (n, _) = normalise(needle.get(..needle.len().min(MAX_NEEDLE)).unwrap_or(&[]));
@@ -350,12 +351,19 @@ fn edit(s: &mut Session, v: &Value) -> CmdResult {
             "`ops` must list at least one operation, e.g. [{\"op\": \"replace\", \"anchor\": \"old\", \"with\": \"new\"}]".into(),
         ));
     }
+    // AGREED LIMIT (owner, 2026-11-28): 10,000 operations in one review_edit — more is refused, naming it — why: item 26 rule 5 — arbitrary by agreement (a batch is undone as one).
     if ops.len() > 10_000 {
         return Err(CmdError::Params("at most 10000 operations in one batch".into()));
     }
     let tracked = p::bool(v, "tracked").unwrap_or(true);
     let fuzzy = p::bool(v, "fuzzy").unwrap_or(true);
-    let min_score = p::f32(v, "minScore").map(f64::from).filter(|x| x.is_finite()).unwrap_or(0.8).clamp(0.5, 1.0);
+    // (item 26: a minScore outside 0.5 to 1 is refused; it was moved into range)
+    // AGREED LIMIT (owner, 2026-11-28): 0.8 when not given; 0.5 to 1 — the least score a fuzzy match of review_edit takes — why: item 26 rule 7, "Analysis thresholds - agreed as long as it is visible" — arbitrary by agreement (each match's score is in the answer).
+    let min_score = match p::f32(v, "minScore").map(f64::from) {
+        None => 0.8,
+        Some(x) if (0.5..=1.0).contains(&x) => x,
+        Some(x) => return Err(CmdError::Params(format!("minScore is from 0.5 to 1 (got {x})"))),
+    };
     let keep_going = p::bool(v, "keepGoing").unwrap_or(false);
     let was_tracking = s.doc.settings.track_changes;
     s.doc.settings.track_changes = tracked || s.doc.settings.protection.as_deref() == Some("trackedChanges");
@@ -960,7 +968,12 @@ fn resolve(s: &mut Session, v: &Value) -> CmdResult {
 fn find(s: &mut Session, v: &Value) -> CmdResult {
     let anchor = text_of(v, &["anchor", "text", "find"]).ok_or_else(|| CmdError::Params("`anchor` is required".into()))?;
     let fuzzy = p::bool(v, "fuzzy").unwrap_or(true);
-    let min_score = p::f32(v, "minScore").map(f64::from).filter(|x| x.is_finite()).unwrap_or(0.8).clamp(0.3, 1.0);
+    // (item 26: a minScore outside 0.3 to 1 is refused; it was moved into range)
+    let min_score = match p::f32(v, "minScore").map(f64::from) {
+        None => 0.8,
+        Some(x) if (0.3..=1.0).contains(&x) => x,
+        Some(x) => return Err(CmdError::Params(format!("minScore is from 0.3 to 1 (got {x})"))),
+    };
     let vis = visible(s);
     let hits = locate(&vis, anchor, p::bool(v, "matchCase").unwrap_or(false), fuzzy, min_score);
     let list: Vec<Value> = hits.iter().map(|h| h.json(&vis)).collect();

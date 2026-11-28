@@ -112,8 +112,16 @@ impl Headless {
             "document.inspect" => self.session.run("document.inspect", &params).map_err(|e| e.to_string()),
             "ui.parity" => Ok(wordcraft_engine::catalog::parity(&self.session.registry)),
             "ui.render" | "render.page" => {
-                let page = params.get("page").and_then(Value::as_u64).unwrap_or(1).max(1) as usize - 1;
-                let scale = params.get("scale").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.1, 8.0) as f32;
+                // (item 26: page 0 and a scale outside 0.1 to 8 are refused; they were moved into range)
+                let page = match params.get("page").and_then(Value::as_u64) {
+                    Some(0) => return Err("page counts from 1".to_string()),
+                    n => n.unwrap_or(1) as usize - 1,
+                };
+                let scale = match params.get("scale").and_then(Value::as_f64) {
+                    None => 1.0,
+                    Some(x) if (0.1..=8.0).contains(&x) => x as f32,
+                    Some(x) => return Err(format!("scale is from 0.1 to 8 (got {x})")),
+                };
                 // WHIQ: `markup` picks the printed page with or without Print Markup (as a PDF
                 // export does); without it, the page as the editing view lays it out.
                 // WHIQ: a printed page is laid out holding only itself in memory: the pages before

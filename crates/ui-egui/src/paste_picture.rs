@@ -26,6 +26,7 @@ pub enum ClipboardPicture {
 }
 
 /// Longest side of a pasted picture, in pixels.
+// AGREED LIMIT (owner, 2026-11-28): a pasted or dropped picture at most 16,000 px a side, 50 Mpx, 200 MiB, 20 files at once — larger is refused with the reason — why: item 26 rule 8 (the desktop app) — necessary because a picture is decoded into memory.
 pub const MAX_SIDE: usize = 16_000;
 /// Most pixels in a pasted picture (200 MB of RGBA).
 pub const MAX_PIXELS: usize = 50_000_000;

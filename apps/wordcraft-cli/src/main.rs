@@ -674,7 +674,7 @@ fn run<S: AsRef<OsStr>>(args: &[S]) -> Result<(), Failure> {
                 wordcraft_engine::doc::memory::set_budget(b);
             }
             // WHIQ: spill files (pictures kept on disk) a killed process left behind go.
-            let swept = wordcraft_engine::doc::media::sweep_stale(std::time::Duration::from_secs(24 * 3600));
+            let swept = wordcraft_engine::doc::media::sweep_stale();
             if swept > 0 {
                 eprintln!("wordcraft-cli: removed {swept} stale spill file(s) from {}", wordcraft_engine::doc::media::spill_dir().display());
             }

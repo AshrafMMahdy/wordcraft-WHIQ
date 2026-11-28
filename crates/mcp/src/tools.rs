@@ -224,14 +224,17 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value) -> ToolResult {
             if ext == "png" {
                 wrap(exec(b, "file.exportPng", json!({"path": p})))
             } else {
-                wrap(exec(
-                    b,
-                    "file.save",
-                    match p {
-                        Some(p) => json!({"path": p}),
-                        None => json!({}),
-                    },
-                ))
+                // (item 26: a document never saved, with no `path`, is refused; it answered success, saved: false, and wrote nothing
+                // — the desktop's Save As dialog, which no agent sees)
+                match exec(b, "file.save", match p {
+                    Some(p) => json!({"path": p}),
+                    None => json!({}),
+                }) {
+                    Ok(v) if p.is_none() && v["saved"] == false => {
+                        ToolResult::error("this document has never been saved: give `path` (a file inside the write root) to save it")
+                    }
+                    r => wrap(r),
+                }
             }
         }
         "type_text" => {

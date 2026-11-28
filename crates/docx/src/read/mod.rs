@@ -40,6 +40,7 @@ const MAX_TABLE_FONTS: usize = 2000;
 const MAX_FONT_NAME: usize = 256;
 
 /// Most parts (headers, notes, comments, text boxes) we create from one file.
+// AGREED LIMIT (owner, 2026-11-28): 50,000 stories (headers, footers, notes, comments, text boxes) and the other reader caps below (10,000 sources, 64 bibliography parts, 64 / 100,000 moves, 2,000 table fonts, 256 / 64-character names) — why: item 26 rule 6, "Necessary limits - agreed" — necessary because a hostile file repeats them without end (no document of Word holds as many).
 const MAX_PARTS: usize = 50_000;
 /// Deepest chain of headers/footers whose own sections reference further headers/footers.
 const MAX_HF_DEPTH: usize = 4;
@@ -704,6 +705,9 @@ impl Reader<'_> {
             return Some(*id);
         }
         if self.doc.parts.len() >= MAX_PARTS || self.hf_depth >= MAX_HF_DEPTH {
+            if self.doc.parts.len() >= MAX_PARTS {
+                wordcraft_doc::notes::note(format!("the file holds more than {MAX_PARTS} stories (headers, footers, notes, comments, text boxes): the ones past them were not read"));
+            }
             return None;
         }
         // Reserve the id first so a (malformed) self-reference can't recurse.
@@ -1182,6 +1186,7 @@ impl Reader<'_> {
             }
             let Some(fid) = n.attr("w:id").and_then(int) else { continue };
             if self.doc.parts.len() >= MAX_PARTS {
+                wordcraft_doc::notes::note(format!("the file holds more than {MAX_PARTS} stories (headers, footers, notes, comments, text boxes): the ones past them were not read"));
                 break;
             }
             // Reserve the id first: the note's own reference mark points at it.
@@ -1261,6 +1266,7 @@ impl Reader<'_> {
         let mut entries: BTreeMap<u32, Comment> = BTreeMap::new();
         for c in root.children("w:comment") {
             if self.doc.parts.len() >= MAX_PARTS {
+                wordcraft_doc::notes::note(format!("the file holds more than {MAX_PARTS} stories (headers, footers, notes, comments, text boxes): the ones past them were not read"));
                 break;
             }
             let file_id = c.attr("w:id").unwrap_or("").to_string();

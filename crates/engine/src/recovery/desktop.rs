@@ -9,6 +9,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 use wordcraft_doc::Document;
 
+// AGREED LIMIT (owner, 2026-11-28): the app's crash recovery every 10 s, up to 256 MiB a record, 128 records, 16 files, 2 GiB of disk — why: item 26 rule 8 (the desktop app) — arbitrary by agreement.
 const INTERVAL: Duration = Duration::from_secs(10);
 const MAX_BYTES: u64 = 256 << 20;
 const MAX_RECORDS: usize = 128;

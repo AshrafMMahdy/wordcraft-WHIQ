@@ -15,6 +15,7 @@ use crate::{CmdError, Session, p};
 
 /// Most pages (counting copies) the desktop's native print dialog sends in one job. A PDF print
 /// job (`file.printPdf`) has no such limit: it is written a page at a time.
+// AGREED LIMIT (owner, 2026-11-28): 5,000 pages a print job, 500 characters a page range, 999 copies — more is refused in words — why: item 26 rule 6 — arbitrary by agreement (the desktop's print; PDF export has no page cap).
 pub const MAX_PRINT_PAGES: usize = 5000;
 
 /// Longest page-range text accepted.
@@ -110,7 +111,14 @@ pub fn plan(v: &Value, total: usize, current: (usize, usize)) -> Result<PrintPla
     if pages.is_empty() {
         return Err(bad("no pages to print with these settings".into()));
     }
-    let copies = p::u64(v, "copies").unwrap_or(1).clamp(1, u64::from(MAX_COPIES)) as u32;
+    // (item 26: copies outside 1 to 999 are refused; they were moved into range)
+    let copies = match v.get("copies").filter(|x| !x.is_null()) {
+        None => 1,
+        Some(x) => match x.as_f64().filter(|n| n.fract() == 0.0 && (1.0..=f64::from(MAX_COPIES)).contains(n)) {
+            Some(n) => n as u32,
+            None => return Err(bad(format!("copies is a whole number from 1 to {MAX_COPIES} (got {x})"))),
+        },
+    };
     let chosen = pages.len();
     // WHIQ: a job is as many pages as it asks for (copies are drawn a pass at a time, not held).
     let Some(total_out) = chosen.checked_mul(copies as usize) else {
@@ -247,11 +255,12 @@ mod tests {
         assert!(p(json!({"range": "custom"})).is_err(), "custom needs pages");
         assert!(p(json!({"range": "everything"})).is_err());
         assert!(p(json!({"range": "current", "parity": "even"})).is_err(), "page 3 is odd: nothing left");
-        // Hostile copies are clamped; a job that would be too big is refused, not allocated.
-        assert_eq!(p(json!({"range": "current", "copies": 1e12})).map(|v| v.len()), Ok(MAX_COPIES as usize));
+        // (item 26) copies outside 1 to 999 are refused in words; a job that would be too big is refused, not allocated.
+        assert!(p(json!({"range": "current", "copies": 1e12})).unwrap_err().to_string().contains("copies is a whole number from 1 to 999"));
+        assert_eq!(p(json!({"range": "current", "copies": 999})).map(|v| v.len()), Ok(MAX_COPIES as usize));
         // A big job is the job: 999 copies of 600 pages is 599,400 pages (drawn a pass at a time).
         assert_eq!(plan(&json!({"copies": 999}), 600, (0, 0)).map(|p| p.pages.len()), Ok(599_400));
-        assert_eq!(p(json!({"copies": -5, "range": "current"})), Ok(vec![2]));
+        assert!(p(json!({"copies": -5, "range": "current"})).unwrap_err().to_string().contains("copies is a whole number from 1 to 999 (got -5)"));
     }
 
     #[test]

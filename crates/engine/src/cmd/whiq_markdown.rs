@@ -43,6 +43,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("file.importMarkdown", "Import Markdown", "Agents", import).params(IMPORT_PARAMS),
         CommandSpec::new("styles.applyTheme", "Apply Theme", "Agents", |s, v| {
+            check_theme(v.get("theme").unwrap_or(v))?;
             let theme = Theme::from_json(v.get("theme").unwrap_or(v));
             let applied = apply_theme(s, &theme)?;
             Ok(json!({"applied": applied}))
@@ -78,6 +79,15 @@ pub struct Theme {
     pub table_header: Option<Rgb>,
     pub table_header_text: Option<Rgb>,
     pub logo: Option<String>,
+}
+
+/// A theme's text size outside 4–96 pt is refused, naming it (item 26: it was dropped without a word).
+// AGREED LIMIT (owner, 2026-11-28): 4 to 96 pt — a theme's body text size — why: item 26 rule 1, "Wrong input - Agreed" — arbitrary by agreement (a body size outside it is no document's).
+fn check_theme(v: &Value) -> Result<(), CmdError> {
+    match v.get("size").or_else(|| v.get("font_size")) {
+        Some(x) if !x.as_f64().is_some_and(|n| (4.0..=96.0).contains(&n)) => Err(CmdError::Params(format!("theme size is from 4 to 96 pt (got {x})"))),
+        _ => Ok(()),
+    }
 }
 
 impl Theme {
@@ -250,6 +260,7 @@ fn mime(bytes: &[u8], name: &str) -> Option<&'static str> {
 /// `![alt](path)` with a file path → a `data:` URI (so the importer embeds the picture). Paths are
 /// read inside the read root, relative to `base`.
 fn embed_images(line: &str, base: &std::path::Path, notes: &mut Vec<String>, images: &mut usize) -> String {
+    // AGREED LIMIT (owner, 2026-11-28): 32 MB a picture in imported Markdown — a larger one is left out with a warning, its alt text kept — why: item 26 rule 6 — necessary because the picture is read into memory.
     const MAX_IMAGE: u64 = 32 * 1024 * 1024;
     let mut out = String::new();
     let mut rest = line;
@@ -572,8 +583,12 @@ fn literal_flow(blocks: &[Value]) -> Result<(Flow, Vec<Option<String>>, usize), 
             "paragraph" | "para" | "p" | "text" | "heading" | "h" => {
                 let mut q = literal_para(b, &at)?;
                 let level = p::u64(b, "heading").or_else(|| p::u64(b, "level")).or_else(|| matches!(kind.as_str(), "heading" | "h").then_some(1));
+                // (item 26: a level outside 1 to 6 is refused; 9 was made 6 without a word)
                 if let Some(n) = level {
-                    q.kind = FKind::Heading(n.clamp(1, 6) as u8);
+                    if !(1..=6).contains(&n) {
+                        return Err(CmdError::Params(format!("{at}: a heading level is from 1 to 6 (got {n})")));
+                    }
+                    q.kind = FKind::Heading(n as u8);
                 }
                 q.page_break = std::mem::take(&mut page_break);
                 flow.blocks.push(FBlock::Para(q));
@@ -612,6 +627,7 @@ fn import(s: &mut Session, v: &Value) -> CmdResult {
     let truthy = |k: &str| -> Option<bool> {
         p::bool(v, k).or_else(|| get(k).map(|x| matches!(x.to_ascii_lowercase().as_str(), "true" | "yes" | "1" | "on")))
     };
+    check_theme(v.get("theme").unwrap_or(&Value::Null))?;
     let mut theme = Theme::from_json(v.get("theme").unwrap_or(&Value::Null));
     // Theme keys in the front matter fill what the argument leaves out.
     let fm_theme = Theme::from_json(&Value::Object(fm.iter().map(|(k, x)| (k.clone(), json!(x))).collect()));
@@ -831,7 +847,14 @@ fn import(s: &mut Session, v: &Value) -> CmdResult {
         let at = toc_at.unwrap_or(0);
         let at = at.min(s.doc.body.len().saturating_sub(1));
         s.sel = Selection::caret(Pos { story: StoryRef::Body, path: wordcraft_doc::Path::top(at), off: 0 });
-        let levels = get("toc_levels").and_then(|l| l.parse::<u64>().ok()).unwrap_or(3).clamp(1, 9);
+        // (item 26: levels outside 1 to 9, or not a number, are refused; they were moved into range or read as 3)
+        let levels = match get("toc_levels") {
+            None => 3,
+            Some(l) => match l.parse::<u64>() {
+                Ok(n) if (1..=9).contains(&n) => n,
+                _ => return Err(CmdError::Params(format!("toc_levels is a number of heading levels from 1 to 9 (got {l})"))),
+            },
+        };
         let before = s.doc.body.len();
         s.join_next_undo();
         s.run("references.toc", &json!({"levels": levels, "hyperlinks": true})).map_err(|e| CmdError::Failed(format!("table of contents: {e}")))?;

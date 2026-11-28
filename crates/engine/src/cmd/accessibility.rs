@@ -13,8 +13,6 @@ use wordcraft_doc::props::{Rgb, TextColor, VMerge};
 use wordcraft_doc::table::Table;
 use wordcraft_doc::{Block, Document, Paragraph, Path, Pos, StoryRef};
 
-/// Most issues reported (a hostile document can't make the report huge).
-const MAX_ISSUES: usize = 500;
 /// This many empty paragraphs in a row look like spacing made with Enter.
 const BLANK_RUN: usize = 3;
 
@@ -28,7 +26,7 @@ pub fn check(doc: &Document) -> Vec<Value> {
         _ => 2,
     };
     c.issues.sort_by_key(rank);
-    c.issues.truncate(MAX_ISSUES);
+    // (item 26: every issue; past 500 the rest were left out without a word — an answer lists 25 with the count and the file)
     c.issues
 }
 
@@ -43,9 +41,7 @@ fn at(path: &Path, off: usize) -> Pos {
 
 impl Checker<'_> {
     fn push(&mut self, v: Value) {
-        if self.issues.len() < MAX_ISSUES * 2 {
-            self.issues.push(v);
-        }
+        self.issues.push(v);
     }
 
     fn run(&mut self) {

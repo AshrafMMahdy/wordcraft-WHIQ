@@ -43,6 +43,7 @@ use table::ParaOut;
 
 /// Largest stream we materialise (bytes) at the smallest memory budget. WHIQ: the working limit
 /// ([`max_stream`]) is the whole memory budget when that is more.
+// AGREED LIMIT (owner, 2026-11-28): 1 GiB a stream, 64 Mi characters of text (or their shares of the budget) — a .doc past them is refused with the reason — why: item 26 rule 6 — necessary because a stream is read into memory.
 const MAX_STREAM: u64 = 1 << 30;
 
 fn max_stream() -> u64 {

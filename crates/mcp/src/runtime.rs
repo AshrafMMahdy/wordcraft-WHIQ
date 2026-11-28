@@ -503,6 +503,9 @@ fn status_json_with(
             "measured": rss.is_some(),
             "source": recover::rss_source(),
             "document_bytes": doc_bytes,
+            // (item 26: the readers' budget and where it comes from)
+            "budget_bytes": wordcraft_engine::doc::memory::budget(),
+            "budget_source": wordcraft_engine::doc::memory::budget_source(),
         },
         "fonts": fonts_json(),
         "roots": {

@@ -157,6 +157,7 @@ impl Remote {
         self.key = None;
         let mut last = std::io::Error::new(std::io::ErrorKind::NotFound, format!("cannot resolve {}", self.addr));
         for sa in self.addr.to_socket_addrs()? {
+            // AGREED LIMIT (owner, 2026-11-28): 0.8 s to connect to the app, 90 s for each request (--connect) — past them the call answers an error naming the app — why: item 26 rule 8 (the desktop app) — arbitrary by agreement.
             match TcpStream::connect_timeout(&sa, Duration::from_millis(800)) {
                 Ok(s) => {
                     s.set_nodelay(true).ok();

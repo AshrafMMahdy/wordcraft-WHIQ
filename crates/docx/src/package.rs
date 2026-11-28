@@ -14,6 +14,7 @@ use crate::xml::{self, El};
 
 /// Largest single part we decompress at the smallest memory budget ([`max_part`]: half the
 /// budget when that is more).
+// AGREED LIMIT (owner, 2026-11-28): 256 MiB a part, 512 MiB in all, 20,000 zip entries (or their shares of the memory budget) — a .docx past them is refused with the numbers — why: item 26 rule 6, "Necessary limits - agreed" — necessary because a part is held in memory to be read.
 pub const MAX_PART: u64 = 256 * 1024 * 1024;
 /// Largest total of all decompressed parts at the smallest memory budget ([`max_total`]: twice
 /// the budget when that is more).
@@ -36,6 +37,7 @@ pub fn max_entries() -> usize {
 }
 
 /// A part this big must not claim more than [`BOMB_RATIO`] times its compressed size.
+// AGREED LIMIT (owner, 2026-11-28): a part over 256 MB that inflates more than 1,000:1 is refused, saying so — why: item 26 rule 6 — necessary because a zip bomb fills the memory.
 const BOMB_FLOOR: u64 = 256 << 20;
 const BOMB_RATIO: u64 = 1000;
 

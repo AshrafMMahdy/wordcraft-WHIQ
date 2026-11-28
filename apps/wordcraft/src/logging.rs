@@ -34,6 +34,7 @@ pub const LOG_FILE: &str = "wordcraft.log";
 /// How many previous logs are kept (`wordcraft.1.log` … `wordcraft.<KEEP>.log`).
 pub const KEEP: usize = 2;
 /// The log file stops growing past this size (a runaway warning can't fill the disk).
+// AGREED LIMIT (owner, 2026-11-28): 16 MiB a log file, 512 lines waiting — why: item 26 rule 8 (the desktop app) — arbitrary by agreement (harmless).
 pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 /// Records kept in memory until the log file is attached.
 pub const MAX_PENDING: usize = 512;

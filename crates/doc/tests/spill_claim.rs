@@ -60,7 +60,7 @@ fn claim_empties_our_folder_and_the_sweep_takes_only_dead_folders() {
         legacy
     };
 
-    let n = sweep_stale(Duration::from_secs(0));
+    let n = sweep_stale();
     assert!(!dead.exists(), "a folder whose lock is free is swept");
     #[cfg(unix)]
     {
@@ -75,7 +75,7 @@ fn claim_empties_our_folder_and_the_sweep_takes_only_dead_folders() {
 
     // Once the live handle lets go (the process died), the next sweep takes it.
     drop(live_lock);
-    sweep_stale(Duration::from_secs(0));
+    sweep_stale();
     assert!(!live.exists());
     std::fs::remove_dir_all(&base).unwrap();
 }
