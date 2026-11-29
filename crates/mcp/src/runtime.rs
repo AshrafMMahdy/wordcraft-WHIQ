@@ -111,7 +111,8 @@ fn progress_notification(f: &mut Inflight) -> Option<Value> {
     let now = Instant::now();
     let counted = p.total > 0 && (p.done as f64) > f.sent;
     // AGREED LIMIT (owner, 2026-11-28): 1 s — a call with a progressToken gets a progress notification at least this often — why: item 26 rule 5 — arbitrary by agreement.
-    let beat = f.sent_at.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1));
+    // (item 29.3: the first beat a second after the call began, not at once — a note at 0 s went out with a quick call's answer)
+    let beat = now.duration_since(f.sent_at.unwrap_or(f.started)) >= Duration::from_secs(1);
     if !counted && !beat {
         return None;
     }
@@ -789,8 +790,11 @@ pub fn serve(
         if !matches!(ev, Some(Event::Signal | Event::Eof)) {
             checkpoints.tick(&shared, &options);
         }
-        // The running call's progress, to a client that asked for it.
-        if let Some(n) = inflight.as_mut().and_then(progress_notification) {
+        // The running call's progress, to a client that asked for it — not when its answer has just come (item 29.3: sent with the
+        // answer, the client read it after the answer, as a progress of a call it no longer knew, and logged a transport error).
+        if !matches!(ev, Some(Event::Done { notify: false, .. }))
+            && let Some(n) = inflight.as_mut().and_then(progress_notification)
+        {
             write_line(&mut output, &n)?;
         }
         // Calls that waited their time behind the running one: busy.

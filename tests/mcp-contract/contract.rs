@@ -179,6 +179,21 @@ fn job_result(m: &mut Mcp, jid: &str) -> Value {
     })
 }
 
+// (item 29.3) A call answered at once gets no progress note sent with its answer: the client reads notes after the answer, and
+// took each for a call it no longer knew ("Received a progress notification for an unknown token").
+#[test]
+fn a_quick_call_gets_no_progress_with_its_answer() {
+    let d = Dir::new("quick-progress");
+    let mut m = Mcp::start(&d.0, &[]);
+    for i in 0..5 {
+        let id = m.send("tools/call", json!({"name": "get_text", "arguments": {}, "_meta": {"progressToken": format!("quick-{i}")}}));
+        let r = m.reply(id);
+        assert_eq!(r["result"]["isError"], false, "{r}");
+    }
+    let notes: Vec<&Value> = m.notifications.iter().filter(|n| n["params"]["progressToken"].as_str().is_some_and(|t| t.starts_with("quick-"))).collect();
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
 // §5 Every long call reports progress (job_status, server_status, notifications/progress when
 // asked for), and `cancel` stops it at its next safe point with the document consistent.
 #[test]

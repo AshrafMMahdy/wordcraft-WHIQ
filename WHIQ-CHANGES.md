@@ -554,3 +554,7 @@ saved whole).
 A cut answer is saved whole in the write root, as written above: the whole copy of every answer cut at the end (a preview or Markdown part over the rule, an error, a long warnings list) went to the system's temp folder, where
 neither the platform (it reads a cut answer from the engine's write root only) nor an agent could reach it. Contract test:
 `a_cut_answer_is_saved_whole_in_the_write_root`.
+
+A call with a progress token gets its first progress note a second after it began, not at once, and none in the turn its answer is written: a note at 0 s went out
+with a quick call's answer, and the MCP client, which reads notes after answers, logged it as a progress of a call it no longer
+knew ("Received a progress notification for an unknown token"). Contract test: `a_quick_call_gets_no_progress_with_its_answer`.
