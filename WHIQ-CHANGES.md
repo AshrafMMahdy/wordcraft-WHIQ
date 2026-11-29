@@ -548,3 +548,9 @@ The same faults looked for here: the warnings and the renamed files added after 
 held to the rules too (25 of a long list with its total and the file; the answer within 131,072 characters, cut by structure and
 saved whole).
 
+
+### Item 29.3 (2026-11-29)
+
+A cut answer is saved whole in the write root, as written above: the whole copy of every answer cut at the end (a preview or Markdown part over the rule, an error, a long warnings list) went to the system's temp folder, where
+neither the platform (it reads a cut answer from the engine's write root only) nor an agent could reach it. Contract test:
+`a_cut_answer_is_saved_whole_in_the_write_root`.

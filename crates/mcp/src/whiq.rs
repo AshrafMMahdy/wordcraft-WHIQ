@@ -396,16 +396,24 @@ pub fn error_result(e: &ToolError, warnings: &[String]) -> Value {
         text.push_str(&format!("\nwarnings: {}", warnings.join("; ")));
     }
     // (item 26, from DeckCraft's blind review: an error is held to the answer rule too — a message can echo what was sent)
-    let body = crate::answer_cap::cap(crate::answer_cap::listed(body, "error", None), "error", None, "");
+    let root = answer_root();
+    let body = crate::answer_cap::cap(crate::answer_cap::listed(body, "error", root.as_deref()), "error", root.as_deref(), "");
     if body.get("result_truncated").is_some() || body.get("warnings_total").is_some() {
         text = serde_json::to_string(&body).unwrap_or_default();
     }
     json!({"content": [{"type": "text", "text": text}], "isError": true, "structuredContent": body})
 }
 
+/// The folder a cut answer's whole copy is saved in: the write root (item 29.3 — it went to the system's temp folder, where neither
+/// the platform, which reads a cut answer from the engine's write root, nor an agent could reach it).
+fn answer_root() -> Option<std::path::PathBuf> {
+    wordcraft_engine::file_access::current().and_then(|r| r.write_root().map(Path::to_path_buf))
+}
+
 /// A successful JSON result: `v` (an object; other values under `result`) as text and as
 /// structured content, with warnings and notes added.
 pub fn json_result(v: Value, warnings: &[String]) -> Value {
+    let root = answer_root();
     let mut obj = match v {
         Value::Object(m) => m,
         other => {
@@ -421,12 +429,12 @@ pub fn json_result(v: Value, warnings: &[String]) -> Value {
     // 25 of a long list with its total and the file, and the whole answer within the rule)
     for k in ["warnings", "previous_files_renamed"] {
         if obj.get(k).and_then(Value::as_array).is_some_and(|a| a.len() > crate::answer_cap::LISTED)
-            && let Value::Object(cut) = crate::answer_cap::listed(json!({ k: obj.remove(k).unwrap_or(Value::Null) }), "answer", None)
+            && let Value::Object(cut) = crate::answer_cap::listed(json!({ k: obj.remove(k).unwrap_or(Value::Null) }), "answer", root.as_deref())
         {
             obj.extend(cut);
         }
     }
-    let v = crate::answer_cap::cap(Value::Object(obj), "answer", None, "");
+    let v = crate::answer_cap::cap(Value::Object(obj), "answer", root.as_deref(), "");
     // (item 26: the text is the compact JSON, the size the answer rule measures; the pretty form was larger than the rule allowed)
     json!({"content": [{"type": "text", "text": serde_json::to_string(&v).unwrap_or_default()}], "isError": false, "structuredContent": v})
 }
@@ -1079,7 +1087,8 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     match out {
         Ok(Out::Json(v)) => {
             let mut v = match name.as_str() {
-                // WHIQ: these come in parts of the caller's size: never cut.
+                // WHIQ: these come in parts of the caller's size, not paged here; a part over the answer rule is cut by structure in
+                // json_result, the whole saved in the write root (the platform's preview reads it from there).
                 "render_page" | "render_preview" | "export_markdown" => v,
                 // (a page that still does not fit — one item larger than the rule — is cut by structure, the whole in a file)
                 "inspect_document" => crate::answer_cap::cap(trim_window(v, from, max), &name, dir.as_deref(), ""),

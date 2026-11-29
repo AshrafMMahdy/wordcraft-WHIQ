@@ -1433,3 +1433,25 @@ fn export_markdown_reads_path_and_never_writes_over_it() {
     assert_eq!(std::fs::read(d.path("contract.docx")).unwrap(), before);
     m.err("export_markdown", json!({"path": "missing.docx"}), "not_found");
 }
+
+/// WHIQ item 29.3: the whole copy of a cut answer — a long warnings list, an error that echoes what was sent — is saved in the write
+/// root, where the platform reads it and an agent can open it (it went to the system's temp folder).
+#[test]
+fn a_cut_answer_is_saved_whole_in_the_write_root() {
+    let d = Dir::new("cut-root");
+    let mut m = Mcp::start(&d.0, &[]);
+    m.ok("type_text", json!({"text": "One paragraph."}));
+    let mut many = serde_json::Map::new();
+    for i in 0..3000 {
+        many.insert(format!("unknown_{i}"), json!(i));
+    }
+    let r = m.call("get_text", Value::Object(many));
+    let sc = &r["structuredContent"];
+    assert_eq!(sc["warnings_total"], 3000, "{}", &sc.to_string()[..300.min(sc.to_string().len())]);
+    let note = sc["warnings_note"].as_str().unwrap_or("");
+    let root = d.0.to_string_lossy().to_string();
+    assert!(note.contains(&root), "the list's file is in the write root: {note}");
+    let r = m.call("open_document", json!({"path": format!("{}.docx", "x".repeat(300_000))}));
+    let path = r["structuredContent"]["result_truncated"]["full_result_path"].as_str().unwrap_or("").to_string();
+    assert!(path.starts_with(&root) && std::path::Path::new(&path).is_file(), "the cut error is saved whole in the write root: {}", &r.to_string()[..400.min(r.to_string().len())]);
+}
