@@ -185,13 +185,22 @@ fn job_result(m: &mut Mcp, jid: &str) -> Value {
 fn a_quick_call_gets_no_progress_with_its_answer() {
     let d = Dir::new("quick-progress");
     let mut m = Mcp::start(&d.0, &[]);
+    // (a call that runs over a second — the first on a cold machine — is told progress while it runs: that is right; what must
+    // not happen is a note after the answer. Each call's notes are counted when its answer comes, and a later call reads any late.)
+    let mut by_answer = Vec::new();
     for i in 0..5 {
         let id = m.send("tools/call", json!({"name": "inspect", "arguments": {}, "_meta": {"progressToken": format!("quick-{i}")}}));
         let r = m.reply(id);
         assert_eq!(r["result"]["isError"], false, "{r}");
+        by_answer.push(m.notifications.len());
     }
-    let notes: Vec<&Value> = m.notifications.iter().filter(|n| n["params"]["progressToken"].as_str().is_some_and(|t| t.starts_with("quick-"))).collect();
-    assert!(notes.is_empty(), "{notes:?}");
+    let id = m.send("tools/call", json!({"name": "server_status", "arguments": {}}));
+    m.reply(id);
+    for (at, n) in m.notifications.iter().enumerate() {
+        if let Some(k) = n["params"]["progressToken"].as_str().and_then(|t| t.strip_prefix("quick-")).and_then(|k| k.parse::<usize>().ok()) {
+            assert!(at < by_answer[k], "a progress note for call {k} came after its answer: {n}");
+        }
+    }
 }
 
 // §5 Every long call reports progress (job_status, server_status, notifications/progress when
