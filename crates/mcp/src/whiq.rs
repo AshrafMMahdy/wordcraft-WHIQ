@@ -81,6 +81,14 @@ fn ann(name: &str) -> Ann {
 /// starts the document the server works on (replacing the open one), which is the file of the
 /// first `read` argument when one is given. Tools that read no file have no entry.
 fn files_meta(name: &str) -> Option<Value> {
+    // (item 29.8) the commands `execute` and `batch` run that read a file the call names: their parameters naming it, for a
+    // supervisor that stages them (`commands`: command id → the params keys)
+    if matches!(name, "execute" | "batch") {
+        return Some(json!({"read": [], "opens": false, "commands": {
+            "insert.picture": ["path"], "insert.textFromFile": ["path"], "styles.organizer": ["path"], "styles.copyFrom": ["path"],
+            "review.compare": ["path"]
+        }}));
+    }
     let (read, opens): (&[&str], bool) = match name {
         "open" | "import_markdown" | "new" => (&["path"], true),
         "render_preview" | "export_markdown" => (&["path"], false),
@@ -262,6 +270,23 @@ pub fn tool_definitions() -> Value {
                 props.entry(k).or_insert(v);
             }
         }
+        // (item 29.8) the command door says what it runs and how a batch fails, as GridCraft's and DeckCraft's do
+        if name == "execute" {
+            t["description"] = json!(EXECUTE_DESC);
+            if let Some(p) = t.pointer_mut("/inputSchema/properties").and_then(Value::as_object_mut) {
+                p.insert("command".into(), s("Command id from list_commands"));
+                p.insert("params".into(), json!({"type": "object", "description": "Parameters (the command's params in list_commands)"}));
+            }
+        }
+        if name == "batch" {
+            t["description"] = json!(BATCH_DESC);
+            if let Some(p) = t.pointer_mut("/inputSchema/properties").and_then(Value::as_object_mut) {
+                if let Some(c) = p.get_mut("commands") {
+                    c["description"] = json!("The commands, in order: {command, params?}");
+                }
+                p.insert("keepGoing".into(), b("Run the rest past a failure and keep what worked (default false)"));
+            }
+        }
         // `save` writes files: say so, and how existing ones are treated.
         if name == "save"
             && let Some(p) = t.pointer_mut("/inputSchema/properties").and_then(Value::as_object_mut)
@@ -283,6 +308,17 @@ pub fn tool_definitions() -> Value {
     }
     Value::Array(out)
 }
+
+const EXECUTE_DESC: &str = "Run any WordCraft command by id with its params — every ribbon and menu action is a command (list_commands \
+finds them and says their params). E.g. {\"command\": \"format.bold\"}, {\"command\": \"insert.table\", \"params\": {\"rows\": 3, \
+\"cols\": 4}}, {\"command\": \"text.insert\", \"params\": {\"paragraphs\": [\"First\", \"Second\"]}}. A command that changes nothing \
+(a find, a list) pages its answer by size (continue_from). Creating, opening, saving and closing are the tools new / open / \
+import_markdown / save / close.";
+
+const BATCH_DESC: &str = "Run many commands in one call, in order: each item is {command, params} as for execute. Stops at the \
+first error unless keepGoing: the commands before it are kept and the error says which failed (`failed_at`, `results`), so send \
+that one and the ones after it again (fixed); with keepGoing the rest run and each result says ok or its error. A cancel (stop) \
+undoes the whole batch: the document is as it was before the call.";
 
 /// (item 29.8) The tools the platform calls itself, marked `_meta["whiq/audience"] = "platform"`.
 pub const PLATFORM_TOOLS: [&str; 2] = ["render_preview", "evict"];

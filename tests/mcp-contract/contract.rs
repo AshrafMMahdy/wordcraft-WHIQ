@@ -694,6 +694,19 @@ fn annotations_say_what_each_tool_does() {
     assert_eq!(files("new"), json!({"read": ["path"], "opens": true}), "a template file to start from");
     assert_eq!(files("compare_documents"), json!({"read": ["revised", "original"], "opens": false}));
     assert!(files("save").is_null(), "a save's path is written, not read");
+    // (item 29.8) the commands execute and batch run that read a file the call names, and the params naming it (a supervisor
+    // stages those files); each is a command
+    let cmds = json!({"read": [], "opens": false, "commands": {"insert.picture": ["path"], "insert.textFromFile": ["path"], "styles.organizer": ["path"], "styles.copyFrom": ["path"], "review.compare": ["path"]}});
+    assert_eq!(files("execute"), cmds);
+    assert_eq!(files("batch"), cmds);
+    for id in cmds["commands"].as_object().unwrap().keys() {
+        let l = m.ok("list_commands", json!({"query": id}));
+        assert!(l.to_string().contains(&format!("\"{id}\"")), "{id} is a command: {l}");
+    }
+    // the command door says what it runs and how a batch fails
+    let desc = |n: &str| tools.iter().find(|t| t["name"] == n).unwrap()["description"].as_str().unwrap().to_string();
+    assert!(desc("execute").contains("list_commands") && desc("execute").contains("are the tools new / open"), "{}", desc("execute"));
+    assert!(desc("batch").contains("keepGoing") && desc("batch").contains("failed_at"), "{}", desc("batch"));
     // (item 29.8) the platform's own tools are marked
     let platform: Vec<&str> = tools.iter().filter(|t| t["_meta"]["whiq/audience"] == "platform").map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(platform, ["evict", "render_preview"]);

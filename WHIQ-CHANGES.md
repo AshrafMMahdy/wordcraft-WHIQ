@@ -589,6 +589,14 @@ desktop app only, as before.
 - **A call that only reads pages a long answer by size** (`continue_from`), as the read tools did: a command the engine marks as
   changing nothing, `changes` with action list, `review_edit` with `check: true` — not the list rule of a call that changes something
   (25 shown, the rest in a file).
+- **The files a command reads**: `execute` and `batch` carry `_meta["whiq/files"].commands` — the commands that read a file the call
+  names and the params naming it (`insert.picture`, `insert.textFromFile`, `styles.organizer`, `styles.copyFrom`, `review.compare`:
+  `path`), so a supervisor stages those files as it stages a tool's `read` arguments. The contract test checks the list and that each
+  is a command.
+- **`execute` and `batch` say what they do**, as GridCraft's and DeckCraft's do: every action is a command (list_commands finds them),
+  a command that changes nothing pages its answer, the lifecycle is the tools; a batch stops at the first error keeping what ran
+  before it (`failed_at`, `results`), keepGoing runs the rest, a cancel undoes the whole batch. (The upstream lines said only "run one
+  command" and "stops at the first error unless keepGoing".)
 - **`documents_touched`** on every answer that opened, closed, saved or changed a document: `{opened, closed, saved: [{document,
   path}], changed}`, from each document's identity, revision and save count before and after the call (the session counts saves to
   the document's own file: `Session::saves`). A save's path is the full path. The platform tracks documents from it.
