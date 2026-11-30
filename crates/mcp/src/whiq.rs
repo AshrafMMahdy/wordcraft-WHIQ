@@ -1053,9 +1053,14 @@ fn progress(done: u64, total: u64, phase: &str) {
     wordcraft_engine::whiq_progress::report(done, total, phase);
 }
 
-/// (item 29.8) What a call did to the open documents, from their states before and after it: `{opened, closed, saved: [{document,
+/// A document's file as an answer names it: absolute (as the platform's staging paths are).
+fn abs_path(p: &str) -> String {
+    std::path::absolute(p).map(|a| a.to_string_lossy().into_owned()).unwrap_or_else(|_| p.to_string())
+}
+
+/// (item 29.8) What a call did to the open documents, from their states before and after it: `{opened: [{document, path}], closed, saved: [{document,
 /// path}], changed}`, each only when not empty; None when nothing. A handle another document took (an open into the blank one) is
-/// opened.
+/// opened. An opened document carries its file (none for a new or imported one).
 fn touched(before: &[crate::backend::DocState], after: &[crate::backend::DocState]) -> Option<Value> {
     let (mut opened, mut closed, mut saved, mut changed) = (vec![], vec![], vec![], vec![]);
     for d in after {
@@ -1068,7 +1073,7 @@ fn touched(before: &[crate::backend::DocState], after: &[crate::backend::DocStat
                     changed.push(json!(d.handle));
                 }
             }
-            _ => opened.push(json!(d.handle)),
+            _ => opened.push(json!({"document": d.handle, "path": d.path.as_deref().map(abs_path)})),
         }
     }
     for o in before {
@@ -1217,7 +1222,14 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
         }
     }
     // (item 29.8) which documents the call opened, closed, saved or changed: the platform tracks them from this, not from a name
-    if let Some(t) = touched(&docs_before, &b.doc_states()) {
+    // (a close leaves a blank document in the closed one's place, as Word keeps a window: it is no document of the caller's, and is
+    // not said as opened, so a supervisor sees the engine hold nothing)
+    if let Some(t) = touched(&docs_before, &b.doc_states()).and_then(|mut t| {
+        if name == "close" {
+            t.as_object_mut().map(|o| o.remove("opened"));
+        }
+        (t.as_object().is_some_and(|o| !o.is_empty())).then_some(t)
+    }) {
         match &mut out {
             Ok(Out::Json(v)) => {
                 if !v.is_object() {

@@ -600,9 +600,11 @@ desktop app only, as before.
 - **list_commands shows what a route reads**: text.insert's summary says `paragraphs` (each line its own paragraph, as the tool
   type_text typed) and `raw` (default true; false applies AutoFormat and AutoCorrect as typing would) — the route read them, the list
   did not say so (found by the argument map of item 29.8).
-- **`documents_touched`** on every answer that opened, closed, saved or changed a document: `{opened, closed, saved: [{document,
+- **`documents_touched`** on every answer that opened, closed, saved or changed a document: `{opened: [{document, path}], closed, saved: [{document,
   path}], changed}`, from each document's identity, revision and save count before and after the call (the session counts saves to
   the document's own file: `Session::saves`). A save's path is the full path. The platform tracks documents from it.
+  An opened document carries its file (`{document, path}`: none for a new or imported one). A close does not name as opened the
+  blank document Word keeps in the closed one's place: a supervisor sees the engine hold nothing and may close it.
 - **`would_drop`** (owner, D2 A): `open` of a .docx, .docm, .dotx or .dotm says what a save would drop and how to proceed; nothing
   when nothing would. The check reads as not lost what the save writes otherwise and loses nothing by: a part with nothing in it
   (comments with no comment, custom properties with no property, relationships with no relationship) with the relationship to it,

@@ -473,7 +473,7 @@ fn seventeen_tools_and_what_each_answer_says() {
     std::fs::create_dir_all(&dir).unwrap();
     let doc = tool(&mut s, "new", json!({}));
     let h = doc["document"].as_str().unwrap().to_string();
-    assert_eq!(doc["documents_touched"]["opened"], json!([h]), "{doc}");
+    assert_eq!(doc["documents_touched"]["opened"], json!([{"document": h, "path": null}]), "a new document has no file: {doc}");
     let v = tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "Alpha\nBeta", "paragraphs": true}}));
     assert_eq!(v["documents_touched"], json!({"changed": [h]}), "{v}");
     assert!(tool(&mut s, "inspect", json!({})).get("documents_touched").is_none(), "a read touches nothing");
@@ -483,9 +483,14 @@ fn seventeen_tools_and_what_each_answer_says() {
     let v = tool(&mut s, "save", json!({"path": dir.join("a.pdf").to_str().unwrap(), "pages": "1", "overwrite": true}));
     assert!(v.get("documents_touched").is_none() && v["pages"] == 1, "a PDF is a copy: {v}");
 
-    // a document of ours opens with nothing to drop; a Word file with a part nothing refers to says so
+    // a document of ours opens with nothing to drop, and its answer names its file; a Word file with a part nothing refers to says so
     let v = tool(&mut s, "open", json!({"path": path.to_str().unwrap()}));
     assert!(v.get("would_drop").is_none() && v.get("save_check").is_none(), "{v}");
+    let opened = v["document"].clone();
+    assert_eq!(v["documents_touched"]["opened"], json!([{"document": opened, "path": path.to_str().unwrap()}]), "{v}");
+    // a close says what it closed, not the blank Word keeps in its place
+    let c = tool(&mut s, "close", json!({"document": opened, "discard": true}));
+    assert_eq!(c["documents_touched"], json!({"closed": [opened]}), "{c}");
     let src = std::fs::read(&path).unwrap();
     let mut z = zip::ZipWriter::new_append(std::io::Cursor::new(src)).unwrap();
     z.start_file("customXml/item9.xml", zip::write::SimpleFileOptions::default()).unwrap();
