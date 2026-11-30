@@ -602,7 +602,6 @@ fn main_tool(name: &str) -> Option<&'static str> {
     match crate::contract::norm(name).as_str() {
         "status" => Some("server_status"),
         "job" => Some("job_status"),
-        "jobs" => Some("job_status"),
         "cancel" | "stop" | "abort" | "canceljob" | "cancelcall" => Some("cancel"),
         _ => unique_match(name, ["server_status", "job_status"]),
     }

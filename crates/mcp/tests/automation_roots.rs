@@ -141,6 +141,8 @@ fn saves_and_exports_go_only_into_the_write_root() {
     refused(&mut server, "save", json!({"path": s(&base.join("in/doc.docx"))}), "outside the write root");
     refused(&mut server, "save", json!({"path": s(&base.join("outside/doc.html"))}), "outside the write root");
     refused(&mut server, "save", json!({"path": s(&base.join("outside/page.png"))}), "outside the write root");
+    // a template is the tool save's (file.saveTemplate is refused in execute as the other lifecycle commands are)
+    refused(&mut server, "save", json!({"path": s(&base.join("outside/x.dotx"))}), "outside the write root");
     refused(&mut server, "save", json!({"path": format!("{}{sep}..{sep}outside{sep}up.docx", s(&base.join("out")))}), "outside the write root");
     let (error, text) = run(&mut server, "mailings.recipients", json!({"csv": "Name\nAda\n"}));
     assert!(!error, "{text}");
@@ -149,7 +151,6 @@ fn saves_and_exports_go_only_into_the_write_root() {
         ("file.printPdf", json!({"path": s(&base.join("outside/printed.pdf"))})),
         ("file.printPdf", json!({"path": format!("{}{sep}..{sep}outside{sep}up", s(&base.join("out")))})),
         ("file.exportPng", json!({"path": s(&base.join("outside/x.png"))})),
-        ("file.saveTemplate", json!({"path": s(&base.join("outside/x.dotx"))})),
         ("mailings.finish", json!({"path": s(&base.join("outside/merged.docx"))})),
     ] {
         let (error, text) = run(&mut server, command, params);

@@ -86,7 +86,9 @@ fn files_meta(name: &str) -> Option<Value> {
     if matches!(name, "execute" | "batch") {
         return Some(json!({"read": [], "opens": false, "commands": {
             "insert.picture": ["path"], "insert.textFromFile": ["path"], "styles.organizer": ["path"], "styles.copyFrom": ["path"],
-            "review.compare": ["path"]
+            "review.compare": ["path", "original"], "review.combine": ["path", "original"], "styles.applyTheme": ["theme.logo"],
+            "font.add": ["path"], "mailings.recipients": ["path"], "insert.object": ["path"], "tools.attachTemplate": ["path"],
+            "tools.updateStyles": ["path"], "picture.change": ["path"]
         }}));
     }
     let (read, opens): (&[&str], bool) = match name {
@@ -156,7 +158,7 @@ fn own_tools() -> Vec<Value> {
         def(
             "job_status",
             "Job status",
-            "Progress of a job (a call that took long, ran with async: true, or opened a big file) — status, progress 0..1, stage, steps and the stages passed — and, once done, its result (or error). Results stay available after the client times out. Without job_id: every job this server knows (running and finished, newest 64): job_id, tool, status, progress, stage, elapsed time.",
+            "Progress of a job (a call that took long, or opened a big file) — status, progress 0..1, stage, steps and the stages passed — and, once done, its result (or error). Results stay available after the client times out. Without job_id: every job this server knows (running and finished, newest 64): job_id, tool, status, progress, stage, elapsed time.",
             json!({"job_id": s("The job_id a call returned")}),
             &[],
         ),
@@ -299,6 +301,12 @@ pub fn tool_definitions() -> Value {
         if let Some(files) = files_meta(&name) {
             t["_meta"] = json!({"whiq/files": files});
         }
+        // (item 29.8) the calls that only read, for the platform's Plan mode and its read-only advisor
+        if let Some(rw) = reads_when(&name) {
+            let mut meta = t.get("_meta").cloned().unwrap_or(json!({}));
+            meta["whiq/reads_when"] = rw;
+            t["_meta"] = meta;
+        }
         // (item 29.8) the platform's own tools: the preview pane and the supervisor's memory; not lent to agents
         if PLATFORM_TOOLS.contains(&name.as_str()) {
             let mut meta = t.get("_meta").cloned().unwrap_or(json!({}));
@@ -374,7 +382,6 @@ pub fn listed_tools(has_ui: bool) -> Value {
 const ALIASES: &[(&str, &str)] = &[
     ("status", "server_status"),
     ("job", "job_status"),
-    ("jobs", "job_status"),
     ("stop", "cancel"),
     ("commands", "list_commands"),
     ("run", "execute"),
@@ -699,6 +706,7 @@ const LIFECYCLE: &[(&str, &str)] = &[
     ("file.importMarkdown", "import_markdown"),
     ("file.save", "save"),
     ("file.saveAs", "save"),
+    ("file.saveTemplate", "save"),
     ("file.close", "close"),
 ];
 
@@ -741,14 +749,25 @@ fn command(b: &mut dyn Backend, id: &str, params: Value, whole_call: bool, warni
 }
 
 /// Whether command `id` changes nothing (the engine's `mutates` flag), from the command list read once.
-fn reads_only(b: &mut dyn Backend, id: &str) -> bool {
-    static READS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    if READS.get().is_none()
-        && let Ok(Value::Array(v)) = b.call("engine.commands", json!({}))
-    {
-        let _ = READS.set(v.iter().filter(|c| c["mutates"] == false).filter_map(|c| c["id"].as_str().map(str::to_ascii_lowercase)).collect());
+fn reads_only(id: &str) -> bool {
+    READ_COMMANDS.iter().any(|c| c.eq_ignore_ascii_case(id))
+}
+
+/// (item 29.8) The commands that only read: the one the read-only tool it replaced ran (get_text). The engine's own flag
+/// (`mutates: false`) is not this: it is also set on undo, styles.apply, file.saveAs and other commands that change the document
+/// or write a file.
+pub const READ_COMMANDS: &[&str] = &["document.text"];
+
+/// (item 29.8) `_meta["whiq/reads_when"]`: the values of an argument with which a call only reads (every value at the path one of
+/// them; `null`: the argument left out). The platform lets a planning chat and its read-only advisor make such a call.
+fn reads_when(name: &str) -> Option<Value> {
+    match name {
+        "execute" => Some(json!({"command": READ_COMMANDS})),
+        "batch" => Some(json!({"commands[].command": READ_COMMANDS})),
+        "changes" => Some(json!({"action": [null, "list"]})),
+        "review_edit" => Some(json!({"check": [true]})),
+        _ => None,
     }
-    READS.get().is_some_and(|r| r.iter().any(|x| *x == id.to_ascii_lowercase()))
 }
 
 /// The extension of `path`, lower case.
@@ -1142,6 +1161,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     }
     // (item 29.8) the documents as they are before the call, for the answer's documents_touched
     let docs_before = b.doc_states();
+    let active_before = b.active_document();
     // Before the caller's name is set: a new document starts with the server's own author.
     let opens = OPENS_DOCUMENT.contains(&name.as_str());
     if opens {
@@ -1224,12 +1244,26 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     // (item 29.8) which documents the call opened, closed, saved or changed: the platform tracks them from this, not from a name
     // (a close leaves a blank document in the closed one's place, as Word keeps a window: it is no document of the caller's, and is
     // not said as opened, so a supervisor sees the engine hold nothing)
-    if let Some(t) = touched(&docs_before, &b.doc_states()).and_then(|mut t| {
-        if name == "close" {
-            t.as_object_mut().map(|o| o.remove("opened"));
+    // `active`: the document active after the call when it is another than before (the one a call without `document` acts on next)
+    // (a document opened in the place of the one before it under the same handle — `new` over the blank — is a change of it too)
+    let touched_raw = touched(&docs_before, &b.doc_states());
+    let opened = |a: &str| touched_raw.as_ref().and_then(|t| t["opened"].as_array()).is_some_and(|o| o.iter().any(|d| d["document"] == a));
+    let active_after = b.active_document().filter(|a| active_before.as_deref() != Some(a.as_str()) || opened(a));
+    let touched_now = touched_raw.clone().or_else(|| active_after.as_ref().map(|_| json!({}))).and_then(|mut t| {
+        if let Some(a) = &active_after {
+            t["active"] = json!(a);
+        }
+        // (the blank is said neither as opened nor as active; another document of the caller's that is active now is)
+        if name == "close"
+            && let Some(o) = t.as_object_mut()
+            && let Some(blank) = o.remove("opened")
+            && blank.as_array().is_some_and(|b| b.iter().any(|d| d["document"] == o.get("active").cloned().unwrap_or_default()))
+        {
+            o.remove("active");
         }
         (t.as_object().is_some_and(|o| !o.is_empty())).then_some(t)
-    }) {
+    });
+    if let Some(t) = touched_now.clone() {
         match &mut out {
             Ok(Out::Json(v)) => {
                 if !v.is_object() {
@@ -1264,7 +1298,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     let read_only = ann(&name).read_only
         || (name == "changes" && args.get("action").and_then(Value::as_str).is_none_or(|a| a == "list"))
         || (name == "review_edit" && args.get("check").and_then(Value::as_bool) == Some(true))
-        || (name == "execute" && args.get("command").and_then(Value::as_str).is_some_and(|c| reads_only(b, c)));
+        || (name == "execute" && args.get("command").and_then(Value::as_str).is_some_and(reads_only));
     let from = if read_only { args.get("continue_from").and_then(Value::as_u64).unwrap_or(0) as usize } else { 0 };
     let dir = wordcraft_engine::file_access::current().and_then(|r| r.write_root().map(Path::to_path_buf));
     match out {
@@ -1303,7 +1337,12 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
             if !kept_json.is_empty() {
                 e = e.with("previous_files_renamed", json!(kept_json));
             }
-            error_result(&e, &warnings)
+            // (item 29.8) a failed call names what it did all the same: a batch stopped at a failure keeps the commands before it
+            let mut r = error_result(&e, &warnings);
+            if let Some(t) = touched_now {
+                r["structuredContent"]["documents_touched"] = t;
+            }
+            r
         }
     }
 }

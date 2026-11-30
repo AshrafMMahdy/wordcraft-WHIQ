@@ -696,7 +696,7 @@ fn annotations_say_what_each_tool_does() {
     assert!(files("save").is_null(), "a save's path is written, not read");
     // (item 29.8) the commands execute and batch run that read a file the call names, and the params naming it (a supervisor
     // stages those files); each is a command
-    let cmds = json!({"read": [], "opens": false, "commands": {"insert.picture": ["path"], "insert.textFromFile": ["path"], "styles.organizer": ["path"], "styles.copyFrom": ["path"], "review.compare": ["path"]}});
+    let cmds = json!({"read": [], "opens": false, "commands": {"insert.picture": ["path"], "insert.textFromFile": ["path"], "styles.organizer": ["path"], "styles.copyFrom": ["path"], "review.compare": ["path", "original"], "review.combine": ["path", "original"], "styles.applyTheme": ["theme.logo"], "font.add": ["path"], "mailings.recipients": ["path"], "insert.object": ["path"], "tools.attachTemplate": ["path"], "tools.updateStyles": ["path"], "picture.change": ["path"]}});
     assert_eq!(files("execute"), cmds);
     assert_eq!(files("batch"), cmds);
     for id in cmds["commands"].as_object().unwrap().keys() {

@@ -605,6 +605,19 @@ desktop app only, as before.
   the document's own file: `Session::saves`). A save's path is the full path. The platform tracks documents from it.
   An opened document carries its file (`{document, path}`: none for a new or imported one). A close does not name as opened the
   blank document Word keeps in the closed one's place: a supervisor sees the engine hold nothing and may close it.
+- **Found by the blind review of item 29.8, fixed:**
+  - `documents_touched.active`: the document active after the call, when the call changed which one is. A close that leaves another
+    of the caller's documents active says it; the blank Word keeps in place of the last one is said neither as opened nor as active.
+  - An error answer carries `documents_touched` too (a batch's commands before the failure stay done).
+  - `_meta["whiq/reads_when"]`: execute and batch with document.text (the command of get_text), changes with no action or `list`,
+    review_edit with `check: true`. The platform lets a planning chat and its read-only advisor make these calls. A command's answer
+    pages by size only for these: the engine's `mutates: false` is also on edit.undo, styles.apply, file.saveAs and others that
+    change the document or write a file, which a call again would repeat.
+  - The `commands` file map lists the files more commands read: review.compare and review.combine (`path`, `original`),
+    styles.applyTheme (`theme.logo`), font.add, mailings.recipients, insert.object, tools.attachTemplate, tools.updateStyles,
+    picture.change.
+  - file.saveTemplate is the tool `save` (refused in execute and batch, as the other lifecycle commands are).
+  - The `jobs` alias of job_status is gone; the descriptions and instructions no longer offer `async` (the platform hides it).
 - **`would_drop`** (owner, D2 A): `open` of a .docx, .docm, .dotx or .dotm says what a save would drop and how to proceed; nothing
   when nothing would. The check reads as not lost what the save writes otherwise and loses nothing by: a part with nothing in it
   (comments with no comment, custom properties with no property, relationships with no relationship) with the relationship to it,

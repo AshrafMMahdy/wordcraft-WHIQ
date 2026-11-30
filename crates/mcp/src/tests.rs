@@ -474,6 +474,7 @@ fn seventeen_tools_and_what_each_answer_says() {
     let doc = tool(&mut s, "new", json!({}));
     let h = doc["document"].as_str().unwrap().to_string();
     assert_eq!(doc["documents_touched"]["opened"], json!([{"document": h, "path": null}]), "a new document has no file: {doc}");
+    assert_eq!(doc["documents_touched"]["active"], json!(h), "{doc}");
     let v = tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "Alpha\nBeta", "paragraphs": true}}));
     assert_eq!(v["documents_touched"], json!({"changed": [h]}), "{v}");
     assert!(tool(&mut s, "inspect", json!({})).get("documents_touched").is_none(), "a read touches nothing");
@@ -488,9 +489,12 @@ fn seventeen_tools_and_what_each_answer_says() {
     assert!(v.get("would_drop").is_none() && v.get("save_check").is_none(), "{v}");
     let opened = v["document"].clone();
     assert_eq!(v["documents_touched"]["opened"], json!([{"document": opened, "path": path.to_str().unwrap()}]), "{v}");
-    // a close says what it closed, not the blank Word keeps in its place
+    assert_eq!(v["documents_touched"]["active"], opened, "{v}");
+    // a close says what it closed and the document of the caller's now active — not the blank Word keeps in place of the last one
     let c = tool(&mut s, "close", json!({"document": opened, "discard": true}));
-    assert_eq!(c["documents_touched"], json!({"closed": [opened]}), "{c}");
+    assert_eq!(c["documents_touched"], json!({"closed": [opened], "active": h}), "{c}");
+    let c = tool(&mut s, "close", json!({"document": h, "discard": true}));
+    assert_eq!(c["documents_touched"], json!({"closed": [h]}), "{c}");
     let src = std::fs::read(&path).unwrap();
     let mut z = zip::ZipWriter::new_append(std::io::Cursor::new(src)).unwrap();
     z.start_file("customXml/item9.xml", zip::write::SimpleFileOptions::default()).unwrap();
@@ -532,4 +536,32 @@ fn seventeen_tools_and_what_each_answer_says() {
     assert_eq!(check["checked"].as_array().unwrap().len(), 40);
     assert_eq!(check["changed"], false);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// (item 29.8, blind review) The calls that only read are declared for the platform (its Plan mode and read-only advisor): the command
+/// the read-only tool it replaced ran, the change list, a check run — and the command changes nothing.
+#[test]
+fn the_calls_that_only_read_are_declared() {
+    let mut s = Server::new(Box::new(Headless::default()));
+    let tools = call(&mut s, 1, "tools/list", json!({}));
+    let def = |n: &str| tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == n).cloned().unwrap();
+    assert_eq!(def("execute")["_meta"]["whiq/reads_when"], json!({"command": ["document.text"]}));
+    assert_eq!(def("batch")["_meta"]["whiq/reads_when"], json!({"commands[].command": ["document.text"]}));
+    assert_eq!(def("changes")["_meta"]["whiq/reads_when"], json!({"action": [null, "list"]}));
+    assert_eq!(def("review_edit")["_meta"]["whiq/reads_when"], json!({"check": [true]}));
+    assert!(def("save")["_meta"].get("whiq/reads_when").is_none());
+    tool(&mut s, "new", json!({}));
+    tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "Alpha"}}));
+    let v = tool(&mut s, "execute", json!({"command": "document.text", "params": {}}));
+    assert!(v.get("documents_touched").is_none() && v.to_string().contains("Alpha"), "{v}");
+}
+
+/// (item 29.8, blind review) The lifecycle commands are their tools, file.saveTemplate too.
+#[test]
+fn save_template_is_the_save_tool() {
+    let mut s = Server::new(Box::new(Headless::default()));
+    tool(&mut s, "new", json!({}));
+    let r = call(&mut s, 9, "tools/call", json!({"name": "execute", "arguments": {"command": "file.saveTemplate", "params": {"path": "x.dotx"}}}));
+    assert_eq!(r["result"]["isError"], true, "{r}");
+    assert!(r["result"]["structuredContent"]["error"]["reason"].as_str().unwrap().contains("`save`"), "{r}");
 }
