@@ -34,29 +34,33 @@ fn lifecycle_and_tools() {
 #[test]
 fn agent_writes_a_formatted_document() {
     let mut s = Server::new(Box::new(Headless::default()));
-    tool(&mut s, "new_document", json!({}));
-    tool(&mut s, "type_text", json!({"text": "Quarterly Report"}));
+    tool(&mut s, "new", json!({}));
+    tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "Quarterly Report"}}));
     tool(&mut s, "execute", json!({"command": "para.style", "params": {"style": "Heading 1"}}));
     tool(&mut s, "execute", json!({"command": "text.newParagraph"}));
-    tool(&mut s, "type_text", json!({"text": "Sales grew strongly this quarter.\nCosts fell.", "paragraphs": true}));
-    tool(&mut s, "select_text", json!({"text": "strongly"}));
+    tool(
+        &mut s,
+        "execute",
+        json!({"command": "text.insert", "params": {"text": "Sales grew strongly this quarter.\nCosts fell.", "paragraphs": true}}),
+    );
+    tool(&mut s, "execute", json!({"command": "select.text", "params": {"text": "strongly"}}));
     tool(&mut s, "execute", json!({"command": "format.bold"}));
     tool(&mut s, "batch", json!({"commands": [{"command": "caret.docEnd"}, {"command": "insert.table", "params": {"rows": 2, "cols": 2}}]}));
-    let doc = tool(&mut s, "inspect_document", json!({}));
+    let doc = tool(&mut s, "inspect", json!({}));
     let blocks = doc["blocks"].as_array().unwrap();
     assert_eq!(blocks[0]["style"], "Heading1");
     assert_eq!(blocks[0]["text"], "Quarterly Report");
     let runs = blocks[1]["runs"].as_array().unwrap();
     assert!(runs.iter().any(|r| r["props"]["bold"] == true));
     assert!(blocks.iter().any(|b| b["type"] == "table"));
-    let text = tool(&mut s, "get_text", json!({}));
+    let text = tool(&mut s, "execute", json!({"command": "document.text", "params": {}}));
     assert!(text["text"].as_str().unwrap().contains("Costs fell."));
-    let r = call(&mut s, 10, "tools/call", json!({"name": "render_page", "arguments": {"page": 1, "scale": 0.5}}));
+    let r = call(&mut s, 10, "tools/call", json!({"name": "render", "arguments": {"page": 1, "scale": 0.5}}));
     assert_eq!(r["result"]["content"][0]["type"], "image");
     let r = call(&mut s, 11, "tools/call", json!({"name": "screenshot", "arguments": {}}));
     assert_eq!(r["result"]["isError"], true);
-    let p = tool(&mut s, "parity", json!({}));
-    assert!(p["percent"].as_f64().unwrap() > 50.0);
+    // (item 29.8) the catalogue's coverage is the CLI's (wordcraft-cli parity), not a tool
+    assert!(call(&mut s, 12, "tools/call", json!({"name": "parity", "arguments": {}}))["result"]["isError"] == true);
 }
 
 #[test]
@@ -96,7 +100,7 @@ impl crate::backend::Backend for FakeApp {
 fn render_and_screenshot_through_the_app_use_no_temp_file() {
     let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut s = Server::new(Box::new(FakeApp { calls: calls.clone() }));
-    for (tool, method) in [("render_page", "ui.render"), ("screenshot", "ui.screenshot")] {
+    for (tool, method) in [("render", "ui.render"), ("screenshot", "ui.screenshot")] {
         let r = call(&mut s, 10, "tools/call", json!({"name": tool, "arguments": {"page": 1}}));
         let content = &r["result"]["content"];
         assert_eq!(r["result"]["isError"], false, "{tool}: {r}");
@@ -173,7 +177,7 @@ fn the_stdio_loop_lists_desktop_only_tools_only_with_the_app() {
     };
     let headless = listed(false);
     assert!(
-        !headless.iter().any(|n| ["screenshot", "click", "key", "ui_inspect"].contains(&n.as_str())) && headless.iter().any(|n| n == "render_page"),
+        !headless.iter().any(|n| ["screenshot", "click", "key", "ui_inspect"].contains(&n.as_str())) && headless.iter().any(|n| n == "render"),
         "{headless:?}"
     );
     let app = listed(true);
@@ -219,7 +223,12 @@ impl crate::backend::Backend for RefusesParagraph {
 fn type_text_stops_at_a_refused_paragraph_break() {
     let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut s = Server::new(Box::new(RefusesParagraph { calls: calls.clone() }));
-    let r = call(&mut s, 11, "tools/call", json!({"name": "type_text", "arguments": {"text": "one\ntwo", "paragraphs": true}}));
+    let r = call(
+        &mut s,
+        11,
+        "tools/call",
+        json!({"name": "execute", "arguments": {"command": "text.insert", "params": {"text": "one\ntwo", "paragraphs": true}}}),
+    );
     assert_eq!(r["result"]["isError"], true, "{r}");
     assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("paragraph break refused"), "{r}");
     assert_eq!(*calls.lock().unwrap(), vec!["text.insert", "text.newParagraph"]);
@@ -310,7 +319,7 @@ fn panicked(s: &mut Server, name: &str, args: Value) -> crate::whiq::Panicked {
 }
 
 fn text(s: &mut Server) -> String {
-    tool(s, "get_text", json!({}))["text"].as_str().unwrap_or("").trim_end().to_string()
+    tool(s, "execute", json!({"command": "document.text", "params": {}}))["text"].as_str().unwrap_or("").trim_end().to_string()
 }
 
 /// "Undo the call": type_text {paragraphs: true} that fails on its third line types nothing; the
@@ -319,8 +328,8 @@ fn text(s: &mut Server) -> String {
 fn type_text_that_fails_half_way_types_nothing() {
     // text.insert runs: 1 "Before", 2 "one", 3 "two", 4 "three" (refused).
     let mut s = Faulty::server("text.insert", 4, false);
-    tool(&mut s, "type_text", json!({"text": "Before"}));
-    let e = tool_err(&mut s, "type_text", json!({"text": "one\ntwo\nthree", "paragraphs": true}));
+    tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "Before"}}));
+    let e = tool_err(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "one\ntwo\nthree", "paragraphs": true}}));
     assert_eq!((e["rolled_back"].as_bool(), e["typed_paragraphs"].as_u64()), (Some(true), Some(0)), "{e}");
     assert!(e["next_step"].as_str().unwrap().contains("nothing of this call was applied"), "{e}");
     assert!(e["reason"].as_str().unwrap().contains("paragraph 3 of 3"), "{e}");
@@ -338,14 +347,14 @@ fn type_text_that_fails_half_way_types_nothing() {
 fn a_panic_half_way_leaves_the_document_as_it_was() {
     // text.insert runs: 1 "Before", 2 "one", 3 "two" (runs, then panics).
     let mut s = Faulty::server("text.insert", 3, true);
-    tool(&mut s, "type_text", json!({"text": "Before"}));
+    tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "Before"}}));
     let author = s.backend().author();
-    let p = panicked(&mut s, "type_text", json!({"text": "one\ntwo", "paragraphs": true, "caller": "Reviewer"}));
+    let p = panicked(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "one\ntwo", "paragraphs": true}, "caller": "Reviewer"}));
     assert!(p.undone);
     assert_eq!(p.message, "half way");
     assert_eq!(s.backend().author(), author);
     assert_eq!(text(&mut s), "Before");
-    tool(&mut s, "type_text", json!({"text": "!"}));
+    tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "!"}}));
     assert_eq!(text(&mut s), "Before!");
 }
 
@@ -353,9 +362,9 @@ fn a_panic_half_way_leaves_the_document_as_it_was() {
 #[test]
 fn an_open_that_panics_brings_back_the_open_document() {
     let mut s = Faulty::server("file.new", 1, true);
-    tool(&mut s, "type_text", json!({"text": "Keep"}));
+    tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "Keep"}}));
     let active = s.backend().active_document();
-    assert!(panicked(&mut s, "new_document", json!({})).undone);
+    assert!(panicked(&mut s, "new", json!({})).undone);
     assert_eq!(s.backend().active_document(), active);
     assert_eq!(text(&mut s), "Keep");
 }
@@ -368,11 +377,11 @@ fn an_open_into_the_blank_document_that_panics_leaves_it_blank() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("on-disk.docx");
     let mut w = Server::new(Box::new(Headless::default()));
-    tool(&mut w, "type_text", json!({"text": "On disk"}));
-    tool(&mut w, "save_document", json!({"path": path.to_string_lossy(), "overwrite": true}));
+    tool(&mut w, "execute", json!({"command": "text.insert", "params": {"text": "On disk"}}));
+    tool(&mut w, "save", json!({"path": path.to_string_lossy(), "overwrite": true}));
     let mut s = Faulty::server("file.open", 1, true);
     let active = s.backend().active_document();
-    assert!(panicked(&mut s, "open_document", json!({"path": path.to_string_lossy()})).undone);
+    assert!(panicked(&mut s, "open", json!({"path": path.to_string_lossy()})).undone);
     assert_eq!(s.backend().active_document(), active);
     assert_eq!(text(&mut s), "");
     let snap = s.backend().snapshot().unwrap();
@@ -387,15 +396,15 @@ fn a_comparison_without_its_report_is_taken_back() {
     std::fs::create_dir_all(&dir).unwrap();
     let revised = dir.join("revised.docx");
     let mut w = Server::new(Box::new(Headless::default()));
-    tool(&mut w, "type_text", json!({"text": "The revised text"}));
-    tool(&mut w, "save_document", json!({"path": revised.to_string_lossy(), "overwrite": true}));
+    tool(&mut w, "execute", json!({"command": "text.insert", "params": {"text": "The revised text"}}));
+    tool(&mut w, "save", json!({"path": revised.to_string_lossy(), "overwrite": true}));
     let mut s = Faulty::server("review.changeReport", 1, false);
-    tool(&mut s, "type_text", json!({"text": "The original text"}));
-    let before = tool(&mut s, "inspect_document", json!({}));
+    tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "The original text"}}));
+    let before = tool(&mut s, "inspect", json!({}));
     let e = tool_err(&mut s, "compare_documents", json!({"revised": revised.to_string_lossy()}));
     assert_eq!(e["rolled_back"], true, "{e}");
     assert!(e["next_step"].as_str().unwrap().contains("nothing of this call was applied"), "{e}");
-    assert_eq!(tool(&mut s, "inspect_document", json!({})), before);
+    assert_eq!(tool(&mut s, "inspect", json!({})), before);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -404,8 +413,8 @@ fn a_comparison_without_its_report_is_taken_back() {
 #[test]
 fn a_failed_save_takes_back_the_creator_it_stamped() {
     let mut s = Faulty::server("file.save", 1, false);
-    tool(&mut s, "type_text", json!({"text": "Unsaved"}));
-    let e = tool_err(&mut s, "save_document", json!({"path": "never-written.docx", "caller": "Reviewer"}));
+    tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "Unsaved"}}));
+    let e = tool_err(&mut s, "save", json!({"path": "never-written.docx", "caller": "Reviewer"}));
     assert_eq!(e["rolled_back"], true, "{e}");
     let p = tool(&mut s, "execute", json!({"command": "file.properties"}));
     assert!(p["creator"].as_str().is_none_or(str::is_empty), "{p}");
@@ -424,4 +433,98 @@ fn a_failed_batch_command_keeps_the_ones_before_it() {
     assert_eq!(e["failed_at"], 1, "{e}");
     assert!(e.get("rolled_back").is_none(), "{e}");
     assert_eq!(text(&mut s), "kept");
+}
+
+/// item 29.8: the tools the agent has (17, and two marked for the platform), the documents a call touched, what a save of a Word file
+/// would drop, the lifecycle commands left to their tools, and the change list and a check run paged as reads.
+#[test]
+fn seventeen_tools_and_what_each_answer_says() {
+    let mut s = Server::new(Box::new(Headless::default()));
+    let list = call(&mut s, 2, "tools/list", json!({}));
+    let tools = list["result"]["tools"].as_array().unwrap();
+    let names: Vec<&str> = tools.iter().filter(|t| t["_meta"]["whiq/audience"].is_null()).filter_map(|t| t["name"].as_str()).collect();
+    let mut want = vec![
+        "list_commands",
+        "execute",
+        "batch",
+        "new",
+        "open",
+        "save",
+        "close",
+        "import_markdown",
+        "inspect",
+        "export_markdown",
+        "render",
+        "review_edit",
+        "changes",
+        "compare_documents",
+        "server_status",
+        "job_status",
+        "cancel",
+    ];
+    let mut got = names.clone();
+    want.sort_unstable();
+    got.sort_unstable();
+    assert_eq!(got, want);
+    let platform: Vec<&str> = tools.iter().filter(|t| t["_meta"]["whiq/audience"] == "platform").filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(platform, ["evict", "render_preview"]);
+
+    let dir = std::env::temp_dir().join(format!("wordcraft-mcp-298-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let doc = tool(&mut s, "new", json!({}));
+    let h = doc["document"].as_str().unwrap().to_string();
+    assert_eq!(doc["documents_touched"]["opened"], json!([h]), "{doc}");
+    let v = tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "Alpha\nBeta", "paragraphs": true}}));
+    assert_eq!(v["documents_touched"], json!({"changed": [h]}), "{v}");
+    assert!(tool(&mut s, "inspect", json!({})).get("documents_touched").is_none(), "a read touches nothing");
+    let path = dir.join("a.docx");
+    let v = tool(&mut s, "save", json!({"path": path.to_str().unwrap(), "overwrite": true}));
+    assert_eq!(v["documents_touched"]["saved"][0]["document"], json!(h), "{v}");
+    let v = tool(&mut s, "save", json!({"path": dir.join("a.pdf").to_str().unwrap(), "pages": "1", "overwrite": true}));
+    assert!(v.get("documents_touched").is_none() && v["pages"] == 1, "a PDF is a copy: {v}");
+
+    // a document of ours opens with nothing to drop; a Word file with a part nothing refers to says so
+    let v = tool(&mut s, "open", json!({"path": path.to_str().unwrap()}));
+    assert!(v.get("would_drop").is_none() && v.get("save_check").is_none(), "{v}");
+    let src = std::fs::read(&path).unwrap();
+    let mut z = zip::ZipWriter::new_append(std::io::Cursor::new(src)).unwrap();
+    z.start_file("customXml/item9.xml", zip::write::SimpleFileOptions::default()).unwrap();
+    std::io::Write::write_all(&mut z, b"<root>kept?</root>").unwrap();
+    let odd = dir.join("odd.docx");
+    std::fs::write(&odd, z.finish().unwrap().into_inner()).unwrap();
+    let v = tool(&mut s, "open", json!({"path": odd.to_str().unwrap()}));
+    assert!(v["would_drop"].to_string().contains("customXml/item9.xml"), "{v}");
+    assert!(v["next_step"].as_str().unwrap().contains("would_drop"), "{v}");
+    let notes = dir.join("notes.docx");
+    std::fs::write(&notes, "plain text named .docx").unwrap();
+    let r = call(&mut s, 19, "tools/call", json!({"name": "open", "arguments": {"path": notes.to_str().unwrap()}}));
+    assert!(
+        r["result"]["isError"] == true && r["result"]["structuredContent"].get("save_check").is_none(),
+        "a text file named .docx is refused: {r}"
+    );
+
+    // a lifecycle command is its tool's, in execute and in a batch
+    let r = call(&mut s, 20, "tools/call", json!({"name": "execute", "arguments": {"command": "file.open", "params": {"path": "x.docx"}}}));
+    assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("is the tool `open`"), "{r}");
+    let r = call(
+        &mut s,
+        21,
+        "tools/call",
+        json!({"name": "batch", "arguments": {"commands": [{"command": "text.insert", "params": {"text": "x"}}, {"command": "file.saveAs", "params": {"path": "y.docx"}}]}}),
+    );
+    assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("is the tool `save`"), "{r}");
+
+    // forty tracked changes listed whole (a read pages by size; the list rule of a changing call cut at 25)
+    tool(&mut s, "new", json!({}));
+    let lines: Vec<String> = (0..40).map(|i| format!("Line {i}")).collect();
+    tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": lines.join("\n"), "paragraphs": true}}));
+    let ops: Vec<Value> = (0..40).map(|i| json!({"op": "replace", "anchor": format!("Line {i}"), "with": format!("Row {i}")})).collect();
+    tool(&mut s, "review_edit", json!({"ops": ops}));
+    let ch = tool(&mut s, "changes", json!({}));
+    assert_eq!(ch["changes"].as_array().unwrap().len(), 80, "{}", &ch.to_string()[..300]);
+    let check =
+        tool(&mut s, "review_edit", json!({"check": true, "ops": (0..40).map(|i| json!({"anchor": format!("Row {i}")})).collect::<Vec<_>>()}));
+    assert_eq!(check["checked"].as_array().unwrap().len(), 40);
+    assert_eq!(check["changed"], false);
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -560,3 +560,45 @@ note is sent in the turn the call's answer is written: a heartbeat at 0 s went o
 which reads notes after answers, logged it as a progress of a call it no longer knew ("Received a progress notification for an
 unknown token"). Contract test: `a_quick_call_gets_no_progress_with_its_answer`. A note for a counted step is still sent when the step is done, so one sent just before an answer can still be logged that way;
 the platform reads such a note as the engine being alive (its liveness check, craftSupervisor.ts).
+
+## Item 29.8: seventeen tools, every other action a command (2026-11-30)
+
+The owner's tests on the tools (White Hat IQ ledger item 29.8, `docs/ITEM29-OFFICE-CRAFT-TOOLS.md` in the platform): 31 tools became 17
+for the agent — `list_commands`, `execute`, `batch`, `new`, `open`, `save`, `close`, `import_markdown`, `inspect`, `export_markdown`,
+`render`, `review_edit`, `changes`, `compare_documents`, `server_status`, `job_status`, `cancel` — and two for the platform, marked
+`_meta["whiq/audience"] = "platform"`: `render_preview` and `evict`. `screenshot`, `click`, `key`, `ui_inspect` are listed with the
+desktop app only, as before.
+
+- **Names.** `new_document`, `open_document`, `save_document`, `close_document`, `inspect_document`, `render_page` are `new`, `open`,
+  `save`, `close`, `inspect`, `render`. Errors, job records and notes name them so; no old name is kept (the short aliases left are
+  `status`, `job(s)`, `stop`, `commands`, `run`, `load`, `openfile`, `saveas`, `savefile`).
+- **save** writes a PDF of every page or `pages`, with or without `markup`, as `export_pdf` did (the document stays on its file).
+  **new** also starts from a template file (`path`: .dotx, .dotm, .docx), which `file.newFromTemplate` did.
+- **changes** `{action: list (default) | accept | reject, ids, author, kind, all}` is list_changes, accept_changes, reject_changes.
+  **review_edit** `check: true` is find_anchor: each operation's anchor is found (where, how it matched, the closest phrases) and
+  nothing is changed.
+- **Removed, the command does it**: type_text `text.insert` (the text typed literally, `raw`, as the tool typed it; `paragraphs: true`
+  each line a paragraph, its direction from its first letter; a failure takes the paragraphs back in `execute`, keeps them in a batch
+  as the commands before it are kept), select_text `select.text` (occurrence 0 or a count sent as text refused, the same text in
+  another case selected and said, the closest phrases when it is not there), get_text `document.text`, export_text
+  `document.textToFile` (and `export_markdown` with `markup: false`, `out`), apply_theme `styles.applyTheme`. A parameter these two
+  routed commands do not read is said in `warnings`. `parity` is the CLI's (`wordcraft-cli parity`); `list_jobs` is `job_status`
+  without a job_id; `roundtrip_check` is `open`'s.
+- **Lifecycle.** `file.open`, `file.new`, `file.newFromTemplate`, `file.importMarkdown`, `file.save`, `file.saveAs`, `file.close` are
+  refused by `execute` and in a batch, naming the tool that does it (the tools give and check the `document` handle).
+- **A call that only reads pages a long answer by size** (`continue_from`), as the read tools did: a command the engine marks as
+  changing nothing, `changes` with action list, `review_edit` with `check: true` — not the list rule of a call that changes something
+  (25 shown, the rest in a file).
+- **`documents_touched`** on every answer that opened, closed, saved or changed a document: `{opened, closed, saved: [{document,
+  path}], changed}`, from each document's identity, revision and save count before and after the call (the session counts saves to
+  the document's own file: `Session::saves`). A save's path is the full path. The platform tracks documents from it.
+- **`would_drop`** (owner, D2 A): `open` of a .docx, .docm, .dotx or .dotm says what a save would drop and how to proceed; nothing
+  when nothing would. The check reads as not lost what the save writes otherwise and loses nothing by: a part with nothing in it
+  (comments with no comment, custom properties with no property, relationships with no relationship) with the relationship to it,
+  the note marks of the footnote and endnote separator lines, a line feed inside a text element (Word shows it as a space), a table
+  row marked "not a header row". Measured on 9 real Word files: all open with nothing to drop. A part nothing refers to is still
+  reported.
+- **Instructions** name the tools, the common commands and the two new answers; the "pass caller" sentence is gone (the platform
+  sets it).
+- Tests: `tests::seventeen_tools_and_what_each_answer_says`, `wordcraft-docx tests/roundtrip_benign.rs`; every earlier test rewritten
+  to the tools and commands above, its assertions kept (the roots tests fence `open` and `new` from a template through the tools).

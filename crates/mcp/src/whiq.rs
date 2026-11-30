@@ -9,7 +9,9 @@
 //! - annotations say what each tool does (`readOnlyHint` only on reads, `destructiveHint` on
 //!   tools that can delete or overwrite, `idempotentHint` where true);
 //! - new tools: `server_status`, `job_status` (answered by the runtime while a call runs),
-//!   `render_page` with a DPI, a page range and markup, `export_pdf`, `close_document`.
+//!   `render` with a DPI, a page range and markup, `close`, `changes`;
+//! - (item 29.8) seventeen tools for the agent; every other action is a command (`execute`, `batch`); each answer says which
+//!   documents the call opened, closed, saved or changed (`documents_touched`); `open` of a Word file says what a save would drop.
 
 use serde_json::{Map, Value, json};
 use std::path::Path;
@@ -22,7 +24,7 @@ use crate::tools::{self, ToolResult};
 /// Limits a call works within (set from `wordcraft-cli mcp` flags).
 #[derive(Clone, Debug)]
 pub struct Limits {
-    /// Largest total of PNG data (base64) one `render_page` call returns.
+    /// Largest total of PNG data (base64) one `render` call returns.
     pub max_image_bytes: usize,
     /// Hidden test tools (`__sleep`, `__panic`) are available (`WORDCRAFT_MCP_TEST_HOOKS=1`).
     pub test_hooks: bool,
@@ -36,7 +38,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        // AGREED LIMIT (owner, 2026-11-28): 16 MiB of PNG in one render_page answer — a range stops before the page past it (continue_from), one page over it is refused with the dpi that fits — why: item 26 rule 6 — necessary because pictures travel in the answer.
+        // AGREED LIMIT (owner, 2026-11-28): 16 MiB of PNG in one render answer — a range stops before the page past it (continue_from), one page over it is refused with the dpi that fits — why: item 26 rule 6 — necessary because pictures travel in the answer.
         Limits { max_image_bytes: 16 * 1024 * 1024, test_hooks: false, max_memory_bytes: None, keep_old: true }
     }
 }
@@ -55,23 +57,20 @@ const REPLACES: Ann = Ann { read_only: false, destructive: true, idempotent: tru
 
 fn ann(name: &str) -> Ann {
     match name {
-        "list_commands" | "get_text" | "inspect_document" | "render_page" | "parity" | "screenshot" | "ui_inspect" | "server_status"
-        | "job_status" | "list_jobs" | "list_changes" | "find_anchor" | "roundtrip_check" | "render_preview" => READ,
+        "list_commands" | "inspect" | "render" | "screenshot" | "ui_inspect" | "server_status" | "job_status" | "render_preview" => READ,
         // WHIQ: reads; with `path` it writes a Markdown file (an existing one is kept as OLD_).
         "export_markdown" => STATE,
         // Stopping a call leaves the document as it was before it: asking twice is asking once.
         // Evicting auto-saves unsaved work first (nothing is lost) and leaves a blank document.
-        "select_text" | "cancel" | "evict" => STATE,
+        "cancel" | "evict" => STATE,
         // Opening or starting a document replaces the open one (auto-saved first when it has
         // unsaved changes): the same arguments give the same result.
-        "new_document" | "open_document" | "import_markdown" | "close_document" => REPLACES,
+        "new" | "open" | "import_markdown" | "close" => REPLACES,
         // Writing files: never silently over another one, but `overwrite: true` can.
-        "save_document" | "export_pdf" => CHANGES,
+        "save" => CHANGES,
         // Review edits are tracked (reversible), but a batch can delete text and paragraphs;
-        // accepting or rejecting a change is final; a comparison rewrites the open document.
-        "review_edit" | "accept_changes" | "reject_changes" | "compare_documents" => CHANGES,
-        // A theme restyles the document: the same theme twice is the same document.
-        "apply_theme" => REPLACES,
+        // accepting or rejecting a change is final (`changes` also lists them); a comparison rewrites the open document.
+        "review_edit" | "changes" | "compare_documents" => CHANGES,
         // Anything else edits the document and can delete or replace content.
         _ => CHANGES,
     }
@@ -83,9 +82,8 @@ fn ann(name: &str) -> Ann {
 /// first `read` argument when one is given. Tools that read no file have no entry.
 fn files_meta(name: &str) -> Option<Value> {
     let (read, opens): (&[&str], bool) = match name {
-        "open_document" | "import_markdown" => (&["path"], true),
-        "new_document" => (&[], true),
-        "roundtrip_check" | "render_preview" | "export_markdown" => (&["path"], false),
+        "open" | "import_markdown" | "new" => (&["path"], true),
+        "render_preview" | "export_markdown" => (&["path"], false),
         "compare_documents" => (&["revised", "original"], false),
         _ => return None,
     };
@@ -104,23 +102,10 @@ fn b(desc: &str) -> Value {
 
 /// WHIQ: tools that open or start a document: the open one stays open beside it (unless blank and
 /// untouched), the new one becomes active, and the answer names its `document` handle.
-pub const OPENS_DOCUMENT: &[&str] = &["open_document", "new_document", "import_markdown"];
+pub const OPENS_DOCUMENT: &[&str] = &["open", "new", "import_markdown"];
 
 /// WHIQ: tools that act on no document (no `document` argument).
-const NO_DOCUMENT: &[&str] = &[
-    "server_status",
-    "job_status",
-    "list_jobs",
-    "cancel",
-    "evict",
-    "list_commands",
-    "parity",
-    "screenshot",
-    "click",
-    "key",
-    "ui_inspect",
-    "roundtrip_check",
-];
+const NO_DOCUMENT: &[&str] = &["server_status", "job_status", "cancel", "evict", "list_commands", "screenshot", "click", "key", "ui_inspect"];
 
 /// Arguments every tool takes.
 fn common_props(name: &str) -> Vec<(&'static str, Value)> {
@@ -133,14 +118,14 @@ fn common_props(name: &str) -> Vec<(&'static str, Value)> {
     // again would repeat its changes.
     if ann(name).read_only {
         v.push(("continue_from", n("Where to resume an answer cut by size (its continue_from)")));
+    } else if matches!(name, "execute" | "changes" | "review_edit") {
+        // (item 29.8) a command that only reads, the change list and a check run page the same way
+        v.push(("continue_from", n("Where to resume an answer cut by size (its continue_from), for a call that only reads (a command that changes nothing, action list, check: true)")));
     }
     if !NO_DOCUMENT.contains(&name) && !OPENS_DOCUMENT.contains(&name) {
-        v.push((
-            "document",
-            s("The document to act on: the `document` handle open_document / new_document / import_markdown returned (default: the active one)"),
-        ));
+        v.push(("document", s("The document to act on: the `document` handle open / new / import_markdown returned (default: the active one)")));
     }
-    if matches!(name, "save_document" | "export_pdf" | "export_markdown" | "execute" | "batch") || name.starts_with("review") {
+    if matches!(name, "save" | "export_markdown" | "execute" | "batch") || name.starts_with("review") {
         v.push(("overwrite", b("Replace an existing file at the path. Without it the existing file is kept as OLD_<name> and the response says so")));
     }
     v
@@ -163,21 +148,14 @@ fn own_tools() -> Vec<Value> {
         def(
             "job_status",
             "Job status",
-            "Progress of a job (a call that took long, ran with async: true, or opened a big file) — status, progress 0..1, stage, steps and the stages passed — and, once done, its result (or error). Results stay available after the client times out. Without job_id: every job, like list_jobs.",
+            "Progress of a job (a call that took long, ran with async: true, or opened a big file) — status, progress 0..1, stage, steps and the stages passed — and, once done, its result (or error). Results stay available after the client times out. Without job_id: every job this server knows (running and finished, newest 64): job_id, tool, status, progress, stage, elapsed time.",
             json!({"job_id": s("The job_id a call returned")}),
-            &[],
-        ),
-        def(
-            "list_jobs",
-            "List jobs",
-            "Every job this server knows (running and finished, newest 64): job_id, tool, status, progress, stage, elapsed time.",
-            json!({}),
             &[],
         ),
         def(
             "cancel",
             "Cancel",
-            "Stop the running call (or job `job_id`) at its next safe point. The document is put back as it was before the call (a review edit batch, a batch of commands, a multi-paragraph type_text, a Markdown import: nothing of it stays; a PDF export writes no file); a page range being rendered answers with continue_from. The stopped call answers with code `cancelled` (job status `cancelled`, for a job). queued: true also drops the calls waiting behind it. Answered even while the call runs.",
+            "Stop the running call (or job `job_id`) at its next safe point. The document is put back as it was before the call (a review edit batch, a batch of commands, a multi-paragraph text.insert, a Markdown import: nothing of it stays; a PDF export writes no file); a page range being rendered answers with continue_from. The stopped call answers with code `cancelled` (job status `cancelled`, for a job). queued: true also drops the calls waiting behind it. Answered even while the call runs.",
             json!({"job_id": s("The job to stop (default: the running call)"), "queued": b("Also drop the calls waiting behind the running one (each answers `cancelled`)")}),
             &[],
         ),
@@ -189,7 +167,7 @@ fn own_tools() -> Vec<Value> {
             &[],
         ),
         def(
-            "render_page",
+            "render",
             "Render page",
             "Render pages to PNG to look at the result: one page, or a range (\"2-4,7\"), at a DPI, with or without markup (tracked changes and comment balloons, as Print Markup prints them).",
             json!({
@@ -233,17 +211,6 @@ fn own_tools() -> Vec<Value> {
             &[],
         ),
         def(
-            "export_pdf",
-            "Export PDF",
-            "Write the document (or some pages) as PDF, with or without markup. Fonts are embedded as subsets; Arabic and other complex scripts are shaped.",
-            json!({
-                "path": s("Output .pdf path (relative paths are inside the write root)"),
-                "pages": s("Page range, e.g. \"1-3,5\" (default all)"),
-                "markup": b("Print Markup: tracked changes marked up and comments beside each page (default false)"),
-            }),
-            &["path"],
-        ),
-        def(
             "import_markdown",
             "Import Markdown",
             "Start a document from Markdown with the platform's shapes: headings 1–4, tables (header row shaded, bold, repeated), pictures by path, callouts (> [!NOTE], !!! tip, :::warning), numbered and bulleted lists, code blocks, page breaks (\\pagebreak, <!-- pagebreak -->), a table of contents ([TOC]), a cover block (front matter title, subtitle, date, author), headers and footers with page numbers ({page} of {pages}). The theme (fonts, colours, logo) is applied as one style batch. Replaces the open document. For user text that must stay exactly as typed, pass `blocks` instead of Markdown: their text is literal (no Markdown is read; leading spaces, line breaks and every character are kept).",
@@ -264,21 +231,7 @@ fn own_tools() -> Vec<Value> {
             &[],
         ),
         def(
-            "apply_theme",
-            "Apply theme",
-            "Apply a theme to the open document as one style batch: body and heading fonts, text, heading and accent colours, table header colours, a logo in the header.",
-            json!({"theme": {"type": "object", "description": "{fonts: {body, heading}, colors: {text, primary, accent, tableHeader, tableHeaderText}, logo: path, size: pt}"}}),
-            &["theme"],
-        ),
-        def(
-            "roundtrip_check",
-            "Round-trip check",
-            "Open and save a Word file in memory (without touching the open document or the file) and report whether anything would be dropped: parts, relationships, elements of the body, headers, footers, notes and comments, paragraph text. Use it on a customer's file before editing it.",
-            json!({"path": s("The .docx, .docm, .dotx or .dotm file")}),
-            &["path"],
-        ),
-        def(
-            "close_document",
+            "close",
             "Close document",
             "Close an open document (by its `document` handle, default the active one) to free its memory; another open document (or a blank one) becomes active. A document with unsaved changes stays open unless discard: true. The other open documents are untouched.",
             json!({"discard": b("Close even with unsaved changes (they are lost). Default false")}),
@@ -309,21 +262,30 @@ pub fn tool_definitions() -> Value {
                 props.entry(k).or_insert(v);
             }
         }
-        // `save_document` writes files: say so, and how existing ones are treated.
-        if name == "save_document"
+        // `save` writes files: say so, and how existing ones are treated.
+        if name == "save"
             && let Some(p) = t.pointer_mut("/inputSchema/properties").and_then(Value::as_object_mut)
         {
             p.insert("format".into(), s("\"wordml2003\" or \"flatopc\" for an .xml file"));
-            p.insert("markup".into(), b("Print Markup in a PDF, PNG, HTML, Markdown or text copy"));
+            p.insert("markup".into(), b("Print Markup in a PDF, PNG, HTML, Markdown or text copy (a PDF: tracked changes marked up and comments beside each page; default false)"));
         }
         let a = ann(&name);
         t["annotations"] = json!({"title": title, "readOnlyHint": a.read_only, "destructiveHint": a.destructive, "idempotentHint": a.idempotent, "openWorldHint": false});
         if let Some(files) = files_meta(&name) {
             t["_meta"] = json!({"whiq/files": files});
         }
+        // (item 29.8) the platform's own tools: the preview pane and the supervisor's memory; not lent to agents
+        if PLATFORM_TOOLS.contains(&name.as_str()) {
+            let mut meta = t.get("_meta").cloned().unwrap_or(json!({}));
+            meta["whiq/audience"] = json!("platform");
+            t["_meta"] = meta;
+        }
     }
     Value::Array(out)
 }
+
+/// (item 29.8) The tools the platform calls itself, marked `_meta["whiq/audience"] = "platform"`.
+pub const PLATFORM_TOOLS: [&str; 2] = ["render_preview", "evict"];
 
 /// WHIQ: the tools that drive the desktop app's window (they work only with `--connect` to a running app).
 pub const DESKTOP_ONLY: [&str; 4] = ["screenshot", "click", "key", "ui_inspect"];
@@ -340,23 +302,16 @@ pub fn listed_tools(has_ui: bool) -> Value {
 
 /// Short names agents use for tools.
 const ALIASES: &[(&str, &str)] = &[
-    ("open", "open_document"),
-    ("save", "save_document"),
-    ("new", "new_document"),
-    ("close", "close_document"),
-    ("render", "render_page"),
     ("status", "server_status"),
-    ("text", "get_text"),
-    ("inspect", "inspect_document"),
-    ("type", "type_text"),
-    ("select", "select_text"),
-    ("export", "export_pdf"),
-    ("pdf", "export_pdf"),
     ("job", "job_status"),
-    ("jobs", "list_jobs"),
+    ("jobs", "job_status"),
     ("stop", "cancel"),
     ("commands", "list_commands"),
     ("run", "execute"),
+    ("load", "open"),
+    ("openfile", "open"),
+    ("saveas", "save"),
+    ("savefile", "save"),
 ];
 
 /// The tool `name` means: exact, or in another spelling or case, or an alias (with a warning).
@@ -474,7 +429,7 @@ fn exec_forgiving(b: &mut dyn Backend, id: &str, params: Value, warnings: &mut V
     }
 }
 
-/// One line of a `type_text {paragraphs: true}`: a new paragraph (after the first) whose
+/// One line of a `text.insert {paragraphs: true}`: a new paragraph (after the first) whose
 /// direction comes from its first letter, then the line's text. `last` is the last command's
 /// result.
 fn type_paragraph(b: &mut dyn Backend, new_paragraph: bool, line: &str, last: &mut Value) -> Result<(), String> {
@@ -545,7 +500,7 @@ fn page_count(b: &mut dyn Backend, markup: bool) -> usize {
     exec(b, "document.layout", json!({})).ok().and_then(|v| v.get("pages").and_then(Value::as_array).map(Vec::len)).unwrap_or(1).max(1)
 }
 
-/// WHIQ: trim a window the engine already started at `from` (inspect_document): the
+/// WHIQ: trim a window the engine already started at `from` (inspect): the
 /// continuation is absolute, and a window that fits but is not the last says where the next
 /// one starts.
 fn trim_window(v: Value, from: usize, max: usize) -> Value {
@@ -564,11 +519,197 @@ fn trim_window(v: Value, from: usize, max: usize) -> Value {
     t
 }
 
+/// The command text.insert as the tool type_text typed (item 29.8): literally (`raw`, no AutoCorrect) unless `raw` says, and with
+/// `paragraphs: true` each line a paragraph whose direction comes from its first letter.
+fn insert_text(b: &mut dyn Backend, a: &Value, whole_call: bool, warnings: &mut Vec<String>) -> Result<Value, ToolError> {
+    let mut p = a.clone();
+    let paragraphs = p.as_object_mut().and_then(|o| o.remove("paragraphs")).and_then(|v| v.as_bool()).unwrap_or(false);
+    if paragraphs {
+        return type_paragraphs(b, &p, whole_call);
+    }
+    if p.get("raw").is_none() {
+        p["raw"] = json!(true);
+    }
+    exec_forgiving(b, "text.insert", p, warnings)
+}
+
+/// text.insert with `paragraphs: true`: each line a new paragraph (item 29.8, was the tool type_text's). `whole_call`: the command is
+/// the call (execute), and a failure or a cancel takes the paragraphs typed back; in a batch they stay, as the commands before it do.
+fn type_paragraphs(b: &mut dyn Backend, a: &Value, whole_call: bool) -> Result<Value, ToolError> {
+    // Each line is a new paragraph whose direction comes from its first letter (an
+    // Arabic line is right to left, an English one left to right), not from the line
+    // before it.
+    let t = a.get("text").and_then(Value::as_str).unwrap_or("");
+    let mut last = Value::Null;
+    let lines = t.split('\n').count();
+    // call_tool took the call's snapshot: a cancel or a failure puts the document back.
+    for (i, line) in t.split('\n').enumerate() {
+        progress(i as u64, lines as u64, "typing paragraphs");
+        // A safe point between paragraphs: the whole call is undone.
+        if wordcraft_engine::whiq_progress::cancel_requested() {
+            let rolled = whole_call && b.rollback_call();
+            return Err(ToolError::new(
+                "cancelled",
+                format!("cancelled before paragraph {} of {lines}", i + 1),
+                if rolled {
+                    "the document is as it was before the call (nothing was typed): call it again to type the text"
+                } else {
+                    "the paragraphs before it are typed; send the rest of the text to go on"
+                },
+            )
+            .with("rolled_back", json!(rolled))
+            .with("typed_paragraphs", json!(if rolled { 0 } else { i })));
+        }
+        if let Err(e) = type_paragraph(b, i > 0, line, &mut last) {
+            // WHIQ "Undo the call": the paragraphs before it are taken back too.
+            let rolled = whole_call && b.rollback_call();
+            let mut e = contract::classify(&e, "execute", a, &[]);
+            e.reason = format!("paragraph {} of {lines}: {}", i + 1, e.reason);
+            if !rolled {
+                e.next_step = format!("{}; the paragraphs before it are typed: send the rest of the text to go on", e.next_step);
+            }
+            return Err(nothing_applied(e, rolled).with("typed_paragraphs", json!(if rolled { 0 } else { i })));
+        }
+    }
+    Ok(last)
+}
+
+/// The command select.text as the tool select_text selected (item 29.8): occurrence 0 refused, the same text in another case selected
+/// (and said), and the closest phrases when the text is not there.
+fn select_text(b: &mut dyn Backend, a: &Value, warnings: &mut Vec<String>) -> Result<Value, ToolError> {
+    let text = a.get("text").and_then(Value::as_str).unwrap_or("");
+    // (item 26: occurrence 0 is refused; it was read as 1)
+    let occ = match a.get("occurrence").and_then(Value::as_u64) {
+        Some(0) => {
+            return Err(ToolError::new(
+                "invalid_argument",
+                "`occurrence` counts from 1 (the first match)",
+                "give occurrence 1 for the first match, 2 for the second…",
+            ));
+        }
+        n => n.unwrap_or(1) as usize,
+    };
+    match exec(b, "select.text", json!({"text": text, "occurrence": occ})) {
+        Ok(v) => Ok(v),
+        Err(e) if e.contains("not found") => {
+            let doc =
+                exec(b, "document.text", json!({})).ok().and_then(|v| v.get("text").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
+            // The same text in other case: select that, and say so.
+            if let Some(at) = contract::find_ci(&doc, text, occ) {
+                let len = doc.get(at..).map(|r| r.char_indices().nth(text.chars().count()).map_or(r.len(), |(i, _)| i)).unwrap_or(0);
+                let found = doc.get(at..at + len).unwrap_or(text).to_string();
+                let k = doc.get(..at).map_or(0, |before| before.matches(found.as_str()).count()) + 1;
+                if let Ok(v) = exec(b, "select.text", json!({"text": found, "occurrence": k})) {
+                    warnings.push(format!("`{text}` matched `{found}` ignoring case"));
+                    return Ok(v);
+                }
+            }
+            let near = contract::closest_phrases(&doc, text, 5);
+            let list: Vec<String> = near.iter().map(|(p, _)| p.clone()).collect();
+            Err(ToolError::new(
+                "not_found",
+                format!("`{text}` is not in the document"),
+                if list.is_empty() {
+                    "check the text with export_markdown (markup: false) and select something that is there".to_string()
+                } else {
+                    format!("select one of the closest matches: {}", list.iter().map(|p| format!("`{p}`")).collect::<Vec<_>>().join(", "))
+                },
+            )
+            .with("closest", json!(list)))
+        }
+        Err(e) => Err(contract::classify(&e, "execute", a, &[])),
+    }
+}
+
+/// Commands that open, make, save or close a document: their tools give and check the `document` handle (item 29.8).
+const LIFECYCLE: &[(&str, &str)] = &[
+    ("file.open", "open"),
+    ("file.new", "new"),
+    ("file.newFromTemplate", "new"),
+    ("file.importMarkdown", "import_markdown"),
+    ("file.save", "save"),
+    ("file.saveAs", "save"),
+    ("file.close", "close"),
+];
+
+/// Run one command for `execute` or a `batch` (item 29.8): a lifecycle command is refused naming its tool; text.insert and
+/// select.text do what the tools they replaced did; any other runs as it is.
+fn command(b: &mut dyn Backend, id: &str, params: Value, whole_call: bool, warnings: &mut Vec<String>) -> Result<Value, ToolError> {
+    if let Some((_, tool)) = LIFECYCLE.iter().find(|(c, _)| c.eq_ignore_ascii_case(id)) {
+        let why = match *tool {
+            "open" => "it gives the document's handle and says what a save would drop",
+            "save" => "the Word formats save the document, any other writes a copy; each answer says what was saved",
+            "close" => "it closes a document by its handle",
+            _ => "it gives the new document's handle",
+        };
+        return Err(ToolError::new("invalid_argument", format!("`{id}` is the tool `{tool}`"), format!("call {tool}: {why}")));
+    }
+    // the parameters the tools these two were read, checked as the tools checked them: a misspelt one is said, a count sent as text
+    // refused
+    let routed: Option<&[&str]> = match id.to_ascii_lowercase().as_str() {
+        "text.insert" => Some(&["text", "raw", "paragraphs"]),
+        "select.text" => Some(&["text", "occurrence"]),
+        _ => None,
+    };
+    if let Some(known) = routed {
+        for k in params.as_object().into_iter().flat_map(|o| o.keys()).filter(|k| !known.contains(&k.as_str())) {
+            warnings.push(format!("`{k}` is not read by `{id}` (it reads {}): ignored", known.join(", ")));
+        }
+        if let Some(o) = params.get("occurrence").filter(|o| !o.is_u64()) {
+            return Err(ToolError::new(
+                "invalid_argument",
+                format!("`occurrence` takes a whole number from 1 (got {o})"),
+                "send it without quotes: occurrence 1 for the first match, 2 for the second…",
+            ));
+        }
+    }
+    match id.to_ascii_lowercase().as_str() {
+        "text.insert" => insert_text(b, &params, whole_call, warnings),
+        "select.text" => select_text(b, &params, warnings),
+        _ => exec_forgiving(b, id, params, warnings),
+    }
+}
+
+/// Whether command `id` changes nothing (the engine's `mutates` flag), from the command list read once.
+fn reads_only(b: &mut dyn Backend, id: &str) -> bool {
+    static READS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    if READS.get().is_none()
+        && let Ok(Value::Array(v)) = b.call("engine.commands", json!({}))
+    {
+        let _ = READS.set(v.iter().filter(|c| c["mutates"] == false).filter_map(|c| c["id"].as_str().map(str::to_ascii_lowercase)).collect());
+    }
+    READS.get().is_some_and(|r| r.iter().any(|x| *x == id.to_ascii_lowercase()))
+}
+
+/// The extension of `path`, lower case.
+fn ext_of(path: &str) -> String {
+    Path::new(path).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// (item 29.8, owner D2 A) What a save would drop from the Word file at `path` (it is opened and saved in memory; the open document
+/// and the file are untouched): None when nothing would. Only Word packages are checked.
+fn would_drop(path: &str) -> Result<Option<Value>, String> {
+    if !matches!(ext_of(path).as_str(), "docx" | "docm" | "dotx" | "dotm") {
+        return Ok(None);
+    }
+    let bytes = wordcraft_engine::io::read_file(path)?;
+    // a file that is not a package (text named .docx, read as text) has no parts to keep
+    if !bytes.starts_with(b"PK\x03\x04") {
+        return Ok(None);
+    }
+    let (report, _) = wordcraft_docx::roundtrip::check(&bytes, path).map_err(|e| format!("{path}: {e}"))?;
+    if report.lossless() {
+        return Ok(None);
+    }
+    let v: Value = serde_json::from_str(&report.to_json()).unwrap_or(json!({}));
+    Ok(Some(v["problems"].clone()))
+}
+
 /// Run one tool (by its resolved name) on normalised arguments.
 fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &mut Vec<String>) -> Result<Out, ToolError> {
     let st = |k: &str| a.get(k).and_then(Value::as_str);
     match name {
-        "render_page" => {
+        "render" => {
             let scale = match (a.get("scale").and_then(Value::as_f64), a.get("dpi").and_then(Value::as_f64)) {
                 (Some(s), _) => s,
                 (None, Some(d)) => d / 72.0,
@@ -602,7 +743,7 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
                     return Err(ToolError::new(
                         "cancelled",
                         format!("cancelled before page {p} ({k} of {} rendered)", todo.len()),
-                        format!("call render_page again with continue_from: {p} to go on"),
+                        format!("call render again with continue_from: {p} to go on"),
                     )
                     .with("continue_from", json!(p)));
                 }
@@ -618,7 +759,7 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
                 if let Some(m) = markup {
                     params["markup"] = json!(m);
                 }
-                let v = b.call("ui.render", params).map_err(|e| contract::classify(&e, "render_page", a, &[]))?;
+                let v = b.call("ui.render", params).map_err(|e| contract::classify(&e, "render", a, &[]))?;
                 let png = v.get("png").and_then(Value::as_str).unwrap_or("").to_string();
                 if png.is_empty() {
                     return Err(ToolError::new("failed", "the reply carried no picture", "retry, or render another page"));
@@ -653,25 +794,20 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
             if let Some(nx) = next {
                 summary["truncated"] = json!(true);
                 summary["continue_from"] = json!(nx);
-                summary["next_step"] = json!(format!("call render_page again with the same pages and continue_from: {nx}"));
+                summary["next_step"] = json!(format!("call render again with the same pages and continue_from: {nx}"));
             }
             Ok(Out::Images(images, summary))
         }
-        "inspect_document" => {
+        "inspect" => {
             // WHIQ: the engine reads a window of blocks from `continue_from` (every block is
             // reachable; nothing is laid out to count the pages).
             let from = a.get("continue_from").or_else(|| a.get("offset")).and_then(Value::as_u64).unwrap_or(0);
-            // AGREED LIMIT (owner, 2026-11-28): 2,000 blocks a window of inspect_document — the answer continues with continue_from — why: item 26 rule 5 — arbitrary by agreement (the window one call lays out).
+            // AGREED LIMIT (owner, 2026-11-28): 2,000 blocks a window of inspect — the answer continues with continue_from — why: item 26 rule 5 — arbitrary by agreement (the window one call lays out).
             let mut p = json!({"offset": from, "limit": 2000});
             if let Some(t) = a.get("text").and_then(Value::as_bool) {
                 p["text"] = json!(t);
             }
-            b.call("document.inspect", p).map(Out::Json).map_err(|e| contract::classify(&e, "inspect_document", a, &[]))
-        }
-        "export_text" => {
-            // WHIQ: the whole text into a file (the bulk read), any length.
-            let path = st("path").unwrap_or("");
-            exec(b, "document.textToFile", json!({"path": path})).map(Out::Json).map_err(|e| contract::classify(&e, "export_text", a, &[]))
+            b.call("document.inspect", p).map(Out::Json).map_err(|e| contract::classify(&e, "inspect", a, &[]))
         }
         "render_preview" | "export_markdown" => {
             // WHIQ: the Preview pane's page / the agent's Markdown, drawn by the engine.
@@ -704,7 +840,8 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
             };
             r.map(|v| Out::Json(preview_shape(v))).map_err(|e| preview_error(&e, name, a))
         }
-        "export_pdf" => {
+        // a PDF: every page or `pages`, with or without markup (as export_pdf wrote it; the document stays on its file)
+        "save" if ext_of(st("path").unwrap_or("")) == "pdf" => {
             let path = st("path").unwrap_or("");
             let mut p = json!({"path": path, "markup": a.get("markup").and_then(Value::as_bool).unwrap_or(false)});
             if let Some(spec) = st("pages") {
@@ -712,7 +849,7 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
                 page_list(spec, page_count(b, a.get("markup").and_then(Value::as_bool).unwrap_or(false)))?;
                 p["pages"] = json!(spec);
             }
-            exec(b, "file.printPdf", p).map(Out::Json).map_err(|e| contract::classify(&e, "export_pdf", a, &[]))
+            exec(b, "file.printPdf", p).map(Out::Json).map_err(|e| contract::classify(&e, "save", a, &[]))
         }
         "import_markdown" => {
             let mut p = a.as_object().cloned().unwrap_or_default();
@@ -728,61 +865,38 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
             }
             exec(b, "file.importMarkdown", Value::Object(p)).map(Out::Json).map_err(|e| contract::classify(&e, "import_markdown", a, &[]))
         }
-        "apply_theme" => exec(b, "styles.applyTheme", json!({"theme": a.get("theme").cloned().unwrap_or(json!({}))}))
-            .map(Out::Json)
-            .map_err(|e| contract::classify(&e, "apply_theme", a, &[])),
-        "roundtrip_check" => {
-            let path = st("path").unwrap_or("");
-            progress(0, 2, "round trip: reading");
-            let bytes = wordcraft_engine::io::read_file(path).map_err(|e| contract::classify(&e, "roundtrip_check", a, &[]))?;
-            progress(1, 2, "round trip: saving and comparing");
-            let (report, _) = wordcraft_docx::roundtrip::check(&bytes, path).map_err(|e| {
-                ToolError::new(
-                    "failed",
-                    format!("{path}: {e}"),
-                    "roundtrip_check reads Word packages (.docx, .docm, .dotx, .dotm); convert other files with open_document and save_document",
-                )
-            })?;
-            let mut v: Value = serde_json::from_str(&report.to_json()).unwrap_or(json!({}));
-            v["renamed_parts"] = json!(report.renamed_parts);
-            if !report.lossless() {
-                v["next_step"] =
-                    json!("the parts listed under problems would change on save: tell the owner before editing, or keep the original file");
-            }
-            Ok(Out::Json(v))
-        }
-        "close_document" if b.has_handles() => {
+        "close" if b.has_handles() => {
             let discard = a.get("discard").and_then(Value::as_bool).unwrap_or(false);
             let (closed, active) = b.close_active(discard).map_err(|e| {
                 ToolError::new(
                     code::FAILED,
                     e,
-                    "save_document {\"document\": …} first (or pass discard: true to lose the changes); server_status lists the open documents",
+                    "save {\"document\": …} first (or pass discard: true to lose the changes); server_status lists the open documents",
                 )
             })?;
             Ok(Out::Json(json!({"closed": true, "document": closed, "active_document": active})))
         }
-        "close_document" => {
+        "close" => {
             let mut out = json!({"closed": true});
             if !a.get("discard").and_then(Value::as_bool).unwrap_or(false)
                 && let Some(snap) = b.snapshot().filter(|s| s.dirty)
             {
                 let dir = crate::recover::recovery_dir(wordcraft_engine::file_access::current().as_deref().and_then(|r| r.write_root()), Some(&snap));
                 let path = crate::recover::autosave(&snap, &dir, "closed with unsaved changes").map_err(|e| {
-                    ToolError::new("failed", format!("could not keep the unsaved changes: {e}"), "save_document first, or close with discard: true")
+                    ToolError::new("failed", format!("could not keep the unsaved changes: {e}"), "save first, or close with discard: true")
                 })?;
                 crate::recover::clear_marker(&dir);
                 out["recovered_path"] = json!(path.to_string_lossy());
-                warnings.push(format!("the unsaved changes were kept in {} (open_document on it to continue)", path.display()));
+                warnings.push(format!("the unsaved changes were kept in {} (open on it to continue)", path.display()));
             }
-            exec(b, "file.new", json!({"template": "blank"})).map_err(|e| contract::classify(&e, "close_document", a, &[]))?;
+            exec(b, "file.new", json!({"template": "blank"})).map_err(|e| contract::classify(&e, "close", a, &[]))?;
             Ok(Out::Json(out))
         }
         "execute" => {
             let Some(c) = st("command") else {
                 return Err(ToolError::new("invalid_argument", "missing `command`", "pass {\"command\": \"<id>\", \"params\": {…}}"));
             };
-            exec_forgiving(b, c, a.get("params").cloned().filter(|p| !p.is_null()).unwrap_or(json!({})), warnings).map(Out::Json)
+            command(b, c, a.get("params").cloned().filter(|p| !p.is_null()).unwrap_or(json!({})), true, warnings).map(Out::Json)
         }
         "batch" => {
             let keep = a.get("keepGoing").and_then(Value::as_bool).unwrap_or(false);
@@ -810,7 +924,7 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
                     .with("rolled_back", json!(rolled))
                     .with("stopped_at", json!(i)));
                 }
-                match exec_forgiving(b, &id, c.get("params").cloned().filter(|p| !p.is_null()).unwrap_or(json!({})), warnings) {
+                match command(b, &id, c.get("params").cloned().filter(|p| !p.is_null()).unwrap_or(json!({})), false, warnings) {
                     Ok(v) => out.push(json!({"command": id, "ok": true, "result": v})),
                     Err(e) => {
                         out.push(json!({"command": id, "ok": false, "error": e.to_json()}));
@@ -827,84 +941,6 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
                 }
             }
             Ok(Out::Json(json!({"results": out, "ran": total})))
-        }
-        "type_text" if a.get("paragraphs").and_then(Value::as_bool).unwrap_or(false) => {
-            // Each line is a new paragraph whose direction comes from its first letter (an
-            // Arabic line is right to left, an English one left to right), not from the line
-            // before it.
-            let t = st("text").unwrap_or("");
-            let mut last = Value::Null;
-            let lines = t.split('\n').count();
-            // call_tool took the call's snapshot: a cancel or a failure puts the document back.
-            for (i, line) in t.split('\n').enumerate() {
-                progress(i as u64, lines as u64, "typing paragraphs");
-                // A safe point between paragraphs: the whole call is undone.
-                if wordcraft_engine::whiq_progress::cancel_requested() {
-                    let rolled = b.rollback_call();
-                    return Err(ToolError::new(
-                        "cancelled",
-                        format!("cancelled before paragraph {} of {lines}", i + 1),
-                        if rolled {
-                            "the document is as it was before the call (nothing was typed): call it again to type the text"
-                        } else {
-                            "the paragraphs before it are typed; send the rest of the text to go on"
-                        },
-                    )
-                    .with("rolled_back", json!(rolled))
-                    .with("typed_paragraphs", json!(if rolled { 0 } else { i })));
-                }
-                if let Err(e) = type_paragraph(b, i > 0, line, &mut last) {
-                    // WHIQ "Undo the call": the paragraphs before it are taken back too.
-                    let rolled = b.rollback_call();
-                    let mut e = contract::classify(&e, "type_text", a, &[]);
-                    e.reason = format!("paragraph {} of {lines}: {}", i + 1, e.reason);
-                    if !rolled {
-                        e.next_step = format!("{}; the paragraphs before it are typed: send the rest of the text to go on", e.next_step);
-                    }
-                    return Err(nothing_applied(e, rolled).with("typed_paragraphs", json!(if rolled { 0 } else { i })));
-                }
-            }
-            Ok(Out::Json(last))
-        }
-        "select_text" => {
-            let text = st("text").unwrap_or("");
-            // (item 26: occurrence 0 is refused; it was read as 1)
-            let occ = match a.get("occurrence").and_then(Value::as_u64) {
-                Some(0) => return Err(ToolError::new("invalid_argument", "`occurrence` counts from 1 (the first match)", "give occurrence 1 for the first match, 2 for the second…")),
-                n => n.unwrap_or(1) as usize,
-            };
-            match exec(b, "select.text", json!({"text": text, "occurrence": occ})) {
-                Ok(v) => Ok(Out::Json(v)),
-                Err(e) if e.contains("not found") => {
-                    let doc = exec(b, "document.text", json!({}))
-                        .ok()
-                        .and_then(|v| v.get("text").and_then(Value::as_str).map(str::to_string))
-                        .unwrap_or_default();
-                    // The same text in other case: select that, and say so.
-                    if let Some(at) = contract::find_ci(&doc, text, occ) {
-                        let len = doc.get(at..).map(|r| r.char_indices().nth(text.chars().count()).map_or(r.len(), |(i, _)| i)).unwrap_or(0);
-                        let found = doc.get(at..at + len).unwrap_or(text).to_string();
-                        let k = doc.get(..at).map_or(0, |before| before.matches(found.as_str()).count()) + 1;
-                        if let Ok(v) = exec(b, "select.text", json!({"text": found, "occurrence": k})) {
-                            warnings.push(format!("`{text}` matched `{found}` ignoring case"));
-                            return Ok(Out::Json(v));
-                        }
-                    }
-                    let near = contract::closest_phrases(&doc, text, 5);
-                    let list: Vec<String> = near.iter().map(|(p, _)| p.clone()).collect();
-                    Err(ToolError::new(
-                        "not_found",
-                        format!("`{text}` is not in the document"),
-                        if list.is_empty() {
-                            "check the text with get_text and select something that is there".to_string()
-                        } else {
-                            format!("select one of the closest matches: {}", list.iter().map(|p| format!("`{p}`")).collect::<Vec<_>>().join(", "))
-                        },
-                    )
-                    .with("closest", json!(list)))
-                }
-                Err(e) => Err(contract::classify(&e, "select_text", a, &[])),
-            }
         }
         "__sleep" if limits.test_hooks => {
             let ms = a.get("ms").and_then(Value::as_u64).unwrap_or(1000).min(120_000);
@@ -945,6 +981,38 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
 /// and progress notifications).
 fn progress(done: u64, total: u64, phase: &str) {
     wordcraft_engine::whiq_progress::report(done, total, phase);
+}
+
+/// (item 29.8) What a call did to the open documents, from their states before and after it: `{opened, closed, saved: [{document,
+/// path}], changed}`, each only when not empty; None when nothing. A handle another document took (an open into the blank one) is
+/// opened.
+fn touched(before: &[crate::backend::DocState], after: &[crate::backend::DocState]) -> Option<Value> {
+    let (mut opened, mut closed, mut saved, mut changed) = (vec![], vec![], vec![], vec![]);
+    for d in after {
+        match before.iter().find(|o| o.handle == d.handle) {
+            Some(o) if o.identity == d.identity => {
+                if d.saves > o.saves {
+                    saved.push(json!({"document": d.handle, "path": d.path}));
+                }
+                if d.revision != o.revision {
+                    changed.push(json!(d.handle));
+                }
+            }
+            _ => opened.push(json!(d.handle)),
+        }
+    }
+    for o in before {
+        if !after.iter().any(|d| d.handle == o.handle) {
+            closed.push(json!(o.handle));
+        }
+    }
+    let mut v = Map::new();
+    for (k, l) in [("opened", opened), ("closed", closed), ("saved", saved), ("changed", changed)] {
+        if !l.is_empty() {
+            v.insert(k.into(), Value::Array(l));
+        }
+    }
+    (!v.is_empty()).then_some(Value::Object(v))
 }
 
 /// Call tool `name` with arguments `a` on `b`: the full contract pipeline. Returns the MCP
@@ -989,7 +1057,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
                 let e = ToolError::new(
                     code::NOT_FOUND,
                     format!("no open document has the handle `{h}` (closed, evicted or never opened)"),
-                    "use a handle from server_status `documents`, or open the file again with open_document",
+                    "use a handle from server_status `documents`, or open the file again with open",
                 )
                 .with("closest", json!(closest(h, open.iter().map(String::as_str), 3)))
                 .with("open_documents", json!(open));
@@ -997,6 +1065,8 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
             }
         }
     }
+    // (item 29.8) the documents as they are before the call, for the answer's documents_touched
+    let docs_before = b.doc_states();
     // Before the caller's name is set: a new document starts with the server's own author.
     let opens = OPENS_DOCUMENT.contains(&name.as_str());
     if opens {
@@ -1018,7 +1088,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     // A save names its author as the document's creator when it has none (as every craft app
     // does); the last modifier is stamped by the save itself.
     let mut stamped = false;
-    let saves = name == "save_document"
+    let saves = name == "save"
         || (name == "execute" && args.get("command").and_then(Value::as_str).is_some_and(|c| c.to_ascii_lowercase().starts_with("file.save")));
     if saves
         && let Some(who) = caller.clone().or_else(|| b.author()).filter(|a| !a.trim().is_empty() && a != "WordCraft User")
@@ -1044,7 +1114,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     if let (Some(_), Some(prev)) = (&caller, before) {
         let _ = exec(b, "file.setAuthor", json!({"name": prev}));
     }
-    if let Some(prev) = restore.filter(|_| !opens && name != "close_document") {
+    if let Some(prev) = restore.filter(|_| !opens && name != "close") {
         // The document active before comes back (when it is still open).
         let _ = b.select_document(&prev);
     }
@@ -1062,6 +1132,32 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
             *v = json!({"result": v.take()});
         }
         v["document"] = json!(h);
+    }
+    // (item 29.8, owner D2 A) the open of a Word file says what a save would drop, before anything is edited; nothing when nothing
+    if name == "open"
+        && let (Ok(Out::Json(v)), Some(path)) = (&mut out, args.get("path").and_then(Value::as_str))
+    {
+        match would_drop(path) {
+            Ok(None) => {}
+            Ok(Some(problems)) => {
+                v["would_drop"] = problems;
+                v["next_step"] = json!("a save would drop what would_drop lists: tell the user before editing, or keep the original file");
+            }
+            Err(e) => v["save_check"] = json!(format!("what a save would drop could not be checked: {e}")),
+        }
+    }
+    // (item 29.8) which documents the call opened, closed, saved or changed: the platform tracks them from this, not from a name
+    if let Some(t) = touched(&docs_before, &b.doc_states()) {
+        match &mut out {
+            Ok(Out::Json(v)) => {
+                if !v.is_object() {
+                    *v = json!({"result": v.take()});
+                }
+                v["documents_touched"] = t;
+            }
+            Ok(Out::Images(_, summary)) => summary["documents_touched"] = t,
+            Err(_) => {}
+        }
     }
     let kept_json: Vec<Value> = kept
         .iter()
@@ -1081,7 +1177,12 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     // saved in the write root.
     warnings.extend(wordcraft_engine::doc::notes::take());
     let max = crate::answer_cap::MAX_ANSWER_CHARS;
-    let read_only = ann(&name).read_only;
+    // (item 29.8) a call that only reads pages a long answer by size, as the read tools the commands replaced did (get_text,
+    // list_changes, find_anchor): a command that changes nothing, the change list, a check run
+    let read_only = ann(&name).read_only
+        || (name == "changes" && args.get("action").and_then(Value::as_str).is_none_or(|a| a == "list"))
+        || (name == "review_edit" && args.get("check").and_then(Value::as_bool) == Some(true))
+        || (name == "execute" && args.get("command").and_then(Value::as_str).is_some_and(|c| reads_only(b, c)));
     let from = if read_only { args.get("continue_from").and_then(Value::as_u64).unwrap_or(0) as usize } else { 0 };
     let dir = wordcraft_engine::file_access::current().and_then(|r| r.write_root().map(Path::to_path_buf));
     match out {
@@ -1089,9 +1190,9 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
             let mut v = match name.as_str() {
                 // WHIQ: these come in parts of the caller's size, not paged here; a part over the answer rule is cut by structure in
                 // json_result, the whole saved in the write root (the platform's preview reads it from there).
-                "render_page" | "render_preview" | "export_markdown" => v,
+                "render" | "render_preview" | "export_markdown" => v,
                 // (a page that still does not fit — one item larger than the rule — is cut by structure, the whole in a file)
-                "inspect_document" => crate::answer_cap::cap(trim_window(v, from, max), &name, dir.as_deref(), ""),
+                "inspect" => crate::answer_cap::cap(trim_window(v, from, max), &name, dir.as_deref(), ""),
                 _ if read_only => crate::answer_cap::cap(trim(v, from, max), &name, dir.as_deref(), ""),
                 _ => crate::answer_cap::cap(crate::answer_cap::listed(v, &name, dir.as_deref()), &name, dir.as_deref(), ""),
             };

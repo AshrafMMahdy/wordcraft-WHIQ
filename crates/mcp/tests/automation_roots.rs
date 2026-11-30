@@ -71,24 +71,19 @@ fn run(server: &mut Server, command: &str, params: Value) -> (bool, String) {
 fn files_open_only_from_inside_the_read_root() {
     let (mut server, base) = confined("open", true, true);
     let sep = std::path::MAIN_SEPARATOR;
-    ok(&mut server, "open_document", json!({"path": s(&base.join("in/a.txt"))}));
-    assert!(ok(&mut server, "get_text", json!({})).contains("Inside text"));
+    ok(&mut server, "open", json!({"path": s(&base.join("in/a.txt"))}));
+    assert!(ok(&mut server, "execute", json!({"command": "document.text", "params": {}})).contains("Inside text"));
 
-    refused(&mut server, "open_document", json!({"path": s(&base.join("outside/secret.txt"))}), "outside the read root");
-    refused(
-        &mut server,
-        "open_document",
-        json!({"path": format!("{}{sep}..{sep}outside{sep}secret.txt", s(&base.join("in")))}),
-        "outside the read root",
-    );
-    refused(&mut server, "open_document", json!({"path": s(&base.join("in2/c.txt"))}), "outside the read root");
+    refused(&mut server, "open", json!({"path": s(&base.join("outside/secret.txt"))}), "outside the read root");
+    refused(&mut server, "open", json!({"path": format!("{}{sep}..{sep}outside{sep}secret.txt", s(&base.join("in")))}), "outside the read root");
+    refused(&mut server, "open", json!({"path": s(&base.join("in2/c.txt"))}), "outside the read root");
     // The refused open left the document it had.
-    assert!(ok(&mut server, "get_text", json!({})).contains("Inside text"));
+    assert!(ok(&mut server, "execute", json!({"command": "document.text", "params": {}})).contains("Inside text"));
     // The write root isn't readable: the two kinds of access are separate.
     std::fs::write(base.join("out/d.txt"), "d").unwrap();
-    refused(&mut server, "open_document", json!({"path": s(&base.join("out/d.txt"))}), "outside the read root");
+    refused(&mut server, "open", json!({"path": s(&base.join("out/d.txt"))}), "outside the read root");
     // A relative path is the working directory's (the crate's folder here): outside.
-    refused(&mut server, "open_document", json!({"path": "Cargo.toml"}), "outside the read root");
+    refused(&mut server, "open", json!({"path": "Cargo.toml"}), "outside the read root");
 }
 
 #[test]
@@ -101,10 +96,8 @@ fn commands_that_read_a_path_are_held_to_the_read_root() {
         ("insert.object", json!({"path": outside})),
         ("insert.picture", json!({"path": s(&base.join("outside/pic.png"))})),
         ("mailings.recipients", json!({"path": outside})),
-        ("file.newFromTemplate", json!({"path": outside})),
         ("review.compare", json!({"path": outside})),
         ("review.compare", json!({"text": "x", "original": outside})),
-        ("file.open", json!({"path": outside})),
         ("styles.organizer", json!({"path": s(&base.join("outside/t.docx"))})),
         ("tools.updateStyles", json!({"path": s(&base.join("outside/t.docx"))})),
         ("styles.copyFrom", json!({"path": s(&base.join("outside/t.docx")), "styles": ["Heading 1"]})),
@@ -112,12 +105,15 @@ fn commands_that_read_a_path_are_held_to_the_read_root() {
         let (error, text) = run(&mut server, command, params);
         assert!(error && text.contains("outside the read root"), "{command}: {text}");
     }
-    assert!(!ok(&mut server, "get_text", json!({})).contains("TOP SECRET"));
+    // (item 29.8) opening and starting from a template are the tools': fenced the same way
+    refused(&mut server, "open", json!({"path": outside}), "outside the read root");
+    refused(&mut server, "new", json!({"path": outside}), "outside the read root");
+    assert!(!ok(&mut server, "execute", json!({"command": "document.text", "params": {}})).contains("TOP SECRET"));
 
     // The same commands work on files inside the root.
     let (error, text) = run(&mut server, "insert.textFromFile", json!({"path": s(&base.join("in/a.txt"))}));
     assert!(!error, "{text}");
-    assert!(ok(&mut server, "get_text", json!({})).contains("Inside text"));
+    assert!(ok(&mut server, "execute", json!({"command": "document.text", "params": {}})).contains("Inside text"));
     let (error, text) = run(&mut server, "insert.picture", json!({"path": s(&base.join("in/pic.png"))}));
     assert!(!error, "{text}");
     let (error, text) = run(&mut server, "mailings.recipients", json!({"path": s(&base.join("in/people.csv"))}));
@@ -128,12 +124,12 @@ fn commands_that_read_a_path_are_held_to_the_read_root() {
 fn saves_and_exports_go_only_into_the_write_root() {
     let (mut server, base) = confined("write", true, true);
     let sep = std::path::MAIN_SEPARATOR;
-    ok(&mut server, "type_text", json!({"text": "Hello"}));
+    ok(&mut server, "execute", json!({"command": "text.insert", "params": {"text": "Hello"}}));
 
-    ok(&mut server, "save_document", json!({"path": s(&base.join("out/doc.docx"))}));
+    ok(&mut server, "save", json!({"path": s(&base.join("out/doc.docx"))}));
     assert!(base.join("out/doc.docx").is_file());
-    ok(&mut server, "save_document", json!({"path": s(&base.join("out/doc.pdf"))}));
-    ok(&mut server, "save_document", json!({"path": s(&base.join("out/page.png"))}));
+    ok(&mut server, "save", json!({"path": s(&base.join("out/doc.pdf"))}));
+    ok(&mut server, "save", json!({"path": s(&base.join("out/page.png"))}));
     assert!(base.join("out/page.png").is_file());
     let (error, text) = run(&mut server, "file.exportPdf", json!({"path": s(&base.join("out/two"))}));
     assert!(!error, "{text}");
@@ -142,19 +138,13 @@ fn saves_and_exports_go_only_into_the_write_root() {
     assert!(!error, "{text}");
     assert!(base.join("out/printed.pdf").is_file());
 
-    refused(&mut server, "save_document", json!({"path": s(&base.join("in/doc.docx"))}), "outside the write root");
-    refused(&mut server, "save_document", json!({"path": s(&base.join("outside/doc.html"))}), "outside the write root");
-    refused(&mut server, "save_document", json!({"path": s(&base.join("outside/page.png"))}), "outside the write root");
-    refused(
-        &mut server,
-        "save_document",
-        json!({"path": format!("{}{sep}..{sep}outside{sep}up.docx", s(&base.join("out")))}),
-        "outside the write root",
-    );
+    refused(&mut server, "save", json!({"path": s(&base.join("in/doc.docx"))}), "outside the write root");
+    refused(&mut server, "save", json!({"path": s(&base.join("outside/doc.html"))}), "outside the write root");
+    refused(&mut server, "save", json!({"path": s(&base.join("outside/page.png"))}), "outside the write root");
+    refused(&mut server, "save", json!({"path": format!("{}{sep}..{sep}outside{sep}up.docx", s(&base.join("out")))}), "outside the write root");
     let (error, text) = run(&mut server, "mailings.recipients", json!({"csv": "Name\nAda\n"}));
     assert!(!error, "{text}");
     for (command, params) in [
-        ("file.saveAs", json!({"path": s(&base.join("outside/x.docx"))})),
         ("file.exportPdf", json!({"path": s(&base.join("outside/x.pdf"))})),
         ("file.printPdf", json!({"path": s(&base.join("outside/printed.pdf"))})),
         ("file.printPdf", json!({"path": format!("{}{sep}..{sep}outside{sep}up", s(&base.join("out")))})),
@@ -166,7 +156,7 @@ fn saves_and_exports_go_only_into_the_write_root() {
         assert!(error && text.contains("outside the write root"), "{command}: {text}");
     }
     // The document saved inside the write root saves again in place.
-    ok(&mut server, "save_document", json!({}));
+    ok(&mut server, "save", json!({}));
     let mut written: Vec<String> =
         std::fs::read_dir(base.join("outside")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     written.sort();
@@ -177,14 +167,14 @@ fn saves_and_exports_go_only_into_the_write_root() {
 #[test]
 fn a_root_left_out_grants_none_of_its_access() {
     let (mut server, base) = confined("read-only", true, false);
-    ok(&mut server, "open_document", json!({"path": s(&base.join("in/a.txt"))}));
-    refused(&mut server, "save_document", json!({"path": s(&base.join("out/doc.docx"))}), "write authority is absent");
-    refused(&mut server, "save_document", json!({"path": s(&base.join("in/doc.docx"))}), "write authority is absent");
+    ok(&mut server, "open", json!({"path": s(&base.join("in/a.txt"))}));
+    refused(&mut server, "save", json!({"path": s(&base.join("out/doc.docx"))}), "write authority is absent");
+    refused(&mut server, "save", json!({"path": s(&base.join("in/doc.docx"))}), "write authority is absent");
     assert!(!base.join("out/doc.docx").exists());
 
     let (mut server, base) = confined("write-only", false, true);
-    refused(&mut server, "open_document", json!({"path": s(&base.join("in/a.txt"))}), "read authority is absent");
-    ok(&mut server, "save_document", json!({"path": s(&base.join("out/doc.docx"))}));
+    refused(&mut server, "open", json!({"path": s(&base.join("in/a.txt"))}), "read authority is absent");
+    ok(&mut server, "save", json!({"path": s(&base.join("out/doc.docx"))}));
 }
 
 #[test]
@@ -203,7 +193,7 @@ fn links_out_of_a_root_are_refused() {
         eprintln!("skipped: symbolic links can't be made here");
         return;
     }
-    refused(&mut server, "open_document", json!({"path": s(&base.join("in/leak.txt"))}), "outside the read root");
-    refused(&mut server, "save_document", json!({"path": s(&base.join("out/away/doc.docx"))}), "outside the write root");
+    refused(&mut server, "open", json!({"path": s(&base.join("in/leak.txt"))}), "outside the read root");
+    refused(&mut server, "save", json!({"path": s(&base.join("out/away/doc.docx"))}), "outside the write root");
     assert!(!base.join("outside/doc.docx").exists());
 }

@@ -385,6 +385,9 @@ pub struct Session {
     /// The next mutating command joins the previous undo step (later frames of a drag).
     join_next: bool,
     rev: u64,
+    /// WHIQ (item 29.8): how many times the document was saved to its own file (Save, Save As to a native format), for an MCP
+    /// answer that says which documents a call saved.
+    saves: u64,
     /// Which document this is: changes when [`Session::set_document`] replaces it (open, new,
     /// mail merge, recover), never on an edit.
     document_id: u64,
@@ -623,6 +626,7 @@ impl Session {
             typing_open: false,
             join_next: false,
             rev: 1,
+            saves: 0,
             document_id: 1,
             cache: LayoutCache::new(),
             layout: None,
@@ -718,6 +722,14 @@ impl Session {
     /// Document revision (bumped by every change).
     pub fn rev(&self) -> u64 {
         self.rev
+    }
+    /// WHIQ (item 29.8): how many times the document was saved to its own file.
+    pub fn saves(&self) -> u64 {
+        self.saves
+    }
+    /// WHIQ (item 29.8): the document was saved to its own file.
+    pub fn mark_saved(&mut self) {
+        self.saves = self.saves.wrapping_add(1);
     }
     /// Which document is open (see `document_id`): lets a caller tell an edit from a replacement.
     pub fn document_id(&self) -> u64 {
@@ -1111,6 +1123,7 @@ impl Session {
             typing_open,
             join_next,
             rev: _,
+            saves: _,
             cache: _,
             layout: _,
             originals: _,

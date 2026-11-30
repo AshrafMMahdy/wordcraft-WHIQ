@@ -193,6 +193,20 @@ impl Backend for Headless {
     fn has_handles(&self) -> bool {
         true
     }
+    fn doc_states(&self) -> Vec<backend::DocState> {
+        let state = |h: u64, s: &Session| backend::DocState {
+            handle: handle_of(h),
+            // the file as the platform finds it: a relative path is inside the write root, where it was saved
+            path: s.path.as_ref().map(|p| match file_access::current().and_then(|r| r.write_root().map(|w| w.join(p))) {
+                Some(full) if p.is_relative() => full.to_string_lossy().into_owned(),
+                _ => p.to_string_lossy().into_owned(),
+            }),
+            identity: s.document_id(),
+            revision: s.rev(),
+            saves: s.saves(),
+        };
+        std::iter::once(state(self.handle, &self.session)).chain(self.parked.iter().map(|(h, s)| state(*h, s))).collect()
+    }
     fn active_document(&self) -> Option<String> {
         Some(handle_of(self.handle))
     }
@@ -240,7 +254,7 @@ impl Backend for Headless {
     }
     fn close_active(&mut self, discard: bool) -> Result<(String, String), String> {
         if self.session.dirty && !discard {
-            return Err("the document has unsaved changes: save_document it first, or pass discard: true to close it anyway".into());
+            return Err("the document has unsaved changes: save it first, or pass discard: true to close it anyway".into());
         }
         let closed = handle_of(self.handle);
         match self.parked.pop() {

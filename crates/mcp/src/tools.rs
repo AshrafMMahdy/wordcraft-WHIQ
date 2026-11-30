@@ -79,64 +79,43 @@ pub fn tool_definitions() -> Value {
             false
         ),
         tool(
-            "new_document",
+            "new",
             "New document",
-            "Start a document: blank, sample, letter, resume or report.",
-            obj(json!({"template": s("blank|sample|letter|resume|report")}), &[]),
+            "Start a document: blank, sample, letter, resume or report, or from a Word template file (`path`: .dotx, .dotm, .docx).",
+            obj(json!({"template": s("blank|sample|letter|resume|report"), "path": s("A template file to start from (.dotx, .dotm or .docx)")}), &[]),
             false
         ),
         tool(
-            "open_document",
+            "open",
             "Open",
             "Open a .docx, .doc, .odt, .rtf, .md, .tex, .html, .txt or .json file, or any other text file (.m3u, .log, .ini…) as plain text.",
             obj(json!({"path": s("File path")}), &["path"]),
             false
         ),
         tool(
-            "save_document",
+            "save",
             "Save",
-            "Save (format from the extension: docx, pdf, odt, rtf, html, md, tex, txt, png).",
-            obj(json!({"path": s("File path; omit to save in place")}), &[]),
+            "Write the document to a file; the format follows the extension. .docx, .docm, .dotx, .dotm, .odt, .rtf, .json and .xml \
+             save the document: it is on that file after (without `path`, saved where it is). Any other writes a copy and the \
+             document stays on its file: .pdf (all pages or `pages`, with or without markup; fonts embedded, complex scripts \
+             shaped), .png (one page), .html, .md, .tex, .txt.",
+            obj(json!({"path": s("File path; omit to save in place"), "pages": s("A PDF of these pages only, e.g. \"1-3,5\" (default all)")}), &[]),
             false
         ),
         tool(
-            "type_text",
-            "Type text",
-            "Type at the caret (replacing the selection). Use \\n... for line breaks inside text; use execute text.newParagraph for new paragraphs, or `paragraphs: true` to split lines into paragraphs.",
-            obj(json!({"text": s("Text"), "paragraphs": {"type": "boolean"}}), &["text"]),
-            false
-        ),
-        tool(
-            "select_text",
-            "Select text",
-            "Select the n-th occurrence of some text.",
-            obj(json!({"text": s("Text to find"), "occurrence": n("1-based")}), &["text"]),
-            false
-        ),
-        tool("get_text", "Document text", "Body text with tracked deletions omitted.", obj(json!({}), &[]), true),
-        tool(
-            "export_text",
-            "Export text",
-            "Write the whole body text (tracked deletions omitted) to a UTF-8 text file and answer with its path and length: the way \
-             to read a long document in one call (get_text returns a window per call).",
-            obj(json!({"path": {"type": "string", "description": "The .txt file to write (inside the write root)"}}), &["path"]),
-            false,
-        ),
-        tool(
-            "inspect_document",
+            "inspect",
             "Inspect document",
             "Structure: blocks with text, styles, formatting runs, lists, tables, sections, parts, selection, pages.",
             obj(json!({}), &[]),
             true
         ),
         tool(
-            "render_page",
+            "render",
             "Render page",
             "Render a page to PNG to look at the result.",
             obj(json!({"page": n("1-based page"), "scale": n("Pixels per point (default 1)")}), &[]),
             true
         ),
-        tool("parity", "Feature parity", "WordCraft's command coverage of the word-processor feature catalog.", obj(json!({}), &[]), true),
         tool("screenshot", "Screenshot app", "Screenshot of the whole WordCraft window (desktop app only).", obj(json!({}), &[]), true),
         tool(
             "click",
@@ -216,9 +195,12 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value) -> ToolResult {
             }
             ToolResult::json(&Value::Array(out))
         }
-        "new_document" => wrap(exec(b, "file.new", json!({"template": st("template").unwrap_or("blank")}))),
-        "open_document" => wrap(exec(b, "file.open", json!({"path": st("path").unwrap_or("")}))),
-        "save_document" => {
+        "new" => match st("path") {
+            Some(p) => wrap(exec(b, "file.newFromTemplate", json!({"path": p}))),
+            None => wrap(exec(b, "file.new", json!({"template": st("template").unwrap_or("blank")}))),
+        },
+        "open" => wrap(exec(b, "file.open", json!({"path": st("path").unwrap_or("")}))),
+        "save" => {
             let p = st("path");
             let ext = p.and_then(|x| x.rsplit('.').next()).unwrap_or("").to_ascii_lowercase();
             if ext == "png" {
@@ -226,10 +208,14 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value) -> ToolResult {
             } else {
                 // (item 26: a document never saved, with no `path`, is refused; it answered success, saved: false, and wrote nothing
                 // — the desktop's Save As dialog, which no agent sees)
-                match exec(b, "file.save", match p {
-                    Some(p) => json!({"path": p}),
-                    None => json!({}),
-                }) {
+                match exec(
+                    b,
+                    "file.save",
+                    match p {
+                        Some(p) => json!({"path": p}),
+                        None => json!({}),
+                    },
+                ) {
                     Ok(v) if p.is_none() && v["saved"] == false => {
                         ToolResult::error("this document has never been saved: give `path` (a file inside the write root) to save it")
                     }
@@ -237,38 +223,10 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value) -> ToolResult {
                 }
             }
         }
-        "type_text" => {
-            let t = st("text").unwrap_or("");
-            if a.get("paragraphs").and_then(Value::as_bool).unwrap_or(false) {
-                let mut last = Ok(Value::Null);
-                for (i, line) in t.split('\n').enumerate() {
-                    if i > 0 {
-                        last = exec(b, "text.newParagraph", json!({}));
-                        if last.is_err() {
-                            break;
-                        }
-                    }
-                    if !line.is_empty() {
-                        last = exec(b, "text.insert", json!({"text": line, "raw": true}));
-                    }
-                    if last.is_err() {
-                        break;
-                    }
-                }
-                wrap(last)
-            } else {
-                wrap(exec(b, "text.insert", json!({"text": t, "raw": true})))
-            }
-        }
-        "select_text" => {
-            wrap(exec(b, "select.text", json!({"text": st("text").unwrap_or(""), "occurrence": a.get("occurrence").cloned().unwrap_or(json!(1))})))
-        }
-        "get_text" => wrap(exec(b, "document.text", json!({}))),
-        "inspect_document" => wrap(b.call("document.inspect", json!({}))),
-        "parity" => wrap(b.call("ui.parity", json!({}))),
+        "inspect" => wrap(b.call("document.inspect", json!({}))),
         // Pictures travel inside the reply (`png`), headless or through the app: no file with a
         // predictable name in the shared temporary folder.
-        "render_page" => {
+        "render" => {
             let params = json!({"page": a.get("page").cloned().unwrap_or(json!(1)), "scale": a.get("scale").cloned().unwrap_or(json!(1.0))});
             match b.call("ui.render", params) {
                 Ok(v) => png_result(&v, &json!({"width": v["width"], "height": v["height"], "pages": v["pages"]})),

@@ -27,3 +27,7 @@ ctrlc = { version = "3.4", features = ["termination"] }
 # The process's resident memory on Linux, Windows (GetProcessMemoryInfo), macOS (task_info) and
 # FreeBSD, for eviction and server_status. MIT/Apache-2.0, safe API.
 memory-stats = { version = "1.2", default-features = false }
+
+[dev-dependencies]
+# WHIQ item 29.8: a test builds a Word package with a part nothing refers to
+zip = { workspace = true }

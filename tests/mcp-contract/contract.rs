@@ -19,7 +19,7 @@ use client::{Dir, Mcp};
 use serde_json::{Value, json};
 
 fn text_of(m: &mut Mcp) -> String {
-    m.ok("get_text", json!({}))["text"].as_str().unwrap_or("").to_string()
+    m.ok("execute", json!({"command": "document.text", "params": {}}))["text"].as_str().unwrap_or("").to_string()
 }
 
 // §1 Every error carries code, reason and next_step (checked on every call by the client).
@@ -31,17 +31,17 @@ fn errors_carry_code_reason_and_next_step() {
     assert!(e["next_step"].as_str().unwrap().contains("tools/list") || e["closest"].is_array(), "{e}");
     let e = m.err("execute", json!({"command": "format.blod"}), "not_found");
     assert_eq!(e["closest"][0], "format.bold", "{e}");
-    let e = m.err("open_document", json!({}), "invalid_argument");
+    let e = m.err("open", json!({}), "invalid_argument");
     assert!(e["next_step"].as_str().unwrap().contains("`path`"), "{e}");
     std::fs::write(d.path("report.docx"), b"x").unwrap();
-    let e = m.err("open_document", json!({"path": "reprot.docx"}), "not_found");
+    let e = m.err("open", json!({"path": "reprot.docx"}), "not_found");
     assert!(e["closest"].as_array().unwrap().iter().any(|c| c.as_str().unwrap().ends_with("report.docx")), "{e}");
-    let e = m.err("render_page", json!({"page": 9}), "out_of_range");
+    let e = m.err("render", json!({"page": 9}), "out_of_range");
     assert!(e["next_step"].as_str().unwrap().contains("1–1"), "{e}");
     let e = m.err("execute", json!({"command": "file.encrypt", "params": {"password": 5}}), "invalid_argument");
     assert!(e["next_step"].as_str().unwrap().contains("file.encrypt"), "{e}");
-    m.ok("type_text", json!({"text": "The quarterly report is ready."}));
-    let e = m.err("select_text", json!({"text": "quartely reprot"}), "not_found");
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "The quarterly report is ready."}}));
+    let e = m.err("execute", json!({"command": "select.text", "params": {"text": "quartely reprot"}}), "not_found");
     assert_eq!(e["closest"][0], "quarterly report", "{e}");
     // A JSON-RPC level failure carries the same shape in `data`.
     let r = m.request("nope/nope", json!({}));
@@ -52,7 +52,7 @@ fn errors_carry_code_reason_and_next_step() {
     assert_eq!(r["error"]["data"]["code"], "invalid_argument", "{r}");
     assert!(r["error"]["data"]["reason"].as_str().is_some_and(|s| s.contains("name")), "{r}");
     // The text block an agent reads first: `[code] reason` and the next step.
-    let r = m.call("render_page", json!({"page": 9}));
+    let r = m.call("render", json!({"page": 9}));
     let text = r["content"][0]["text"].as_str().unwrap();
     assert!(text.starts_with("[out_of_range] ") && text.contains("\nnext_step: "), "{text}");
 }
@@ -62,11 +62,11 @@ fn errors_carry_code_reason_and_next_step() {
 fn a_long_call_becomes_a_job_and_others_get_busy() {
     let d = Dir::new("jobs");
     let mut m = Mcp::start(&d.0, &["--job-after-ms", "300"]);
-    m.ok("type_text", json!({"text": "Before the job."}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "Before the job."}}));
     let t0 = Instant::now();
     let long = m.send("tools/call", json!({"name": "__sleep", "arguments": {"ms": 2000}}));
     // While it runs: another call is answered at once with busy and a retry time.
-    let busy = m.request("tools/call", json!({"name": "get_text", "arguments": {}}));
+    let busy = m.request("tools/call", json!({"name": "export_markdown", "arguments": {}}));
     let e = &busy["result"]["structuredContent"]["error"];
     assert_eq!(e["code"], "busy", "{busy}");
     assert!(e["retry_after_ms"].as_u64().is_some_and(|ms| ms > 0), "{busy}");
@@ -81,7 +81,7 @@ fn a_long_call_becomes_a_job_and_others_get_busy() {
     let jid = job["job_id"].as_str().unwrap().to_string();
     assert!(t0.elapsed() < Duration::from_millis(1500), "the job id came before the work finished");
     // Busy now names the job.
-    let e = m.err("get_text", json!({}), "busy");
+    let e = m.err("execute", json!({"command": "document.text", "params": {}}), "busy");
     assert_eq!(e["job_id"], jid.as_str());
     // job_status: running (with progress in the shared shape), then done with the result,
     // which stays available.
@@ -105,7 +105,7 @@ fn a_long_call_becomes_a_job_and_others_get_busy() {
     assert_eq!(text_of(&mut m), "Before the job.");
     // async: true makes any call a job at once (`background`, the older name, too).
     for flag in ["async", "background"] {
-        let j = m.ok("get_text", json!({flag: true}));
+        let j = m.ok("execute", json!({"command": "document.text", "params": {}, flag: true}));
         let jid2 = j["job_id"].as_str().unwrap().to_string();
         let r = loop {
             let r = m.ok("job_status", json!({"job_id": jid2}));
@@ -117,7 +117,7 @@ fn a_long_call_becomes_a_job_and_others_get_busy() {
         assert_eq!(r["result"]["text"], "Before the job.");
     }
     // Every job, through list_jobs and job_status without an id.
-    let all = m.ok("list_jobs", json!({}));
+    let all = m.ok("job_status", json!({}));
     assert_eq!(all["jobs"].as_array().unwrap().len(), 3, "{all}");
     assert_eq!(m.ok("job_status", json!({}))["jobs"], all["jobs"]);
     let e = m.err("job_status", json!({"job_id": "job-999"}), "not_found");
@@ -130,15 +130,15 @@ fn a_long_call_becomes_a_job_and_others_get_busy() {
 fn a_big_open_is_a_job_and_pipelined_calls_wait_their_turn() {
     let d = Dir::new("bigopen");
     let mut m = Mcp::start(&d.0, &["--open-job-mb", "0.001"]);
-    m.ok("type_text", json!({"text": "A document a little over a kilobyte. ".repeat(40)}));
-    m.ok("save_document", json!({"path": "big.docx"}));
-    let started = m.ok("open_document", json!({"path": "big.docx"}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "A document a little over a kilobyte. ".repeat(40)}}));
+    m.ok("save", json!({"path": "big.docx"}));
+    let started = m.ok("open", json!({"path": "big.docx"}));
     let jid = started["job_id"].as_str().expect("a job id at once").to_string();
     let done = job_result(&mut m, &jid);
     assert_eq!(done["structuredContent"]["status"], "done", "{done}");
     // Pipelined: the second call waits for the first (it is short) instead of answering busy.
     let a = m.send("tools/call", json!({"name": "__sleep", "arguments": {"ms": 100}}));
-    let b = m.send("tools/call", json!({"name": "get_text", "arguments": {}}));
+    let b = m.send("tools/call", json!({"name": "export_markdown", "arguments": {}}));
     assert_eq!(m.reply(a)["result"]["isError"], false);
     assert_eq!(m.reply(b)["result"]["isError"], false, "served after the first call");
 }
@@ -149,8 +149,8 @@ fn a_big_open_is_a_job_and_pipelined_calls_wait_their_turn() {
 fn sigterm_auto_saves_and_the_next_call_names_the_file() {
     let d = Dir::new("sigterm");
     let mut m = Mcp::start(&d.0, &[]);
-    m.ok("save_document", json!({"path": "draft.docx"}));
-    m.ok("type_text", json!({"text": "Unsaved words"}));
+    m.ok("save", json!({"path": "draft.docx"}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "Unsaved words"}}));
     let pid = m.pid().to_string();
     assert!(std::process::Command::new("kill").args(["-TERM", &pid]).status().unwrap().success());
     client::wait_exit(&mut m.child);
@@ -161,11 +161,11 @@ fn sigterm_auto_saves_and_the_next_call_names_the_file() {
     let mut m = Mcp::start(&d.0, &[]);
     let st = m.ok("server_status", json!({}));
     assert!(st["recovered_files"].to_string().contains(&recovered[0]), "{st}");
-    let r = m.ok("get_text", json!({}));
+    let r = m.ok("execute", json!({"command": "document.text", "params": {}}));
     assert!(r["recovered_files"].to_string().contains(&recovered[0]), "{r}");
     assert_eq!(r["recovered_files"][0]["reason"], "found");
-    assert!(m.ok("get_text", json!({})).get("recovered_files").is_none(), "named once");
-    m.ok("open_document", json!({"path": recovered[0]}));
+    assert!(m.ok("execute", json!({"command": "document.text", "params": {}})).get("recovered_files").is_none(), "named once");
+    m.ok("open", json!({"path": recovered[0]}));
     assert_eq!(text_of(&mut m), "Unsaved words");
     assert!(!d.path(".wordcraft-recovered.json").exists());
 }
@@ -186,7 +186,7 @@ fn a_quick_call_gets_no_progress_with_its_answer() {
     let d = Dir::new("quick-progress");
     let mut m = Mcp::start(&d.0, &[]);
     for i in 0..5 {
-        let id = m.send("tools/call", json!({"name": "get_text", "arguments": {}, "_meta": {"progressToken": format!("quick-{i}")}}));
+        let id = m.send("tools/call", json!({"name": "inspect", "arguments": {}, "_meta": {"progressToken": format!("quick-{i}")}}));
         let r = m.reply(id);
         assert_eq!(r["result"]["isError"], false, "{r}");
     }
@@ -218,7 +218,7 @@ fn long_calls_report_progress_and_cancel_stops_them_cleanly() {
     let lines: Vec<String> = (0..40_000).map(|i| format!("Line {i}")).collect();
     let id = m.send(
         "tools/call",
-        json!({"name": "type_text", "arguments": {"text": lines.join("\n"), "paragraphs": true, "background": true}, "_meta": {"progressToken": 7}}),
+        json!({"name": "execute", "arguments": {"command": "text.insert", "params": {"text": lines.join("\n"), "paragraphs": true}, "background": true}, "_meta": {"progressToken": 7}}),
     );
     let started = m.reply(id);
     let jid = started["result"]["structuredContent"]["job_id"].as_str().unwrap().to_string();
@@ -241,7 +241,7 @@ fn long_calls_report_progress_and_cancel_stops_them_cleanly() {
     let again = m.ok("cancel", json!({"job_id": jid}));
     assert_eq!((again["cancelled"].as_bool(), again["status"].as_str()), (Some(false), Some("cancelled")), "{again}");
     // A batch stopped part way is undone as a whole.
-    m.ok("type_text", json!({"text": "kept"}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "kept"}}));
     let cmds: Vec<Value> = (0..20_000).map(|_| json!({"command": "text.insert", "params": {"text": "x"}})).collect();
     let id = m.send("tools/call", json!({"name": "batch", "arguments": {"commands": cmds, "async": true}}));
     let jid = m.reply(id)["result"]["structuredContent"]["job_id"].as_str().unwrap().to_string();
@@ -250,11 +250,11 @@ fn long_calls_report_progress_and_cancel_stops_them_cleanly() {
     let done = job_result(&mut m, &jid);
     assert_eq!(done["structuredContent"]["error"]["code"], "cancelled", "{done}");
     assert_eq!(text_of(&mut m), "kept");
-    m.ok("new_document", json!({}));
+    m.ok("new", json!({}));
 
     // A review edit batch stopped part way changes nothing (all or nothing).
-    m.ok("new_document", json!({}));
-    m.ok("type_text", json!({"text": "alpha beta gamma delta"}));
+    m.ok("new", json!({}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "alpha beta gamma delta"}}));
     let ops: Vec<Value> = (0..4000).map(|i| json!({"op": "comment", "anchor": "gamma", "text": format!("note {i}")})).collect();
     let id = m.send("tools/call", json!({"name": "review_edit", "arguments": {"ops": ops, "background": true}}));
     let jid = m.reply(id)["result"]["structuredContent"]["job_id"].as_str().unwrap().to_string();
@@ -262,7 +262,7 @@ fn long_calls_report_progress_and_cancel_stops_them_cleanly() {
     let done = job_result(&mut m, &jid);
     assert_eq!(done["structuredContent"]["error"]["code"], "cancelled", "{done}");
     assert_eq!(text_of(&mut m), "alpha beta gamma delta");
-    assert_eq!(m.ok("list_changes", json!({}))["comments"].as_array().map_or(0, Vec::len), 0, "nothing of the batch stayed");
+    assert_eq!(m.ok("changes", json!({}))["comments"].as_array().map_or(0, Vec::len), 0, "nothing of the batch stayed");
     // An unknown job.
     m.err("cancel", json!({"job_id": "job-99"}), "not_found");
 }
@@ -292,9 +292,9 @@ fn file_text(path: &std::path::Path) -> String {
 fn a_hard_kill_loses_at_most_the_edits_since_the_last_checkpoint() {
     let d = Dir::new("checkpoint");
     let mut m = Mcp::start(&d.0, &["--checkpoint-edits", "3", "--checkpoint-secs", "0"]);
-    m.ok("save_document", json!({"path": "work.docx"}));
+    m.ok("save", json!({"path": "work.docx"}));
     for w in ["one ", "two ", "three"] {
-        m.ok("type_text", json!({"text": w}));
+        m.ok("execute", json!({"command": "text.insert", "params": {"text": w}}));
     }
     let ck = wait_for("the checkpoint", || d.names().into_iter().find(|n| n.starts_with("work.recovered-") && n.ends_with(".docx")));
     let st = wait_for("the checkpoint in server_status", || {
@@ -306,7 +306,7 @@ fn a_hard_kill_loses_at_most_the_edits_since_the_last_checkpoint() {
     assert!(d.path(".wordcraft-recovered.json").is_file());
     assert_eq!(file_text(&d.path(&ck)), "one two three");
     // After the checkpoint: this edit is what a hard kill loses.
-    m.ok("type_text", json!({"text": " four"}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": " four"}}));
     m.child.kill().unwrap();
     client::wait_exit(&mut m.child);
     let recovered: Vec<String> = d.names().into_iter().filter(|n| n.starts_with("work.recovered-")).collect();
@@ -314,7 +314,7 @@ fn a_hard_kill_loses_at_most_the_edits_since_the_last_checkpoint() {
     let mut m = Mcp::start(&d.0, &[]);
     let st = m.ok("server_status", json!({}));
     assert!(st["recovered_files"].to_string().contains(&ck), "the next server names it: {st}");
-    m.ok("open_document", json!({"path": ck}));
+    m.ok("open", json!({"path": ck}));
     assert_eq!(text_of(&mut m), "one two three");
 }
 
@@ -324,14 +324,14 @@ fn a_hard_kill_loses_at_most_the_edits_since_the_last_checkpoint() {
 fn checkpoints_follow_the_clock_and_go_once_the_work_is_saved() {
     let d = Dir::new("checkpoint-clock");
     let mut m = Mcp::start(&d.0, &["--checkpoint-edits", "0", "--checkpoint-secs", "1"]);
-    m.ok("save_document", json!({"path": "clock.docx"}));
-    m.ok("type_text", json!({"text": "tick"}));
+    m.ok("save", json!({"path": "clock.docx"}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "tick"}}));
     let ck = wait_for("the checkpoint", || d.names().into_iter().find(|n| n.starts_with("clock.recovered-") && n.ends_with(".docx")));
-    m.ok("type_text", json!({"text": " tock"}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": " tock"}}));
     wait_for("the second checkpoint", || (file_text(&d.path(&ck)) == "tick tock").then_some(()));
     let recovered: Vec<String> = d.names().into_iter().filter(|n| n.starts_with("clock.recovered-")).collect();
     assert_eq!(recovered, std::slice::from_ref(&ck), "one file for the whole stretch: {:?}", d.names());
-    m.ok("save_document", json!({"path": "clock.docx", "overwrite": true}));
+    m.ok("save", json!({"path": "clock.docx", "overwrite": true}));
     wait_for("the checkpoint to go", || (!d.names().iter().any(|n| n.starts_with("clock.recovered-"))).then_some(()));
     assert!(!d.path(".wordcraft-recovered.json").exists(), "{:?}", d.names());
     // Nothing unsaved: a hard kill now loses nothing and leaves nothing behind.
@@ -345,12 +345,12 @@ fn checkpoints_follow_the_clock_and_go_once_the_work_is_saved() {
 fn disconnecting_with_unsaved_work_auto_saves_it() {
     let d = Dir::new("eof");
     let mut m = Mcp::start(&d.0, &[]);
-    m.ok("save_document", json!({"path": "kept.docx"}));
+    m.ok("save", json!({"path": "kept.docx"}));
     m.close();
     assert_eq!(d.names(), ["kept.docx"], "a clean session leaves nothing behind");
     let mut m = Mcp::start(&d.0, &[]);
-    m.ok("open_document", json!({"path": "kept.docx"}));
-    m.ok("type_text", json!({"text": "late edit"}));
+    m.ok("open", json!({"path": "kept.docx"}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "late edit"}}));
     m.close();
     assert!(d.names().iter().any(|n| n.starts_with("kept.recovered-")), "{:?}", d.names());
 }
@@ -360,7 +360,7 @@ fn disconnecting_with_unsaved_work_auto_saves_it() {
 fn a_panic_is_answered_and_the_work_auto_saved() {
     let d = Dir::new("panic");
     let mut m = Mcp::start(&d.0, &[]);
-    m.ok("type_text", json!({"text": "Work before the failure"}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "Work before the failure"}}));
     // The call types half of its work, then panics: that half is taken back ("Undo the call").
     let e = m.err("__panic", json!({"text": " and half a call"}), "internal");
     let path = e["recovered_path"].as_str().unwrap().to_string();
@@ -383,15 +383,15 @@ fn memory_pressure_evicts_with_the_work_auto_saved() {
     assert!(st["memory"]["source"].as_str().is_some_and(|s| !s.is_empty()), "{st}");
     assert_eq!(st["memory"]["measured"], true, "{st}");
     assert_eq!(st["memory"]["limit_bytes"], 1024 * 1024, "{st}");
-    let r = m.ok("type_text", json!({"text": "Precious"}));
+    let r = m.ok("execute", json!({"command": "text.insert", "params": {"text": "Precious"}}));
     assert!(r["warnings"].to_string().contains("evicted"), "{r}");
-    let e = m.err("get_text", json!({}), "evicted");
+    let e = m.err("execute", json!({"command": "document.text", "params": {}}), "evicted");
     let p = e["recovered_path"].as_str().unwrap().to_string();
     assert!(e["next_step"].as_str().unwrap().contains(&p), "{e}");
     // Until a document is opened or started, every call that needs one says so.
-    m.err("get_text", json!({}), "evicted");
+    m.err("execute", json!({"command": "document.text", "params": {}}), "evicted");
     let mut m2 = Mcp::start(&d.0, &[]);
-    m2.ok("open_document", json!({"path": p}));
+    m2.ok("open", json!({"path": p}));
     assert_eq!(text_of(&mut m2), "Precious");
 }
 
@@ -401,17 +401,17 @@ fn memory_pressure_evicts_with_the_work_auto_saved() {
 fn a_save_after_a_memory_eviction_writes_the_auto_saved_work() {
     let d = Dir::new("evict-save");
     let mut m = Mcp::start(&d.0, &["--max-memory-mb", "1"]);
-    let r = m.ok("type_text", json!({"text": "Saved after the eviction"}));
+    let r = m.ok("execute", json!({"command": "text.insert", "params": {"text": "Saved after the eviction"}}));
     assert!(r["warnings"].to_string().contains("evicted"), "{r}");
-    let e = m.err("get_text", json!({}), "evicted");
+    let e = m.err("execute", json!({"command": "document.text", "params": {}}), "evicted");
     let rec = e["recovered_path"].as_str().unwrap().to_string();
     let out = d.0.join("after-eviction.docx");
-    let s = m.ok("save_document", json!({"path": out.to_string_lossy()}));
+    let s = m.ok("save", json!({"path": out.to_string_lossy()}));
     let name = std::path::Path::new(&rec).file_name().unwrap().to_string_lossy().into_owned();
     assert!(s["saved_from"].as_str().unwrap().ends_with(&name), "{s}");
     assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(&rec).unwrap());
     let mut m2 = Mcp::start(&d.0, &[]);
-    m2.ok("open_document", json!({"path": out.to_string_lossy()}));
+    m2.ok("open", json!({"path": out.to_string_lossy()}));
     assert_eq!(text_of(&mut m2), "Saved after the eviction");
 }
 
@@ -420,25 +420,25 @@ fn a_save_after_a_memory_eviction_writes_the_auto_saved_work() {
 fn a_save_after_an_eviction_saves_the_document_it_names() {
     let d = Dir::new("evict-names");
     let mut m = Mcp::start(&d.0, &[]);
-    let a = m.ok("new_document", json!({}))["document"].as_str().unwrap().to_string();
-    m.ok("type_text", json!({"text": "work of A", "document": a}));
-    let b = m.ok("new_document", json!({}))["document"].as_str().unwrap().to_string();
-    m.ok("type_text", json!({"text": "work of B", "document": b}));
+    let a = m.ok("new", json!({}))["document"].as_str().unwrap().to_string();
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "work of A"}, "document": a}));
+    let b = m.ok("new", json!({}))["document"].as_str().unwrap().to_string();
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "work of B"}, "document": b}));
     assert_ne!(a, b);
     m.ok("evict", json!({}));
     let (out_b, out_a) = (d.0.join("b-saved.docx"), d.0.join("a-saved.docx"));
-    let s = m.ok("save_document", json!({"path": out_b.to_string_lossy(), "document": b}));
+    let s = m.ok("save", json!({"path": out_b.to_string_lossy(), "document": b}));
     assert!(s["saved_from"].is_string(), "{s}");
-    m.ok("save_document", json!({"path": out_a.to_string_lossy(), "document": a}));
+    m.ok("save", json!({"path": out_a.to_string_lossy(), "document": a}));
     let mut m2 = Mcp::start(&d.0, &[]);
-    m2.ok("open_document", json!({"path": out_b.to_string_lossy()}));
+    m2.ok("open", json!({"path": out_b.to_string_lossy()}));
     assert_eq!(text_of(&mut m2), "work of B");
     drop(m2);
     let mut m3 = Mcp::start(&d.0, &[]);
-    m3.ok("open_document", json!({"path": out_a.to_string_lossy()}));
+    m3.ok("open", json!({"path": out_a.to_string_lossy()}));
     assert_eq!(text_of(&mut m3), "work of A");
     // A handle the eviction did not close is an error, not another document's work.
-    m.err("save_document", json!({"path": d.0.join("c.docx").to_string_lossy(), "document": "doc-999"}), "failed");
+    m.err("save", json!({"path": d.0.join("c.docx").to_string_lossy(), "document": "doc-999"}), "failed");
 }
 
 // WHIQ: every block of a long document is reachable through inspect_document's continuation
@@ -448,12 +448,12 @@ fn inspect_document_reaches_every_block_and_export_text_writes_it_all() {
     let d = Dir::new("long");
     let mut m = Mcp::start(&d.0, &[]);
     let lines: Vec<String> = (0..2600).map(|i| format!("Paragraph {i}.")).collect();
-    m.ok("type_text", json!({"text": lines.join("\n"), "paragraphs": true}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": lines.join("\n"), "paragraphs": true}}));
     let mut seen = 0usize;
     let mut from = 0u64;
     let mut last = String::new();
     for _ in 0..200 {
-        let r = m.ok("inspect_document", json!({"continue_from": from}));
+        let r = m.ok("inspect", json!({"continue_from": from}));
         let blocks = r["blocks"].as_array().unwrap();
         assert!(!blocks.is_empty(), "{r}");
         assert_eq!(blocks[0]["index"].as_u64().unwrap(), from, "the continuation is absolute");
@@ -467,7 +467,7 @@ fn inspect_document_reaches_every_block_and_export_text_writes_it_all() {
     assert_eq!(seen, 2600);
     assert_eq!(last, "Paragraph 2599.");
     let out = d.0.join("all.txt");
-    let t = m.ok("export_text", json!({"path": out.to_string_lossy()}));
+    let t = m.ok("execute", json!({"command": "document.textToFile", "params": {"path": out.to_string_lossy()}}));
     assert_eq!(t["path"], json!(out.to_string_lossy()));
     let text = std::fs::read_to_string(&out).unwrap();
     assert!(text.starts_with("Paragraph 0.") && text.trim_end().ends_with("Paragraph 2599."), "{}", &text[..40]);
@@ -481,8 +481,8 @@ fn oversized_results_are_trimmed_with_continue_from() {
     let d = Dir::new("big");
     let mut m = Mcp::start(&d.0, &[]);
     let lines: Vec<String> = (0..3000).map(|i| format!("Paragraph number {i} with some words in it, and a few more.")).collect();
-    m.ok("type_text", json!({"text": lines.join("\n"), "paragraphs": true}));
-    let first = m.ok("inspect_document", json!({}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": lines.join("\n"), "paragraphs": true}}));
+    let first = m.ok("inspect", json!({}));
     assert_eq!(first["truncated"], true, "{}", &first.to_string()[..300]);
     assert!(first.to_string().len() <= 131_072);
     let mut seen = first["blocks"].as_array().unwrap().len() as u64;
@@ -490,7 +490,7 @@ fn oversized_results_are_trimmed_with_continue_from() {
     assert_eq!(from, seen);
     let mut rounds = 0;
     while from < 3000 {
-        let next = m.ok("inspect_document", json!({"continue_from": from}));
+        let next = m.ok("inspect", json!({"continue_from": from}));
         assert!(next.to_string().len() <= 131_072, "within the rule");
         let got = next["blocks"].as_array().unwrap();
         assert_eq!(got[0]["text"], format!("Paragraph number {from} with some words in it, and a few more."));
@@ -501,11 +501,11 @@ fn oversized_results_are_trimmed_with_continue_from() {
     }
     assert_eq!(seen, 3000);
     // Text too.
-    let t = m.ok("get_text", json!({}));
+    let t = m.ok("execute", json!({"command": "document.text", "params": {}}));
     assert_eq!(t["truncated"], true);
     assert!(t["text"].as_str().unwrap().starts_with("Paragraph number 0"));
     // max_bytes is no argument any more: it is said to be ignored
-    assert!(m.call("get_text", json!({"max_bytes": 2000}))["structuredContent"]["warnings"].to_string().contains("`max_bytes` is not one this tool takes"));
+    assert!(m.call("execute", json!({"command": "document.text", "params": {}, "max_bytes": 2000}))["structuredContent"]["warnings"].to_string().contains("`max_bytes` is not one this tool takes"));
     // server_status reports memory, the document, jobs, roots and version.
     let st = m.ok("server_status", json!({}));
     for k in [
@@ -538,13 +538,16 @@ fn oversized_results_are_trimmed_with_continue_from() {
 fn inputs_are_forgiving_with_warnings() {
     let d = Dir::new("forgiving");
     let mut m = Mcp::start(&d.0, &[]);
-    let r = m.ok("TypeText", json!({"Text": "Hello", "colour": "red"}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "Hello"}}));
+    let r = m.ok("ExportMarkdown", json!({"Markup": false, "colour": "red"}));
     let w = r["warnings"].to_string();
-    assert!(w.contains("read as `type_text`") && w.contains("read as `text`") && w.contains("`colour`"), "{w}");
-    // (item 26: a number sent as text is refused, saying so)
-    let e = m.err("select-text", json!({"text": "hello", "occurrence": "1"}), "invalid_argument");
+    assert!(w.contains("read as `export_markdown`") && w.contains("read as `markup`") && w.contains("`colour`"), "{w}");
+    // (item 26: a number sent as text is refused, saying so; item 29.8: the command select.text checks as the tool did)
+    let e = m.err("execute", json!({"command": "select.text", "params": {"text": "hello", "occurrence": "1"}}), "invalid_argument");
     assert!(e["reason"].as_str().unwrap().contains("`occurrence` takes"), "{e}");
-    let r = m.ok("select-text", json!({"text": "hello", "occurrence": 1}));
+    let r = m.ok("execute", json!({"command": "select.text", "params": {"text": "hello", "occurence": 1}}));
+    assert!(r["warnings"].to_string().contains("`occurence` is not read by `select.text`"), "{r}");
+    let r = m.ok("execute", json!({"command": "select.text", "params": {"text": "hello", "occurrence": 1}}));
     assert!(r.get("anchor").is_some(), "{r}");
     assert!(r["warnings"].to_string().contains("ignoring case"), "{r}");
     let r = m.ok("execute", json!({"command": "FORMAT_BOLD"}));
@@ -564,38 +567,38 @@ fn saves_are_confined_atomic_and_never_silently_overwrite() {
     let d = Dir::new("paths");
     let outside = Dir::new("paths-outside");
     let mut m = Mcp::start(&d.0, &[]);
-    m.ok("type_text", json!({"text": "Version one"}));
-    let r = m.ok("save_document", json!({"path": "report.docx"}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "Version one"}}));
+    let r = m.ok("save", json!({"path": "report.docx"}));
     assert!(r.get("previous_files_renamed").is_none());
     assert!(d.path("report.docx").is_file(), "a relative path is inside the write root");
-    m.ok("type_text", json!({"text": " and two"}));
-    let r = m.ok("save_document", json!({"path": "report.docx"}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": " and two"}}));
+    let r = m.ok("save", json!({"path": "report.docx"}));
     assert_eq!(r["previous_files_renamed"][0]["previous"].as_str().map(|p| p.ends_with("OLD_report.docx")), Some(true), "{r}");
     assert!(r["notice"].as_str().unwrap().contains("OLD_report.docx"), "the response says so: {r}");
     assert!(r["warnings"].to_string().contains("OLD_report.docx"), "the response says so: {r}");
     // The kept file is the previous version.
     let mut m2 = Mcp::start(&d.0, &[]);
-    m2.ok("open_document", json!({"path": "OLD_report.docx"}));
+    m2.ok("open", json!({"path": "OLD_report.docx"}));
     assert_eq!(text_of(&mut m2), "Version one");
     drop(m2);
     // overwrite: true replaces.
-    let r = m.ok("save_document", json!({"path": "report.docx", "overwrite": true}));
+    let r = m.ok("save", json!({"path": "report.docx", "overwrite": true}));
     assert!(r.get("previous_files_renamed").is_none(), "{r}");
     // Exports follow the same rule.
-    m.ok("export_pdf", json!({"path": "report.pdf"}));
-    let r = m.ok("export_pdf", json!({"path": "report.pdf"}));
+    m.ok("save", json!({"path": "report.pdf"}));
+    let r = m.ok("save", json!({"path": "report.pdf"}));
     assert!(r["previous_files_renamed"].is_array(), "{r}");
     // No temporary files are left behind.
     assert_eq!(d.names(), ["OLD_report.docx", "OLD_report.pdf", "report.docx", "report.pdf"]);
     // Outside the roots: refused, nothing written.
-    let e = m.err("save_document", json!({"path": outside.s("x.docx")}), "outside_root");
+    let e = m.err("save", json!({"path": outside.s("x.docx")}), "outside_root");
     assert_eq!(e["write_root"], d.0.to_string_lossy().as_ref(), "{e}");
-    m.err("save_document", json!({"path": "../x.docx"}), "outside_root");
-    m.err("open_document", json!({"path": outside.s("x.docx")}), "outside_root");
+    m.err("save", json!({"path": "../x.docx"}), "outside_root");
+    m.err("open", json!({"path": outside.s("x.docx")}), "outside_root");
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&outside.0, d.path("escape")).unwrap();
-        m.err("save_document", json!({"path": "escape/y.docx"}), "outside_root");
+        m.err("save", json!({"path": "escape/y.docx"}), "outside_root");
     }
     assert!(outside.names().is_empty());
 }
@@ -606,18 +609,18 @@ fn old_copies_can_be_turned_off_for_a_supervisor() {
     let d = Dir::new("no-old");
     let mut m = Mcp::start(&d.0, &["--automation-no-old-copies"]);
     assert_eq!(m.ok("server_status", json!({}))["limits"]["old_copies"], false);
-    m.ok("type_text", json!({"text": "Version one"}));
-    m.ok("save_document", json!({"path": "report.docx"}));
-    m.ok("export_pdf", json!({"path": "report.pdf"}));
-    m.ok("type_text", json!({"text": " and two"}));
-    for (tool, path) in [("save_document", "report.docx"), ("export_pdf", "report.pdf")] {
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "Version one"}}));
+    m.ok("save", json!({"path": "report.docx"}));
+    m.ok("save", json!({"path": "report.pdf"}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": " and two"}}));
+    for (tool, path) in [("save", "report.docx"), ("save", "report.pdf")] {
         let r = m.ok(tool, json!({"path": path}));
         assert!(r.get("previous_files_renamed").is_none() && r.get("notice").is_none(), "{r}");
     }
     assert_eq!(d.names(), ["report.docx", "report.pdf"], "replaced in place, no OLD_ copies");
     drop(m);
     let mut m = Mcp::start(&d.0, &[]);
-    m.ok("open_document", json!({"path": "report.docx"}));
+    m.ok("open", json!({"path": "report.docx"}));
     assert_eq!(text_of(&mut m), "Version one and two");
     assert_eq!(m.ok("server_status", json!({}))["limits"]["old_copies"], true, "on by default");
 }
@@ -627,24 +630,24 @@ fn old_copies_can_be_turned_off_for_a_supervisor() {
 fn tracked_changes_and_comments_carry_the_caller() {
     let d = Dir::new("caller");
     let mut m = Mcp::start(&d.0, &["--author", "Agent Default"]);
-    m.ok("type_text", json!({"text": "Base text."}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "Base text."}}));
     m.ok("execute", json!({"command": "review.trackChanges", "params": {"value": true}}));
-    m.ok("type_text", json!({"text": " Added by B.", "caller": "Reviewer B"}));
-    m.ok("type_text", json!({"text": " Added by default."}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": " Added by B."}, "caller": "Reviewer B"}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": " Added by default."}}));
     let changes = m.ok("execute", json!({"command": "review.changes"}));
     let authors: Vec<String> = changes["result"].as_array().unwrap().iter().map(|c| c["author"].as_str().unwrap_or("").to_string()).collect();
     assert!(authors.contains(&"Reviewer B".to_string()) && authors.contains(&"Agent Default".to_string()), "{changes}");
-    m.ok("select_text", json!({"text": "Base"}));
+    m.ok("execute", json!({"command": "select.text", "params": {"text": "Base"}}));
     m.ok("execute", json!({"command": "review.newComment", "params": {"text": "Check"}, "caller": "Reviewer C"}));
     let comments = m.ok("execute", json!({"command": "review.comments"}));
     assert!(comments.to_string().contains("Reviewer C"), "{comments}");
     // Document properties: the last author of a save.
-    m.ok("save_document", json!({"path": "signed.docx", "caller": "Reviewer D"}));
+    m.ok("save", json!({"path": "signed.docx", "caller": "Reviewer D"}));
     let props = m.ok("execute", json!({"command": "file.properties", "params": {}}));
     assert_eq!(props["lastModifiedBy"], "Reviewer D", "{props}");
     assert_eq!(props["creator"], "Reviewer D", "a document with no author gets the caller (as in every craft app): {props}");
     // The default comes back after the call.
-    m.ok("type_text", json!({"text": "!"}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "!"}}));
     let changes = m.ok("execute", json!({"command": "review.changes"}));
     assert_eq!(changes["result"].as_array().unwrap().last().unwrap()["author"], "Agent Default");
 }
@@ -656,19 +659,7 @@ fn annotations_say_what_each_tool_does() {
     let d = Dir::new("annotations");
     let mut m = Mcp::start(&d.0, &[]);
     let tools = m.request("tools/list", json!({}))["result"]["tools"].as_array().unwrap().clone();
-    let reads = [
-        "list_commands",
-        "get_text",
-        "inspect_document",
-        "render_page",
-        "parity",
-        "screenshot",
-        "ui_inspect",
-        "server_status",
-        "job_status",
-        "list_jobs",
-        "render_preview",
-    ];
+    let reads = ["list_commands", "inspect", "render", "screenshot", "ui_inspect", "server_status", "job_status", "render_preview"];
     for t in &tools {
         let name = t["name"].as_str().unwrap();
         let a = &t["annotations"];
@@ -678,30 +669,15 @@ fn annotations_say_what_each_tool_does() {
         let ro = a["readOnlyHint"] == true;
         if reads.contains(&name) {
             assert!(ro && a["destructiveHint"] == false, "{name} reads only: {a}");
-        } else if ["list_changes", "find_anchor", "roundtrip_check"].contains(&name) {
-            assert!(ro, "{name} reads only");
         } else {
             assert!(!ro, "{name} changes something and must not claim readOnlyHint: {a}");
         }
         assert!(t["inputSchema"]["properties"]["caller"].is_object(), "{name} takes caller");
     }
     let by = |n: &str| tools.iter().find(|t| t["name"] == n).unwrap()["annotations"].clone();
-    for n in [
-        "save_document",
-        "execute",
-        "batch",
-        "export_pdf",
-        "type_text",
-        "new_document",
-        "open_document",
-        "review_edit",
-        "accept_changes",
-        "reject_changes",
-        "compare_documents",
-    ] {
+    for n in ["save", "execute", "batch", "new", "open", "review_edit", "changes", "compare_documents"] {
         assert_eq!(by(n)["destructiveHint"], true, "{n}");
     }
-    assert_eq!(by("select_text")["destructiveHint"], false);
     for n in ["cancel", "evict"] {
         assert_eq!(
             (by(n)["readOnlyHint"].as_bool(), by(n)["destructiveHint"].as_bool(), by(n)["idempotentHint"].as_bool()),
@@ -709,23 +685,25 @@ fn annotations_say_what_each_tool_does() {
             "{n}"
         );
     }
-    assert_eq!(by("new_document")["idempotentHint"], true);
-    assert_eq!(by("save_document")["idempotentHint"], false);
+    assert_eq!(by("new")["idempotentHint"], true);
+    assert_eq!(by("save")["idempotentHint"], false);
     // `_meta["whiq/files"]`: the arguments naming files a call reads, and whether it opens the document.
     let files = |n: &str| tools.iter().find(|t| t["name"] == n).unwrap()["_meta"]["whiq/files"].clone();
-    assert_eq!(files("open_document"), json!({"read": ["path"], "opens": true}));
+    assert_eq!(files("open"), json!({"read": ["path"], "opens": true}));
     assert_eq!(files("import_markdown"), json!({"read": ["path"], "opens": true}));
-    assert_eq!(files("new_document"), json!({"read": [], "opens": true}));
-    assert_eq!(files("roundtrip_check"), json!({"read": ["path"], "opens": false}));
+    assert_eq!(files("new"), json!({"read": ["path"], "opens": true}), "a template file to start from");
     assert_eq!(files("compare_documents"), json!({"read": ["revised", "original"], "opens": false}));
-    assert!(files("save_document").is_null() && files("export_pdf").is_null(), "a save's path is written, not read");
+    assert!(files("save").is_null(), "a save's path is written, not read");
+    // (item 29.8) the platform's own tools are marked
+    let platform: Vec<&str> = tools.iter().filter(|t| t["_meta"]["whiq/audience"] == "platform").map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(platform, ["evict", "render_preview"]);
     for t in &tools {
         for k in t["_meta"]["whiq/files"]["read"].as_array().into_iter().flatten() {
             assert!(t["inputSchema"]["properties"][k.as_str().unwrap()].is_object(), "{}: `{k}` is in its schema", t["name"]);
         }
     }
     // Every kind of result carries structuredContent: JSON, images, errors.
-    let img = m.call("render_page", json!({"page": 1, "dpi": 36}));
+    let img = m.call("render", json!({"page": 1, "dpi": 36}));
     assert_eq!(img["content"][0]["type"], "image");
     assert_eq!(img["structuredContent"]["pages"][0]["page"], 1);
 }
@@ -736,16 +714,16 @@ fn annotations_say_what_each_tool_does() {
 fn arabic_paragraphs_are_right_to_left_and_exported_with_embedded_fonts() {
     let d = Dir::new("bidi");
     let mut m = Mcp::start(&d.0, &[]);
-    m.ok("type_text", json!({"text": "مرحبا بالعالم\nHello world\n١٢٣ ثم نص", "paragraphs": true}));
-    let doc = m.ok("inspect_document", json!({}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "مرحبا بالعالم\nHello world\n١٢٣ ثم نص", "paragraphs": true}}));
+    let doc = m.ok("inspect", json!({}));
     let blocks = doc["blocks"].as_array().unwrap();
     let rtl = |i: usize| blocks[i]["props"]["bidi"] == true;
     assert!(rtl(0), "Arabic first: right to left: {}", blocks[0]);
     assert!(!rtl(1), "English line: left to right: {}", blocks[1]);
     assert!(rtl(2), "digits then Arabic: right to left: {}", blocks[2]);
-    let img = m.call("render_page", json!({"dpi": 72}));
+    let img = m.call("render", json!({"dpi": 72}));
     assert_eq!(img["isError"], false);
-    m.ok("export_pdf", json!({"path": "arabic.pdf"}));
+    m.ok("save", json!({"path": "arabic.pdf"}));
     let pdf = std::fs::read(d.path("arabic.pdf")).unwrap();
     let s = String::from_utf8_lossy(&pdf);
     assert!(s.contains("/FontFile") || s.contains("/FontFile2") || s.contains("/FontFile3"), "fonts are embedded");
@@ -768,7 +746,7 @@ fn arabic_paragraphs_are_right_to_left_and_exported_with_embedded_fonts() {
 
 /// The round trip through MCP: every corpus document (hand-written packages with tracked changes,
 /// moves, SmartArt, a chart, custom XML, `w14` and future markup, OLE, a 3-D model, headers,
-/// footers, notes, macros…) passes `roundtrip_check`, and opened and saved through the server
+/// footers, notes, macros…) opens with nothing a save would drop (`open`'s check), and opened and saved through the server
 /// keeps every part, relationship and story element.
 #[test]
 fn every_corpus_document_survives_open_and_save_through_mcp() {
@@ -776,25 +754,24 @@ fn every_corpus_document_survives_open_and_save_through_mcp() {
     let mut m = Mcp::start(&d.0, &[]);
     for (name, bytes) in corpus::corpus() {
         std::fs::write(d.path(name), &bytes).unwrap();
-        let rc = m.ok("roundtrip_check", json!({"path": name}));
-        assert_eq!(rc["lossless"], true, "{name}: {rc}");
-        m.ok("open_document", json!({"path": name}));
+        let rc = m.ok("open", json!({"path": name}));
+        assert!(rc.get("would_drop").is_none() && rc.get("save_check").is_none(), "{name}: {rc}");
         let saved = format!("saved-{name}");
-        m.ok("save_document", json!({"path": saved}));
+        m.ok("save", json!({"path": saved}));
         let after = std::fs::read(d.path(&saved)).unwrap();
         let report = wordcraft_docx::roundtrip::compare(&bytes, &after).unwrap();
         assert!(report.lossless(), "{name}: {:?}", report.summary());
         // An edit elsewhere in the document keeps the unknown markup too.
         m.ok("execute", json!({"command": "caret.docEnd"}));
-        m.ok("type_text", json!({"text": " (edited)"}));
+        m.ok("execute", json!({"command": "text.insert", "params": {"text": " (edited)"}}));
         let edited = format!("edited-{name}");
-        m.ok("save_document", json!({"path": edited}));
+        m.ok("save", json!({"path": edited}));
         let after = std::fs::read(d.path(&edited)).unwrap();
         let report = wordcraft_docx::roundtrip::compare(&bytes, &after).unwrap();
         let losses: Vec<String> = report.summary().into_iter().filter(|l| !l.contains("paragraph") || !l.contains("(edited)")).collect();
         assert!(losses.is_empty(), "{name} after an edit: {losses:?}");
     }
-    let e = m.err("roundtrip_check", json!({"path": "missing.docx"}), "not_found");
+    let e = m.err("open", json!({"path": "missing.docx"}), "not_found");
     assert!(!e["next_step"].as_str().unwrap().is_empty());
 }
 
@@ -811,8 +788,8 @@ fn garbage_lines_get_answers_and_the_server_stays_up() {
     client::check_shape("execute", &r);
     let r = m.request("tools/call", json!({"name": 42, "arguments": "nope"}));
     assert!(r.get("error").is_some() || r["result"]["isError"] == true, "{r}");
-    m.ok("new_document", json!({}));
-    m.ok("type_text", json!({"text": "still here"}));
+    m.ok("new", json!({}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "still here"}}));
     assert_eq!(text_of(&mut m), "still here");
     let _: Value = m.ok("server_status", json!({}));
 }
@@ -823,11 +800,9 @@ fn garbage_lines_get_answers_and_the_server_stays_up() {
 fn review_edits_by_anchor_are_tracked_reported_and_resolvable() {
     let d = Dir::new("review");
     let mut m = Mcp::start(&d.0, &["--author", "Drafting Agent"]);
-    m.ok(
-        "type_text",
-        json!({"text": "Payment is due within thirty days.\nThe supplier may terminate on notice.\nGoverning law: England.", "paragraphs": true}),
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "Payment is due within thirty days.\nThe supplier may terminate on notice.\nGoverning law: England.", "paragraphs": true}}),
     );
-    m.ok("save_document", json!({"path": "contract.docx"}));
+    m.ok("save", json!({"path": "contract.docx"}));
     let r = m.ok(
         "review_edit",
         json!({"caller": "Legal Reviewer", "ops": [
@@ -847,27 +822,28 @@ fn review_edits_by_anchor_are_tracked_reported_and_resolvable() {
     let replace_ids = changes[0]["changeIds"].as_array().unwrap().clone();
     assert_eq!(replace_ids.len(), 2, "a deletion and an insertion");
     // The report: every change by the caller, with location and context; the comment too.
-    let rep = m.ok("list_changes", json!({}));
+    let rep = m.ok("changes", json!({}));
     assert!(rep["changes"].as_array().unwrap().iter().all(|c| c["author"] == "Legal Reviewer"), "{rep}");
     assert!(rep["changes"].as_array().unwrap().iter().all(|c| c["location"]["start"]["path"].is_array() && c["context"].is_string()));
     assert_eq!(rep["comments"][0]["author"], "Legal Reviewer");
     // A second reviewer's edit, then accept one change, reject by author.
     m.ok("review_edit", json!({"caller": "Second Reviewer", "ops": [{"op": "replace", "anchor": "England", "with": "England and Wales"}]}));
-    let r = m.ok("accept_changes", json!({"ids": replace_ids}));
+    let r = m.ok("changes", json!({"action": "accept", "ids": replace_ids}));
     assert_eq!(r["resolved"].as_array().unwrap().len(), 2, "{r}");
-    let r = m.ok("reject_changes", json!({"author": "second reviewer"}));
+    let r = m.ok("changes", json!({"action": "reject", "author": "second reviewer"}));
     assert!(!r["resolved"].as_array().unwrap().is_empty(), "{r}");
-    let text = m.ok("get_text", json!({}))["text"].as_str().unwrap().to_string();
+    let text = m.ok("execute", json!({"command": "document.text", "params": {}}))["text"].as_str().unwrap().to_string();
     assert!(text.contains("forty-five days") && text.contains("Governing law: England.") && !text.contains("Wales"), "{text}");
     // A batch with an anchor that isn't there changes nothing and says what is close.
-    let before = m.ok("get_text", json!({}))["text"].clone();
+    let before = m.ok("execute", json!({"command": "document.text", "params": {}}))["text"].clone();
     let e = m.err("review_edit", json!({"ops": [{"op": "replace", "anchor": "forty-five", "with": "sixty"}, {"op": "replace", "anchor": "zebra crossing rules", "with": "x"}]}), "not_found");
     assert_eq!(e["failed_at"], 1, "{e}");
-    assert_eq!(m.ok("get_text", json!({}))["text"], before, "all or nothing");
-    let f = m.ok("find_anchor", json!({"anchor": "GOVERNING LAW"}));
-    assert_eq!(f["matches"][0]["kind"], "case");
+    assert_eq!(m.ok("execute", json!({"command": "document.text", "params": {}}))["text"], before, "all or nothing");
+    let f = m.ok("review_edit", json!({"check": true, "ops": [{"op": "replace", "anchor": "GOVERNING LAW", "with": "x"}]}));
+    assert_eq!(f["checked"][0]["matches"][0]["kind"], "case", "{f}");
+    assert_eq!(f["changed"], false);
     // Saved, the changes are in the file with the reviewer's name.
-    m.ok("save_document", json!({"path": "reviewed.docx"}));
+    m.ok("save", json!({"path": "reviewed.docx"}));
     let bytes = std::fs::read(d.path("reviewed.docx")).unwrap();
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let mut xml = String::new();
@@ -906,12 +882,12 @@ fn markdown_imports_the_platforms_document_shapes_with_a_theme() {
     assert_eq!(r["cover"], true);
     assert_eq!(r["toc"], true);
     assert!(r["theme"].as_array().unwrap().iter().any(|x| x == "logo"), "{r}");
-    let doc = m.ok("inspect_document", json!({}));
+    let doc = m.ok("inspect", json!({}));
     let styles: Vec<&str> = doc["blocks"].as_array().unwrap().iter().filter_map(|b| b["style"].as_str()).collect();
     for s in ["Title", "Subtitle", "TOC1", "Heading1", "Heading2", "Heading3", "Heading4", "ListParagraph", "Code"] {
         assert!(styles.contains(&s), "{s} in {styles:?}");
     }
-    m.ok("save_document", json!({"path": "survey.docx"}));
+    m.ok("save", json!({"path": "survey.docx"}));
     let p = parts(&d.path("survey.docx"));
     let body = &p["word/document.xml"];
     assert!(body.contains("<w:drawing>") || body.contains("<w:drawing "), "the picture is embedded");
@@ -926,12 +902,12 @@ fn markdown_imports_the_platforms_document_shapes_with_a_theme() {
     assert!(p["word/styles.xml"].contains("Source Serif 4"), "the theme's heading font is in the styles");
     assert!(p.keys().any(|k| k.starts_with("word/media/")));
     // It renders, cover and content.
-    let img = m.call("render_page", json!({"pages": "1-2", "dpi": 50}));
+    let img = m.call("render", json!({"pages": "1-2", "dpi": 50}));
     assert_eq!(img["content"].as_array().unwrap().iter().filter(|c| c["type"] == "image").count(), 2);
     // The theme alone, on another document.
-    m.ok("new_document", json!({}));
-    m.ok("type_text", json!({"text": "Hello"}));
-    let t = m.ok("apply_theme", json!({"theme": {"font": "Inter", "primary": "#880000"}}));
+    m.ok("new", json!({}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "Hello"}}));
+    let t = m.ok("execute", json!({"command": "styles.applyTheme", "params": {"theme": {"font": "Inter", "primary": "#880000"}}}));
     assert!(t["applied"].as_array().unwrap().iter().any(|x| x == "body font"), "{t}");
     m.err("import_markdown", json!({}), "invalid_argument");
 }
@@ -954,7 +930,7 @@ fn blocks_import_user_text_verbatim() {
         ]}),
     );
     assert_eq!((r["tables"].as_u64(), r["pageBreaks"].as_u64(), r["cover"].as_bool()), (Some(1), Some(1), Some(true)), "{r}");
-    m.ok("save_document", json!({"path": "diary.docx"}));
+    m.ok("save", json!({"path": "diary.docx"}));
     let body = &parts(&d.path("diary.docx"))["word/document.xml"];
     assert!(body.contains(">   indented *not bold*<"), "leading spaces kept in the file: {body}");
     assert!(body.contains("<w:br"), "a line break is a break");
@@ -962,8 +938,8 @@ fn blocks_import_user_text_verbatim() {
     assert!(body.contains("<w:tblHeader"), "the first row is a header row");
     drop(m);
     let mut m = Mcp::start(&d.0, &[]);
-    m.ok("open_document", json!({"path": "diary.docx"}));
-    let doc = m.ok("inspect_document", json!({}));
+    m.ok("open", json!({"path": "diary.docx"}));
+    let doc = m.ok("inspect", json!({}));
     let all = doc.to_string();
     let texts: Vec<&str> = doc["blocks"].as_array().unwrap().iter().filter_map(|b| b["text"].as_str()).collect();
     for want in ["Notes [x](http://e.com)", note, "  Signed: _A. Name_"] {
@@ -978,12 +954,12 @@ fn blocks_import_user_text_verbatim() {
 fn a_hard_kill_keeps_a_checkpoint_of_every_open_document() {
     let d = Dir::new("checkpoint-all");
     let mut m = Mcp::start(&d.0, &["--checkpoint-edits", "1", "--checkpoint-secs", "0"]);
-    m.ok("save_document", json!({"path": "first.docx"}));
-    m.ok("type_text", json!({"text": "first draft"}));
+    m.ok("save", json!({"path": "first.docx"}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "first draft"}}));
     // An open sets the unsaved first document aside (it stays open) and edits a second one.
     m.ok("import_markdown", json!({"markdown": "Second document."}));
-    m.ok("save_document", json!({"path": "second.docx"}));
-    m.ok("type_text", json!({"text": "More. "}));
+    m.ok("save", json!({"path": "second.docx"}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "More. "}}));
     let find = |prefix: &str| d.names().into_iter().find(|n| n.starts_with(prefix) && n.ends_with(".docx"));
     let first = wait_for("the first document's checkpoint", || find("first.recovered-"));
     let second = wait_for("the second document's checkpoint", || find("second.recovered-"));
@@ -998,14 +974,14 @@ fn a_hard_kill_keeps_a_checkpoint_of_every_open_document() {
 fn document_handles_keep_an_export_apart_from_the_open_document() {
     let d = Dir::new("handles");
     let mut m = Mcp::start(&d.0, &[]);
-    let user = m.ok("new_document", json!({}))["document"].as_str().unwrap().to_string();
-    m.ok("type_text", json!({"text": "The user's unsaved work."}));
+    let user = m.ok("new", json!({}))["document"].as_str().unwrap().to_string();
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "The user's unsaved work."}}));
     let export = m.ok("import_markdown", json!({"markdown": "# Export\n\nBody.", "footer": "none"}))["document"].as_str().unwrap().to_string();
     assert_ne!(export, user);
-    m.ok("save_document", json!({"path": "export.docx", "document": export}));
+    m.ok("save", json!({"path": "export.docx", "document": export}));
     assert!(d.path("export.docx").is_file());
     // The user's document is as it was, unsaved; a call naming it acts on it, the active one comes back.
-    assert_eq!(m.ok("get_text", json!({"document": user}))["text"], "The user's unsaved work.");
+    assert_eq!(m.ok("execute", json!({"command": "document.text", "params": {}, "document": user}))["text"], "The user's unsaved work.");
     assert!(text_of(&mut m).contains("Export"), "the export is still the active document");
     let st = m.ok("server_status", json!({}));
     let docs = st["documents"].as_array().unwrap();
@@ -1013,14 +989,14 @@ fn document_handles_keep_an_export_apart_from_the_open_document() {
     assert_eq!((docs[0]["document"].as_str(), docs[0]["active"].as_bool()), (Some(export.as_str()), Some(true)), "{st}");
     assert!(docs.iter().any(|x| x["document"] == user.as_str() && x["dirty"] == true), "{st}");
     // close_document: refused with unsaved changes; the saved export closes and the user's document is active.
-    m.err("close_document", json!({"document": user}), "failed");
-    let r = m.ok("close_document", json!({"document": export}));
+    m.err("close", json!({"document": user}), "failed");
+    let r = m.ok("close", json!({"document": export}));
     assert_eq!(r["active_document"], user.as_str(), "{r}");
     assert_eq!(text_of(&mut m), "The user's unsaved work.");
     // An unknown handle names the open ones; a failed open leaves everything as it was.
-    let e = m.err("get_text", json!({"document": "doc-99"}), "not_found");
+    let e = m.err("execute", json!({"command": "document.text", "params": {}, "document": "doc-99"}), "not_found");
     assert_eq!(e["open_documents"], json!([user]), "{e}");
-    m.err("open_document", json!({"path": "missing.docx"}), "not_found");
+    m.err("open", json!({"path": "missing.docx"}), "not_found");
     assert_eq!(m.ok("server_status", json!({}))["documents"].as_array().unwrap().len(), 1);
     assert_eq!(text_of(&mut m), "The user's unsaved work.");
     // Every document with unsaved work is recovered when the client goes away, each to its own file.
@@ -1031,16 +1007,16 @@ fn document_handles_keep_an_export_apart_from_the_open_document() {
     let mut texts = Vec::new();
     for f in &recovered {
         let mut m = Mcp::start(&d.0, &[]);
-        m.ok("open_document", json!({"path": f}));
+        m.ok("open", json!({"path": f}));
         texts.push(text_of(&mut m));
     }
     assert!(texts.iter().any(|t| t == "The user's unsaved work.") && texts.iter().any(|t| t.contains("Second export")), "{texts:?}");
     // `evict` saves and closes every open document too.
     let mut m = Mcp::start(&d.0, &[]);
-    let a = m.ok("new_document", json!({}))["document"].as_str().unwrap().to_string();
-    m.ok("type_text", json!({"text": "one"}));
-    let b = m.ok("new_document", json!({}))["document"].as_str().unwrap().to_string();
-    m.ok("type_text", json!({"text": "two"}));
+    let a = m.ok("new", json!({}))["document"].as_str().unwrap().to_string();
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "one"}}));
+    let b = m.ok("new", json!({}))["document"].as_str().unwrap().to_string();
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "two"}}));
     let r = m.ok("evict", json!({}));
     let ev = r["evicted"].as_array().unwrap();
     assert_eq!(ev.len(), 2, "{r}");
@@ -1088,33 +1064,33 @@ fn pages_render_to_png_and_pdf_by_range_with_and_without_markup() {
     m.ok("import_markdown", json!({"markdown": "# One\n\nFirst page text.\n\n\\pagebreak\n\n# Two\n\nSecond page text.\n\n\\pagebreak\n\n# Three\n\nThird page text.", "footer": "none"}));
     m.ok("review_edit", json!({"caller": "Reviewer", "ops": [{"op": "replace", "anchor": "Second page", "with": "Middle page"}, {"op": "comment", "anchor": "Third page", "text": "A remark for the margin."}]}));
     // A range at a DPI: one image per page, sized by the DPI.
-    let r = m.call("render_page", json!({"pages": "1-3", "dpi": 72}));
+    let r = m.call("render", json!({"pages": "1-3", "dpi": 72}));
     let imgs: Vec<String> =
         r["content"].as_array().unwrap().iter().filter(|c| c["type"] == "image").map(|c| c["data"].as_str().unwrap().to_string()).collect();
     assert_eq!(imgs.len(), 3);
     assert_eq!(png_size(&imgs[0]), (612, 792), "Letter at 72 dpi");
-    let hi = m.call("render_page", json!({"page": 2, "dpi": 144}));
+    let hi = m.call("render", json!({"page": 2, "dpi": 144}));
     assert_eq!(png_size(hi["content"][0]["data"].as_str().unwrap()), (1224, 1584));
-    let some = m.call("render_page", json!({"pages": "2-", "dpi": 36}));
+    let some = m.call("render", json!({"pages": "2-", "dpi": 36}));
     assert_eq!(some["structuredContent"]["pages"].as_array().unwrap().iter().map(|p| p["page"].as_u64().unwrap()).collect::<Vec<_>>(), [2, 3]);
     // With and without markup: the page with the change and comment differs.
-    let plain = m.call("render_page", json!({"page": 3, "dpi": 50, "markup": false}));
-    let marked = m.call("render_page", json!({"page": 3, "dpi": 50, "markup": true}));
+    let plain = m.call("render", json!({"page": 3, "dpi": 50, "markup": false}));
+    let marked = m.call("render", json!({"page": 3, "dpi": 50, "markup": true}));
     assert_ne!(plain["content"][0]["data"], marked["content"][0]["data"], "markup shows the comment");
     assert_eq!(marked["structuredContent"]["markup"], true);
-    m.err("render_page", json!({"pages": "4-9"}), "out_of_range");
-    m.err("render_page", json!({"page": 1, "dpi": 5000}), "invalid_argument");
+    m.err("render", json!({"pages": "4-9"}), "out_of_range");
+    m.err("render", json!({"page": 1, "dpi": 5000}), "invalid_argument");
     // PDF: all pages, a range, with and without markup.
-    m.ok("export_pdf", json!({"path": "all.pdf"}));
-    m.ok("export_pdf", json!({"path": "two.pdf", "pages": "2-3"}));
-    m.ok("export_pdf", json!({"path": "marked.pdf", "pages": "2-3", "markup": true}));
+    m.ok("save", json!({"path": "all.pdf"}));
+    m.ok("save", json!({"path": "two.pdf", "pages": "2-3"}));
+    m.ok("save", json!({"path": "marked.pdf", "pages": "2-3", "markup": true}));
     let (all, two, marked) =
         (std::fs::read(d.path("all.pdf")).unwrap(), std::fs::read(d.path("two.pdf")).unwrap(), std::fs::read(d.path("marked.pdf")).unwrap());
     assert_eq!((pdf_pages(&all), pdf_pages(&two), pdf_pages(&marked)), (3, 2, 2));
     assert_ne!(two, marked, "markup changes the PDF");
-    m.err("export_pdf", json!({"path": "bad.pdf", "pages": "7"}), "out_of_range");
+    m.err("save", json!({"path": "bad.pdf", "pages": "7"}), "out_of_range");
     // The command line does the same.
-    m.ok("save_document", json!({"path": "doc.docx"}));
+    m.ok("save", json!({"path": "doc.docx"}));
     let cli = |args: &[&str]| std::process::Command::new(client::binary()).args(args).current_dir(&d.0).output().unwrap();
     let o = cli(&["render", "doc.docx", "page.png", "--pages", "2-3", "--dpi", "36", "--markup"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -1131,23 +1107,23 @@ fn pages_render_to_png_and_pdf_by_range_with_and_without_markup() {
 fn idle_eviction_and_evict_auto_save_and_name_the_file() {
     let d = Dir::new("idle");
     let mut m = Mcp::start(&d.0, &["--idle-evict-secs", "1"]);
-    m.ok("type_text", json!({"text": "Idle work"}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "Idle work"}}));
     std::thread::sleep(Duration::from_millis(2600));
-    let e = m.err("get_text", json!({}), "evicted");
+    let e = m.err("execute", json!({"command": "document.text", "params": {}}), "evicted");
     let p = e["recovered_path"].as_str().unwrap().to_string();
     assert!(p.starts_with(&d.0.to_string_lossy().into_owned()) && p.contains(".recovered-"), "{e}");
     let st = m.ok("server_status", json!({}));
     assert_eq!(st["evicted"][0]["recovered_path"], p.as_str(), "{st}");
-    m.ok("open_document", json!({"path": p}));
+    m.ok("open", json!({"path": p}));
     assert_eq!(text_of(&mut m), "Idle work");
     drop(m);
     let mut m = Mcp::start(&d.0, &[]);
-    m.ok("type_text", json!({"text": "Supervised"}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "Supervised"}}));
     let r = m.ok("evict", json!({"reason": "the supervisor needs the memory"}));
     let p = r["evicted"][0]["recovered_path"].as_str().unwrap().to_string();
-    let e = m.err("type_text", json!({"text": "x"}), "evicted");
+    let e = m.err("execute", json!({"command": "text.insert", "params": {"text": "x"}}), "evicted");
     assert_eq!(e["recovered_path"], p.as_str());
-    m.ok("open_document", json!({"path": p}));
+    m.ok("open", json!({"path": p}));
     assert_eq!(text_of(&mut m), "Supervised");
 }
 
@@ -1185,9 +1161,9 @@ fn render_preview_and_export_markdown_draw_the_document_in_parts() {
         "{md}"
     );
     // A long document: parts of the caller's size, every one reachable, nothing cut.
-    m.ok("new_document", json!({}));
+    m.ok("new", json!({}));
     let lines: Vec<String> = (0..1500).map(|i| format!("Paragraph {i} {}", "with words ".repeat(10))).collect();
-    m.ok("type_text", json!({"text": lines.join("\n"), "paragraphs": true}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": lines.join("\n"), "paragraphs": true}}));
     let first = m.ok("export_markdown", json!({"part_size": 20000}));
     let parts = first["parts"].as_u64().unwrap();
     assert!(parts >= 8, "{first}");
@@ -1216,12 +1192,12 @@ fn render_preview_and_export_markdown_draw_the_document_in_parts() {
     assert_eq!(f["parts"], 1);
     assert_eq!(std::fs::read_to_string(d.path("long.md")).unwrap().matches("Paragraph ").count(), 1500);
     // A file drawn without opening it: the open document is untouched.
-    m.ok("save_document", json!({"path": "long.docx"}));
-    m.ok("new_document", json!({}));
-    m.ok("type_text", json!({"text": "Open one"}));
+    m.ok("save", json!({"path": "long.docx"}));
+    m.ok("new", json!({}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "Open one"}}));
     let pf = m.ok("render_preview", json!({"path": "long.docx", "part_size": 20000}));
     assert!(pf["html"].as_str().unwrap().contains("<div class=\"file-head\">long.docx · part 1 of"));
-    assert_eq!(m.ok("get_text", json!({}))["text"], "Open one");
+    assert_eq!(m.ok("execute", json!({"command": "document.text", "params": {}}))["text"], "Open one");
     m.err("render_preview", json!({"path": "missing.docx"}), "not_found");
 }
 
@@ -1258,7 +1234,7 @@ fn hundreds_of_edits_go_in_one_call() {
     assert_eq!(text.matches("Note ").count(), 100);
     assert_eq!(text.matches("{>>C").count(), 100);
     assert!(text.contains("| {++row 97++} | {++owner++} |") && text.contains("| first | {++Alice++}{--nobody--} |"), "{}", &text[..600]);
-    let changes = m.ok("list_changes", json!({}));
+    let changes = m.ok("changes", json!({}));
     assert!(changes["changes"].as_array().unwrap().len() >= 300);
     // 300 commands in one batch.
     let mut commands = vec![json!({"command": "caret.docEnd"})];
@@ -1273,7 +1249,7 @@ fn hundreds_of_edits_go_in_one_call() {
     let b = m.ok("batch", json!({"commands": commands}));
     eprintln!("batch, 300 commands: {:?}", t0.elapsed());
     assert_eq!(b["ran"], 300);
-    assert!(m.ok("get_text", json!({"max_bytes": 4_000_000}))["text"].as_str().unwrap().contains("typed 298"));
+    assert!(m.ok("execute", json!({"command": "document.text", "params": {"max_bytes": 4_000_000}}))["text"].as_str().unwrap().contains("typed 298"));
     // Not tracked: a plain replace-all of 200 places in one operation.
     let r = m
         .ok("review_edit", json!({"ops": [{"op": "replace", "anchor": "shall deliver", "with": "delivers", "occurrence": "all"}], "tracked": false}));
@@ -1295,7 +1271,7 @@ fn an_agent_works_a_word_document_like_a_person_in_word() {
     let md = "# Site report\n\nThe roof is sound.\n\n## Rooms\n\n| Room | Area |\n|---|---|\n| Hall | 40 m² |\n| Office | 12 m² |\n| Store | 6 m² |\n\n![Floor plan](plan.png)\n\n1. Inspect the stair\n2. Fix the gutter\n\nObsolete paragraph to remove.\n";
     m.ok("import_markdown", json!({"markdown": md, "cover": false, "header": "Acme Survey", "footer": "Page {page} of {pages}"}));
     // CREATE — a caption under the picture, a footnote, a comment, a heading, a section, a TOC.
-    m.ok("select_text", json!({"text": "The roof is sound."}));
+    m.ok("execute", json!({"command": "select.text", "params": {"text": "The roof is sound."}}));
     m.ok("execute", json!({"command": "caret.end"}));
     m.ok("execute", json!({"command": "references.footnote", "params": {"text": "Checked on 30 October."}}));
     let created = m.ok(
@@ -1307,7 +1283,7 @@ fn an_agent_works_a_word_document_like_a_person_in_word() {
         ]}),
     );
     assert_eq!(created["applied"], 3, "{created}");
-    m.ok("select_text", json!({"text": "Appendix"}));
+    m.ok("execute", json!({"command": "select.text", "params": {"text": "Appendix"}}));
     m.ok("execute", json!({"command": "caret.home"}));
     m.ok("execute", json!({"command": "layout.break", "params": {"kind": "nextPage"}}));
     m.ok("execute", json!({"command": "caret.docEnd"}));
@@ -1325,9 +1301,9 @@ fn an_agent_works_a_word_document_like_a_person_in_word() {
     m.ok("execute", json!({"command": "caret.docStart"}));
     m.ok("execute", json!({"command": "references.toc", "params": {}}));
     // A real Word file: saved, closed, opened again.
-    m.ok("save_document", json!({"path": "report.docx"}));
-    m.ok("close_document", json!({}));
-    m.ok("open_document", json!({"path": "report.docx"}));
+    m.ok("save", json!({"path": "report.docx"}));
+    m.ok("close", json!({}));
+    m.ok("open", json!({"path": "report.docx"}));
 
     // READ — text in order with headings, lists, tables, footnotes, headers/footers, comments,
     // pictures, fields; styles; a picture of a page.
@@ -1342,9 +1318,9 @@ fn an_agent_works_a_word_document_like_a_person_in_word() {
     assert!(md.contains("<!-- pagebreak -->"), "the section starts a new page");
     assert!(md.contains("Site report") && md.to_lowercase().contains("contents") || md.contains("Rooms\t"), "the TOC field's text");
     let styles: Vec<String> =
-        m.ok("inspect_document", json!({}))["blocks"].as_array().unwrap().iter().filter_map(|b| b["style"].as_str().map(str::to_string)).collect();
+        m.ok("inspect", json!({}))["blocks"].as_array().unwrap().iter().filter_map(|b| b["style"].as_str().map(str::to_string)).collect();
     assert!(styles.iter().any(|s| s == "Heading1") && styles.iter().any(|s| s == "Heading2"), "{styles:?}");
-    let page = m.call("render_page", json!({"page": 1, "dpi": 40}));
+    let page = m.call("render", json!({"page": 1, "dpi": 40}));
     assert_eq!(page["content"][0]["type"], "image");
     let prev = m.ok("render_preview", json!({}));
     assert!(
@@ -1354,7 +1330,8 @@ fn an_agent_works_a_word_document_like_a_person_in_word() {
     );
 
     // SEARCH — find text with its locations; find and replace, tracked and not.
-    let found = m.ok("find_anchor", json!({"anchor": "Office"}));
+    let found = m.ok("review_edit", json!({"check": true, "ops": [{"anchor": "Office"}]}));
+    let found = &found["checked"][0];
     assert!(found["matches"].as_array().is_some_and(|v| !v.is_empty() && v[0]["path"].is_array()), "{found}");
     let r = m.ok("review_edit", json!({"ops": [{"op": "replace", "anchor": "m²", "with": "sq m", "occurrence": "all"}]}));
     assert_eq!(r["changes"][0]["matches"].as_array().map(Vec::len), Some(3), "tracked replace of every match");
@@ -1371,7 +1348,7 @@ fn an_agent_works_a_word_document_like_a_person_in_word() {
         ]}),
     );
     assert_eq!(e["applied"], 4, "{e}");
-    let ch = m.ok("list_changes", json!({}));
+    let ch = m.ok("changes", json!({}));
     let id_of = |want: &str| -> Vec<String> {
         ch["changes"]
             .as_array()
@@ -1383,16 +1360,16 @@ fn an_agent_works_a_word_document_like_a_person_in_word() {
     };
     let dry = id_of("and dry");
     assert_eq!(dry.len(), 1, "{ch}");
-    m.ok("reject_changes", json!({"ids": dry}));
+    m.ok("changes", json!({"action": "reject", "ids": dry}));
     let sq = id_of("sq m");
     assert!(!sq.is_empty());
-    let acc = m.ok("accept_changes", json!({"ids": sq}));
+    let acc = m.ok("changes", json!({"action": "accept", "ids": sq}));
     assert!(acc["resolved"].as_array().is_some_and(|v| !v.is_empty()), "{acc}");
     let b = m.ok("batch", json!({"commands": [{"command": "caret.docStart"}, {"command": "para.heading1"}]}));
     assert_eq!(b["ran"], 2);
 
     // DELETE — a paragraph, a table row, a picture, a comment, a section.
-    m.ok("accept_changes", json!({"all": true}));
+    m.ok("changes", json!({"action": "accept", "all": true}));
     let del = m.ok(
         "review_edit",
         json!({"tracked": false, "ops": [
@@ -1404,9 +1381,9 @@ fn an_agent_works_a_word_document_like_a_person_in_word() {
         ]}),
     );
     assert_eq!(del["applied"], 5, "{del}");
-    m.ok("save_document", json!({"path": "report-2.docx"}));
-    m.ok("close_document", json!({}));
-    m.ok("open_document", json!({"path": "report-2.docx"}));
+    m.ok("save", json!({"path": "report-2.docx"}));
+    m.ok("close", json!({}));
+    m.ok("open", json!({"path": "report-2.docx"}));
     let md2 = m.ok("export_markdown", json!({}))["markdown"].as_str().unwrap().to_string();
     for gone in ["Obsolete paragraph", "| Office", "Site photo", "{>>", "{++", "{--", "<!-- section break -->"] {
         assert!(!md2.contains(gone), "`{gone}` is gone:\n{md2}");
@@ -1424,16 +1401,16 @@ fn export_markdown_reads_path_and_never_writes_over_it() {
     let d = Dir::new("md-read");
     let mut m = Mcp::start(&d.0, &[]);
     m.ok("import_markdown", json!({"markdown": "# Contract\n\nThe Supplier shall deliver.\n", "cover": false, "footer": "none"}));
-    m.ok("save_document", json!({"path": "contract.docx"}));
-    m.ok("new_document", json!({}));
-    m.ok("type_text", json!({"text": "Open one"}));
+    m.ok("save", json!({"path": "contract.docx"}));
+    m.ok("new", json!({}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "Open one"}}));
     let before = std::fs::read(d.path("contract.docx")).unwrap();
     let r = m.ok("export_markdown", json!({"path": "contract.docx"}));
     assert!(r["markdown"].as_str().unwrap().starts_with("# Contract\n\nThe Supplier shall deliver."), "{r}");
     assert_eq!(r["read"], "contract.docx");
     assert_eq!(std::fs::read(d.path("contract.docx")).unwrap(), before, "the file is byte for byte as it was");
     assert!(!d.names().iter().any(|n| n.starts_with("OLD_")), "no OLD_ copy: nothing was written over: {:?}", d.names());
-    assert_eq!(m.ok("get_text", json!({}))["text"], "Open one", "the open document is untouched");
+    assert_eq!(m.ok("execute", json!({"command": "document.text", "params": {}}))["text"], "Open one", "the open document is untouched");
     // `out` writes the Markdown; `output` means `out` here.
     let w = m.ok("export_markdown", json!({"path": "contract.docx", "out": "contract.md"}));
     assert_eq!(w["out"], "contract.md");
@@ -1455,18 +1432,18 @@ fn export_markdown_reads_path_and_never_writes_over_it() {
 fn a_cut_answer_is_saved_whole_in_the_write_root() {
     let d = Dir::new("cut-root");
     let mut m = Mcp::start(&d.0, &[]);
-    m.ok("type_text", json!({"text": "One paragraph."}));
+    m.ok("execute", json!({"command": "text.insert", "params": {"text": "One paragraph."}}));
     let mut many = serde_json::Map::new();
     for i in 0..3000 {
         many.insert(format!("unknown_{i}"), json!(i));
     }
-    let r = m.call("get_text", Value::Object(many));
+    let r = m.call("inspect", Value::Object(many));
     let sc = &r["structuredContent"];
     assert_eq!(sc["warnings_total"], 3000, "{}", &sc.to_string()[..300.min(sc.to_string().len())]);
     let note = sc["warnings_note"].as_str().unwrap_or("");
     let root = d.0.to_string_lossy().to_string();
     assert!(note.contains(&root), "the list's file is in the write root: {note}");
-    let r = m.call("open_document", json!({"path": format!("{}.docx", "x".repeat(300_000))}));
+    let r = m.call("open", json!({"path": format!("{}.docx", "x".repeat(300_000))}));
     let path = r["structuredContent"]["result_truncated"]["full_result_path"].as_str().unwrap_or("").to_string();
     assert!(path.starts_with(&root) && std::path::Path::new(&path).is_file(), "the cut error is saved whole in the write root: {}", &r.to_string()[..400.min(r.to_string().len())]);
 }

@@ -9,7 +9,7 @@
 //!   reports progress and keeps the result (it survives the client timing out); a request the
 //!   client cancels (`notifications/cancelled`, which clients also send on their own timeouts)
 //!   becomes a job too;
-//! - `server_status`, `job_status`, `list_jobs` and `cancel` are answered by the main thread at
+//! - `server_status`, `job_status` and `cancel` are answered by the main thread at
 //!   any time;
 //! - every running call reports progress (0..1, its stage, the steps of the stage and the
 //!   stages passed) in `job_status` and `server_status`, and as `notifications/progress` when the
@@ -376,7 +376,7 @@ fn retry_after(elapsed_ms: u64) -> u64 {
     (elapsed_ms / 4).clamp(250, 5000)
 }
 
-/// One job in the shape every craft app reports (`job_status`, `list_jobs`, `server_status`):
+/// One job in the shape every craft app reports (`job_status`, `server_status`):
 /// `{job_id, tool, status, elapsed_ms, progress, stage, steps, stages}`, with `retry_after_ms`
 /// while it runs and, with `full`, `result` or `error` once it ended.
 fn job_value(id: &str, j: &Job, inflight: &Option<Inflight>, full: bool) -> Value {
@@ -591,7 +591,7 @@ fn announce(reply: &mut Value, shared: &SharedState) {
     let Some(news) = shared.lock().ok().map(|mut g| std::mem::take(&mut g.unannounced)).filter(|n| !n.is_empty()) else { return };
     let paths: Vec<String> = news.iter().filter_map(|e| e["path"].as_str().map(str::to_string)).collect();
     sc.insert("recovered_files".into(), Value::Array(news));
-    let note = format!("work was auto-saved to recovered files: {} (open_document on one to continue that work)", paths.join(", "));
+    let note = format!("work was auto-saved to recovered files: {} (open on one to continue that work)", paths.join(", "));
     if let Some(content) = reply.pointer_mut("/result/content").and_then(Value::as_array_mut) {
         content.push(json!({"type": "text", "text": note}));
     }
@@ -602,16 +602,16 @@ fn main_tool(name: &str) -> Option<&'static str> {
     match crate::contract::norm(name).as_str() {
         "status" => Some("server_status"),
         "job" => Some("job_status"),
-        "jobs" => Some("list_jobs"),
+        "jobs" => Some("job_status"),
         "cancel" | "stop" | "abort" | "canceljob" | "cancelcall" => Some("cancel"),
-        _ => unique_match(name, ["server_status", "job_status", "list_jobs"]),
+        _ => unique_match(name, ["server_status", "job_status"]),
     }
 }
 
-/// Is this call an `open_document` of a file at least `bytes` big (a job from the start)?
+/// Is this call an `open` of a file at least `bytes` big (a job from the start)?
 fn is_big_open(name: &str, args: &Value, bytes: u64) -> bool {
     let tool = crate::whiq::resolve_tool(name, &crate::whiq::tool_definitions()).map(|(n, _)| n).unwrap_or_default();
-    if tool != "open_document" {
+    if tool != "open" {
         return false;
     }
     let path = ["path", "file", "filename", "file_path"].iter().find_map(|k| args.get(*k).and_then(Value::as_str)).unwrap_or("");
@@ -684,7 +684,7 @@ pub fn serve(
                                 ),
                                 (None, true) => "nothing of this call was applied (the document is as it was before it): send it again, changed if it fails the same way (the failure was logged)".to_string(),
                                 (Some(p), false) => format!(
-                                    "your work up to the previous call is auto-saved at {}: call open_document on it to continue",
+                                    "your work up to the previous call is auto-saved at {}: call open on it to continue",
                                     p.display()
                                 ),
                                 (None, false) => "the document had no unsaved changes; carry on (the failure was logged)".to_string(),
@@ -861,7 +861,7 @@ pub fn serve(
                             && let Some(s) = r["instructions"].as_str()
                         {
                             r["instructions"] = json!(format!(
-                                "{s} Recovered files are waiting: {}{} (open_document on one to continue that work).",
+                                "{s} Recovered files are waiting: {}{} (open on one to continue that work).",
                                 found.iter().take(5).cloned().collect::<Vec<_>>().join(", "),
                                 // (item 26: the rest are counted, and server_status lists them all)
                                 if found.len() > 5 { format!(" and {} more (server_status lists them all)", found.len() - 5) } else { String::new() }
@@ -911,7 +911,6 @@ pub fn serve(
                                     &[],
                                 )
                             }
-                            "list_jobs" => crate::whiq::json_result(json!({"jobs": jobs_json(&jobs, &inflight)}), &[]),
                             _ => match args.get("job_id").or_else(|| args.get("id")).or_else(|| args.get("job")) {
                                 None => crate::whiq::json_result(json!({"jobs": jobs_json(&jobs, &inflight)}), &[]),
                                 Some(want) => {
@@ -991,7 +990,10 @@ pub fn serve(
                 // AGREED LIMIT (owner, 2026-11-28): 64 jobs — a finished job is forgotten once 64 newer ones are kept; job_status says so — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement (a job's result is held in memory).
                 while jobs.len() > 64 {
                     let number = |k: &str| k.rsplit('-').next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(u64::MAX);
-                    let Some(oldest) = jobs.iter().filter(|(_, j)| j.finished.is_some()).min_by_key(|(k, _)| number(k)).map(|(k, _)| k.clone()) else { break };
+                    let Some(oldest) = jobs.iter().filter(|(_, j)| j.finished.is_some()).min_by_key(|(k, _)| number(k)).map(|(k, _)| k.clone())
+                    else {
+                        break;
+                    };
                     jobs.remove(&oldest);
                 }
                 // The next call that waited behind this one.
@@ -1075,7 +1077,7 @@ fn no_such_job(key: &str, jobs: &BTreeMap<String, Job>) -> Value {
         if known.is_empty() {
             "no jobs ran yet: call the tool again".to_string()
         } else {
-            "use a job_id a call returned; list_jobs lists them (a finished job is forgotten once 64 newer ones are kept: call the tool again)".to_string()
+            "use a job_id a call returned; job_status with no job_id lists them (a finished job is forgotten once 64 newer ones are kept: call the tool again)".to_string()
         },
     )
     .with("closest", json!(crate::contract::closest(key, known.iter().copied(), 5)));
@@ -1151,7 +1153,7 @@ mod tests {
     #[test]
     fn a_finished_job_reports_the_shared_shape() {
         let j = Job {
-            tool: "export_pdf".into(),
+            tool: "save".into(),
             started: Instant::now(),
             finished: Some(Instant::now()),
             result: Some(crate::whiq::json_result(json!({"path": "x.pdf"}), &[])),

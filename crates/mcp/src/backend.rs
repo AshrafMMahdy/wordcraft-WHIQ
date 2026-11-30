@@ -9,6 +9,17 @@ use serde_json::{Value, json};
 
 /// Something that answers control-channel methods (`engine.execute`, `document.inspect`,
 /// `ui.pointer`, `ui.render`, …). See `wordcraft_ui_egui::control` for the full list.
+/// WHIQ (item 29.8): an open document as a call's answer compares it before and after the call.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DocState {
+    pub handle: String,
+    pub path: Option<String>,
+    /// The document's identity: it changes when another document takes the handle (an open into the blank document).
+    pub identity: u64,
+    pub revision: u64,
+    pub saves: u64,
+}
+
 pub trait Backend: Send {
     /// Call one method. `Ok` carries the `result`, `Err` the error message.
     fn call(&mut self, method: &str, params: Value) -> Result<Value, String>;
@@ -63,6 +74,11 @@ pub trait Backend: Send {
     }
     /// WHIQ: close every document (eviction): a blank one takes their place.
     fn reset(&mut self) {}
+    /// WHIQ (item 29.8): each open document's state, to say which documents a call opened, closed, saved or changed (none for a
+    /// backend without handles).
+    fn doc_states(&self) -> Vec<DocState> {
+        Vec::new()
+    }
 }
 
 /// Looks up the control key for an address (`HOST:PORT`).

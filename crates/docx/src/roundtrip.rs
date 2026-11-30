@@ -205,6 +205,10 @@ pub fn normalise(n: &Node) -> Node {
                 if NOISE_ELEMENTS.contains(&k.name.as_str()) {
                     continue;
                 }
+                // (item 29.8) a row marked "not a header row" is a row with no mark (a table style cannot make it one)
+                if k.name == "w:tblHeader" && k.attrs.get("w:val").is_some_and(|v| matches!(v.as_str(), "false" | "0" | "off")) {
+                    continue;
+                }
                 let k = go(k, depth + 1);
                 if k.name.ends_with("Pr") && k.kids.is_empty() && k.attrs.is_empty() && k.text.is_empty() {
                     continue;
@@ -370,7 +374,8 @@ fn run_format_losses(a: &Node, b: &Node) -> Vec<(String, usize)> {
 pub fn paragraph_texts(n: &Node) -> Vec<String> {
     fn text_of(n: &Node, s: &mut String) {
         match n.name.as_str() {
-            "w:t" | "w:delText" => s.push_str(&n.text),
+            // (item 29.8) a line feed inside a text element is white space to Word, which shows it as a space
+            "w:t" | "w:delText" => s.extend(n.text.chars().map(|c| if c == '\n' || c == '\r' { ' ' } else { c })),
             "w:tab" => s.push('\t'),
             "w:br" | "w:cr" => s.push('\n'),
             // Nested paragraphs are their own entries.
@@ -416,6 +421,8 @@ pub struct StoryDiff {
     pub identical: bool,
     /// First differing lines of the normalised trees (before, after), when not identical.
     pub first_difference: Option<(usize, String, String)>,
+    /// (item 29.8) What the save writes otherwise and loses nothing by (not a loss).
+    pub benign: Vec<String>,
 }
 
 /// How a package compares with its re-saved self.
@@ -430,6 +437,8 @@ pub struct Report {
     pub stories: Vec<StoryDiff>,
     /// Parts saved under another name with the same bytes (media renumbered): (before, after).
     pub renamed_parts: Vec<(String, String)>,
+    /// (item 29.8) What the save writes otherwise and loses nothing by (not a loss): parts with nothing in them left out.
+    pub benign: Vec<String>,
 }
 
 impl Report {
@@ -491,14 +500,22 @@ impl Report {
             })
             .collect();
         format!(
-            "{{\"lossless\":{},\"missingParts\":{},\"addedParts\":{},\"changedBinaryParts\":{},\"missingRelationships\":{},\"stories\":[{}],\"problems\":{}}}",
+            "{{\"lossless\":{},\"missingParts\":{},\"addedParts\":{},\"changedBinaryParts\":{},\"missingRelationships\":{},\"stories\":[{}],\"problems\":{},\"benign\":{}}}",
             self.lossless(),
             list(&self.missing_parts),
             list(&self.added_parts),
             list(&self.changed_binary_parts),
             list(&self.missing_rels.iter().map(|(s, t, x)| format!("{s} -> {x} ({t})")).collect::<Vec<_>>()),
             stories.join(","),
-            list(&self.summary())
+            list(&self.summary()),
+            list(
+                &self
+                    .benign
+                    .iter()
+                    .cloned()
+                    .chain(self.stories.iter().flat_map(|s| s.benign.iter().map(|b| format!("{}: {b}", s.part))))
+                    .collect::<Vec<_>>()
+            )
         )
     }
 }
@@ -592,6 +609,19 @@ pub fn compare(before: &[u8], after: &[u8]) -> Result<Report, DocxError> {
     for (t, x) in ra.difference(&rb) {
         rep.missing_rels.push(("(package)".into(), t.clone(), x.clone()));
     }
+    // (item 29.8) a part with nothing in it (comments with no comment, custom properties with no property, relationships with no
+    // relationship) left out, with the relationship to it, loses nothing
+    let empty: BTreeSet<String> = rep
+        .missing_parts
+        .iter()
+        .filter(|m| a.get(m).and_then(parse_expanded).is_some_and(|r| r.kids.is_empty() && r.text.trim().is_empty()))
+        .cloned()
+        .collect();
+    for m in &empty {
+        rep.benign.push(format!("{m}: a part with nothing in it left out"));
+    }
+    rep.missing_parts.retain(|m| !empty.contains(m));
+    rep.missing_rels.retain(|(_, _, x)| !empty.contains(x));
     Ok(rep)
 }
 
@@ -636,7 +666,7 @@ fn story_diff(part: &str, a: &Node, b: &Node) -> StoryDiff {
     let (mut ia, mut ib) = (BTreeMap::new(), BTreeMap::new());
     inventory(&na, &mut ia);
     inventory(&nb, &mut ib);
-    let losses = ia
+    let losses: Vec<(String, usize, usize)> = ia
         .iter()
         .filter_map(|(k, n)| {
             let m = ib.get(k).copied().unwrap_or(0);
@@ -666,7 +696,51 @@ fn story_diff(part: &str, a: &Node, b: &Node) -> StoryDiff {
         .find(|i| la.get(*i) != lb.get(*i))
         .map(|i| (i, la.get(i).cloned().unwrap_or_default(), lb.get(i).cloned().unwrap_or_default()));
     let format_losses = run_format_losses(&na, &nb);
-    StoryDiff { part: part.to_string(), losses, attr_losses, format_losses, text_changes, identical: first_difference.is_none(), first_difference }
+    // (item 29.8) the note mark in a footnote or endnote separator line (a note of `w:type` separator or continuation): no note is
+    // numbered by it
+    let mut benign = Vec::new();
+    let marks = separator_marks(&na);
+    let losses: Vec<(String, usize, usize)> = losses
+        .into_iter()
+        .filter(|(k, n, m)| {
+            let sep = marks.get(k.as_str()).copied().unwrap_or(0);
+            if sep > 0 && n - m <= sep {
+                benign.push(format!("{} {k} of the separator lines left out", n - m));
+                return false;
+            }
+            true
+        })
+        .collect();
+    StoryDiff {
+        part: part.to_string(),
+        losses,
+        attr_losses,
+        format_losses,
+        text_changes,
+        identical: first_difference.is_none(),
+        first_difference,
+        benign,
+    }
+}
+
+/// The note marks (`w:footnoteRef`, `w:endnoteRef`) inside the separator notes of a notes part (those with a `w:type`).
+fn separator_marks(n: &Node) -> BTreeMap<&'static str, usize> {
+    fn count(n: &Node, inside: bool, out: &mut BTreeMap<&'static str, usize>) {
+        let inside = inside || (matches!(n.name.as_str(), "w:footnote" | "w:endnote") && n.attrs.contains_key("w:type"));
+        if inside {
+            match n.name.as_str() {
+                "w:footnoteRef" => *out.entry("w:footnoteRef").or_default() += 1,
+                "w:endnoteRef" => *out.entry("w:endnoteRef").or_default() += 1,
+                _ => {}
+            }
+        }
+        for k in &n.kids {
+            count(k, inside, out);
+        }
+    }
+    let mut out = BTreeMap::new();
+    count(n, false, &mut out);
+    out
 }
 
 #[cfg(test)]

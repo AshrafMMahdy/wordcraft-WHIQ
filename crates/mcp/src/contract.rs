@@ -429,14 +429,21 @@ pub fn classify(msg: &str, tool: &str, args: &Value, commands: &[String]) -> Too
     let name = || std::path::Path::new(path).file_name().map_or_else(|| "the file".to_string(), |n| n.to_string_lossy().into_owned());
     if lower.contains("os error 32") || lower.contains("os error 33") || lower.contains("being used by another process") {
         // AGREED LIMIT (owner, 2026-11-28): 5 s — the wait an agent is told before retrying a file another program holds — why: item 26 rule 5, "Timers, memory, and safety - agreed" — arbitrary by agreement.
-        return ToolError::new(code::LOCKED, msg, format!("{} is open in another program: close it there and retry, or save under another name", name()))
-            .with("retry_after_ms", json!(5000));
+        return ToolError::new(
+            code::LOCKED,
+            msg,
+            format!("{} is open in another program: close it there and retry, or save under another name", name()),
+        )
+        .with("retry_after_ms", json!(5000));
     }
     if lower.contains("permission denied") || lower.contains("access is denied") {
         return ToolError::new(
             code::LOCKED,
             msg,
-            format!("{} or its folder cannot be changed by this server (read-only, or no permission): save under another name or in another folder inside the write root", name()),
+            format!(
+                "{} or its folder cannot be changed by this server (read-only, or no permission): save under another name or in another folder inside the write root",
+                name()
+            ),
         );
     }
     if lower.contains("no space left") || lower.contains("os error 28") || lower.contains("os error 112") || lower.contains("disk full") {
@@ -452,7 +459,7 @@ pub fn classify(msg: &str, tool: &str, args: &Value, commands: &[String]) -> Too
         return ToolError::new(
             code::OUT_OF_RANGE,
             msg,
-            format!("ask for an existing page (inspect_document or server_status gives the page count); page {} doesn't exist", n.trim()),
+            format!("ask for an existing page (inspect or server_status gives the page count); page {} doesn't exist", n.trim()),
         );
     }
     if lower.starts_with("bad parameters") || lower.contains("missing `") || lower.contains("must be") || lower.contains("required") {
@@ -475,7 +482,7 @@ pub fn classify(msg: &str, tool: &str, args: &Value, commands: &[String]) -> Too
         return ToolError::new(
             code::UNSUPPORTED,
             msg,
-            "this tool drives the desktop app: start `wordcraft --control 7981` and `wordcraft-cli mcp --connect 127.0.0.1:7981`, or use render_page instead of screenshots",
+            "this tool drives the desktop app: start `wordcraft --control 7981` and `wordcraft-cli mcp --connect 127.0.0.1:7981`, or use render instead of screenshots",
         );
     }
     if lower.contains("password") && (lower.contains("wrong") || lower.contains("incorrect") || lower.contains("invalid")) {
@@ -490,7 +497,7 @@ pub fn classify(msg: &str, tool: &str, args: &Value, commands: &[String]) -> Too
     if lower.contains("panicked") {
         return ToolError::new(code::INTERNAL, msg, "the document is unchanged; try another way to do this (the failure was logged)");
     }
-    ToolError::new(code::FAILED, msg, "check the document with inspect_document, then retry with other arguments or another command")
+    ToolError::new(code::FAILED, msg, "check the document with inspect, then retry with other arguments or another command")
 }
 
 fn list_or(v: &[String], fallback: &str) -> String {

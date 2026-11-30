@@ -17,11 +17,20 @@ const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
 const RESOURCE_NOT_FOUND: i64 = -32002;
 
-const INSTRUCTIONS: &str = "WordCraft is a word processor (a Microsoft Word clone). Every action is a command: find ids and \
-parameters with list_commands and run them with execute (or several with batch). Positions are \
-{story:\"body\", path:[block,(row,cell,block)...], off:byteOffset}. Typical flow: new_document → type_text \
-\"Hello\" → execute text.newParagraph → execute para.style {style:\"Heading 1\"} → select_text {text:\"Hello\"} → \
-execute format.bold → inspect_document to verify → render_page to look at the result → save {path:\"out.docx\"}.";
+const INSTRUCTIONS: &str = "WordCraft is a word processor (a Microsoft Word clone). The tools: new / open / import_markdown make or \
+open a document and answer with its `document` handle (pass it as `document` to act on that document while others are open; \
+default: the active one); save writes it (.docx and the other Word formats save it, any other — PDF with `pages` and `markup`, PNG, \
+HTML, Markdown, text — writes a copy); close frees one. inspect gives the structure, export_markdown reads any size as Markdown \
+(markup: false the text as accepted; `out` writes it to a file), render draws pages to look at. review_edit edits as a reviewer \
+(tracked changes located by anchor text; check: true finds the anchors and changes nothing); changes lists, accepts or rejects \
+tracked changes; compare_documents compares two versions. Every other action is a command: find ids and parameters with \
+list_commands and run them with execute (or several with batch). Common commands: text.insert {text, paragraphs?: true (each line a \
+paragraph)}, text.newParagraph, select.text {text, occurrence?}, para.style {style}, format.bold, styles.applyTheme {theme}. \
+Positions are {story:\"body\", path:[block,(row,cell,block)...], off:byteOffset}. Typical flow: new → execute text.insert \
+{text:\"Hello\"} → execute text.newParagraph → execute para.style {style:\"Heading 1\"} → execute select.text {text:\"Hello\"} → \
+execute format.bold → inspect to verify → render to look at the result → save {path:\"out.docx\"}. Each answer's \
+`documents_touched` says which documents the call opened, closed, saved or changed; open of a Word file says in `would_drop` what a \
+save would drop.";
 
 /// Resource URIs.
 pub const DOC_URI: &str = "wordcraft://document";
@@ -43,7 +52,7 @@ pub fn initialize_result(params: &Value, describe: &str) -> Value {
 }
 
 /// WHIQ: how the contract shows to agents.
-const WHIQ_INSTRUCTIONS: &str = "Contract: no call is a dead stop. Every error has code, reason and next_step (structuredContent.error). A busy server answers code busy with retry_after_ms; a long call (or async: true, or a very large open) answers with a job_id: poll job_status (status, progress, stage; the result is kept; cancel stops it). Unsaved work is auto-saved to <name>.recovered-<stamp>.docx in the write root when the server must close it (idle, memory, SIGTERM, a crash, evict) and the next answer names the file (recovered_files). Big results come trimmed with truncated and continue_from (pass it back). server_status shows memory, the open document, jobs and recovered files. Saves never replace a file silently: the old one becomes OLD_<name> unless overwrite: true. Unknown arguments are ignored with a warnings entry. Pass caller to sign tracked changes and comments.";
+const WHIQ_INSTRUCTIONS: &str = "Contract: no call is a dead stop. Every error has code, reason and next_step (structuredContent.error). A busy server answers code busy with retry_after_ms; a long call (or async: true, or a very large open) answers with a job_id: poll job_status (status, progress, stage; the result is kept; cancel stops it). Unsaved work is auto-saved to <name>.recovered-<stamp>.docx in the write root when the server must close it (idle, memory, SIGTERM, a crash, evict) and the next answer names the file (recovered_files). Big results come trimmed with truncated and continue_from (pass it back). server_status shows memory, the open document, jobs and recovered files. Saves never replace a file silently: the old one becomes OLD_<name> unless overwrite: true. Unknown arguments are ignored with a warnings entry.";
 
 /// The `resources/list` result.
 pub fn resources_list() -> Value {
@@ -241,23 +250,10 @@ impl Server {
 }
 
 /// WHIQ: tools that may run while an evicted document waits to be reopened (they don't need it).
-const WITHOUT_DOCUMENT: &[&str] = &[
-    "open_document",
-    "new_document",
-    "import_markdown",
-    "close_document",
-    "server_status",
-    "job_status",
-    "list_jobs",
-    "cancel",
-    "evict",
-    "list_commands",
-    "parity",
-    "roundtrip_check",
-];
+const WITHOUT_DOCUMENT: &[&str] = &["open", "new", "import_markdown", "close", "server_status", "job_status", "cancel", "evict", "list_commands"];
 
 /// WHIQ: tools that put a document in place of an evicted one.
-const REPLACES_DOCUMENT: &[&str] = &["open_document", "new_document", "import_markdown", "close_document"];
+const REPLACES_DOCUMENT: &[&str] = &["open", "new", "import_markdown", "close"];
 
 impl Server {
     /// A `tools/call` through the contract: recovered work reported first, the call, then the
@@ -273,7 +269,6 @@ impl Server {
                 };
                 return crate::whiq::json_result(st, &[]);
             }
-            "list_jobs" => return crate::whiq::json_result(json!({"jobs": []}), &[]),
             "job_status" => {
                 if args.get("job_id").is_none() {
                     return crate::whiq::json_result(json!({"jobs": []}), &[]);
@@ -313,9 +308,9 @@ impl Server {
             let recovered = n.get("recovered_path").and_then(Value::as_str).map(str::to_string);
             let original = n.get("original_path").and_then(Value::as_str).map(str::to_string);
             let next = match (&recovered, &original) {
-                (Some(p), _) => format!("your work is auto-saved at {p}: call open_document {{\"path\": \"{p}\"}} again on it, then carry on"),
-                (None, Some(src)) => format!("the document had no unsaved changes; reopen it with open_document {{\"path\": \"{src}\"}}"),
-                (None, None) => "start again with new_document or open_document".to_string(),
+                (Some(p), _) => format!("your work is auto-saved at {p}: call open {{\"path\": \"{p}\"}} again on it, then carry on"),
+                (None, Some(src)) => format!("the document had no unsaved changes; reopen it with open {{\"path\": \"{src}\"}}"),
+                (None, None) => "start again with new or open".to_string(),
             };
             let reason = n.get("reason").and_then(Value::as_str).unwrap_or("the document was closed").to_string();
             let e = crate::contract::ToolError::new(crate::contract::code::EVICTED, format!("{reason}; the open documents were closed"), next)
@@ -333,7 +328,7 @@ impl Server {
         }
         // A close that kept unsaved work: the answer names the file; server_status lists it.
         if let Some(p) = r.pointer("/structuredContent/recovered_path").and_then(Value::as_str).map(std::path::PathBuf::from)
-            && canonical == "close_document"
+            && canonical == "close"
             && let Ok(mut g) = self.shared.lock()
         {
             g.recovered.push(crate::recover::entry(&p, "close", None));
@@ -402,16 +397,13 @@ impl Server {
         json!({"evicted": evs})
     }
 
-    /// WHIQ: `save_document` (or `execute` `file.save` / `file.saveAs`) after the document was
+    /// WHIQ: `save` after the document was
     /// closed: its auto-saved copy (or unchanged original) is copied to the path asked. `None`
     /// when the call is no such save or asks for another format (that needs the document open
     /// again, and the `evicted` answer says so).
     fn save_evicted(&mut self, canonical: &str, args: &Value, n: &Value) -> Option<Value> {
         let params = match canonical {
-            "save_document" => args.clone(),
-            "execute" if args.get("command").and_then(Value::as_str).is_some_and(|c| matches!(c, "file.save" | "file.saveAs")) => {
-                args.get("params").cloned().unwrap_or(Value::Null)
-            }
+            "save" => args.clone(),
             _ => return None,
         };
         // The document the call names (the first closed, the active one, when it names none).
@@ -469,7 +461,7 @@ impl Server {
                     "bytes": bytes,
                     "saved_from": abs(&source),
                     "evicted": {"reason": reason, "recovered_path": recovered, "original_path": original},
-                    "next_step": format!("saved. The document had been closed by the server ({reason}); the save wrote its work from {source}. Call open_document {{\"path\": \"{}\"}} to edit it further", abs(&target)),
+                    "next_step": format!("saved. The document had been closed by the server ({reason}); the save wrote its work from {source}. Call open {{\"path\": \"{}\"}} to edit it further", abs(&target)),
                 });
                 if !kept.is_empty() {
                     v["previous_files_renamed"] =
