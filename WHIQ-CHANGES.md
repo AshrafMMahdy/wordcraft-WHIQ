@@ -597,6 +597,9 @@ desktop app only, as before.
   a command that changes nothing pages its answer, the lifecycle is the tools; a batch stops at the first error keeping what ran
   before it (`failed_at`, `results`), keepGoing runs the rest, a cancel undoes the whole batch. (The upstream lines said only "run one
   command" and "stops at the first error unless keepGoing".)
+- **list_commands shows what a route reads**: text.insert's summary says `paragraphs` (each line its own paragraph, as the tool
+  type_text typed) and `raw` (default true; false applies AutoFormat and AutoCorrect as typing would) — the route read them, the list
+  did not say so (found by the argument map of item 29.8).
 - **`documents_touched`** on every answer that opened, closed, saved or changed a document: `{opened, closed, saved: [{document,
   path}], changed}`, from each document's identity, revision and save count before and after the call (the session counts saves to
   the document's own file: `Session::saves`). A save's path is the full path. The platform tracks documents from it.

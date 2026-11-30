@@ -703,6 +703,9 @@ fn annotations_say_what_each_tool_does() {
         let l = m.ok("list_commands", json!({"query": id}));
         assert!(l.to_string().contains(&format!("\"{id}\"")), "{id} is a command: {l}");
     }
+    // a command shows the parameters its route reads (the tool it replaced read them): an agent finds them with the command
+    let l = m.ok("list_commands", json!({"query": "text.insert"}));
+    assert!(l.to_string().contains("paragraphs?: bool"), "{l}");
     // the command door says what it runs and how a batch fails
     let desc = |n: &str| tools.iter().find(|t| t["name"] == n).unwrap()["description"].as_str().unwrap().to_string();
     assert!(desc("execute").contains("list_commands") && desc("execute").contains("are the tools new / open"), "{}", desc("execute"));

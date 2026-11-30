@@ -309,6 +309,40 @@ pub fn tool_definitions() -> Value {
     Value::Array(out)
 }
 
+/// The parameters a routed command reads beyond the engine's own summary (the tool it replaced read them), as list_commands shows them.
+pub const EXTRAS: &[(&str, &str)] = &[
+    ("text.insert", "paragraphs?: bool (each line of `text` its own paragraph, as typed), raw?: bool (default true: inserted as written; false applies AutoFormat and AutoCorrect as typing would)"),
+];
+
+/// `more` inside the first `{…}` of a parameter summary (before its closing brace).
+fn with_extra(params: &str, more: &str) -> String {
+    let mut depth = 0i32;
+    for (i, ch) in params.char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return format!("{}, {more}{}", &params[..i], &params[i..]);
+                }
+            }
+            _ => {}
+        }
+    }
+    format!("{params} — also {more}")
+}
+
+/// list_commands' entries with the parameters each route adds (item 29.8: the tool a command replaced read them; list_commands
+/// says so, so an agent finds them where it finds the command).
+pub fn with_extras(list: &mut serde_json::Value) {
+    let Some(l) = list.as_array_mut() else { return };
+    for c in l.iter_mut() {
+        let Some((_, more)) = EXTRAS.iter().find(|(id, _)| c.get("id").and_then(serde_json::Value::as_str) == Some(*id)) else { continue };
+        let p = c.get("params").and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
+        c["params"] = serde_json::json!(with_extra(&p, more));
+    }
+}
+
 const EXECUTE_DESC: &str = "Run any WordCraft command by id with its params — every ribbon and menu action is a command (list_commands \
 finds them and says their params). E.g. {\"command\": \"format.bold\"}, {\"command\": \"insert.table\", \"params\": {\"rows\": 3, \
 \"cols\": 4}}, {\"command\": \"text.insert\", \"params\": {\"paragraphs\": [\"First\", \"Second\"]}}. A command that changes nothing \

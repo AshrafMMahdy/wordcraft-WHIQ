@@ -168,7 +168,10 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value) -> ToolResult {
                                     .any(|k| c.get(*k).and_then(Value::as_str).is_some_and(|x| x.to_lowercase().contains(&q)))
                         })
                         .collect();
-                    ToolResult::json(&Value::Array(f))
+                    // WHIQ (item 29.8): the parameters a routed command reads beyond the engine's summary
+                    let mut f = Value::Array(f);
+                    crate::whiq::with_extras(&mut f);
+                    ToolResult::json(&f)
                 }
                 Ok(v) => ToolResult::json(&v),
                 Err(e) => ToolResult::error(e),
