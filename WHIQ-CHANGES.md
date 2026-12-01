@@ -628,3 +628,9 @@ desktop app only, as before.
   sets it).
 - Tests: `tests::seventeen_tools_and_what_each_answer_says`, `wordcraft-docx tests/roundtrip_benign.rs`; every earlier test rewritten
   to the tools and commands above, its assertions kept (the roots tests fence `open` and `new` from a template through the tools).
+
+## Item 29.8.4: every Word type it opens named (2026-12-01)
+
+- `open` names every Word type it opens: .docx, the macro-enabled .docm, the templates .dotx and .dotm, and Word 97-2003 .doc (it
+  named .docx and .doc only, though .docm, .dotx and .dotm opened and saved, so an agent could take a .docm for a file it cannot
+  edit). The platform now sends each of these to WordCraft to read and preview.

@@ -88,7 +88,7 @@ pub fn tool_definitions() -> Value {
         tool(
             "open",
             "Open",
-            "Open a .docx, .doc, .odt, .rtf, .md, .tex, .html, .txt or .json file, or any other text file (.m3u, .log, .ini…) as plain text.",
+            "Open a Word document (.docx, the macro-enabled .docm, the templates .dotx and .dotm, Word 97-2003 .doc), an .odt, .rtf, .md, .tex, .html, .txt or .json file, or any other text file (.m3u, .log, .ini…) as plain text.",
             obj(json!({"path": s("File path")}), &["path"]),
             false
         ),
