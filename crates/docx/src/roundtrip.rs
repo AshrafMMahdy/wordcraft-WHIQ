@@ -599,6 +599,20 @@ pub fn compare(before: &[u8], after: &[u8]) -> Result<Report, DocxError> {
             }
             let (Some(ta), Some(tb)) = (parse_expanded(x), parse_expanded(y)) else { continue };
             rep.stories.push(story_diff(part, &ta, &tb));
+        } else if matches!(part.as_str(), "word/styles.xml" | "word/numbering.xml") {
+            // WHIQ item 30: tracked changes held in the style sheet or the list definitions (a style
+            // changed with Track Changes on: `w:stylePrChange`, `w:rPrChange`, `w:pPrChange`…) were
+            // not compared, so a save that dropped them read as lossless.
+            if let (Some(ta), Some(tb)) = (parse_expanded(x), parse_expanded(y)) {
+                let mut d = story_diff(part, &ta, &tb);
+                d.losses.retain(|(k, ..)| k.ends_with("PrChange") || matches!(k.as_str(), "w:ins" | "w:del"));
+                d.attr_losses.clear();
+                d.format_losses.clear();
+                d.text_changes.clear();
+                if !d.losses.is_empty() {
+                    rep.stories.push(d);
+                }
+            }
         } else if !regenerated(part) && !part.ends_with(".xml") && x != y {
             rep.changed_binary_parts.push(part.clone());
         }
