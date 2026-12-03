@@ -1232,6 +1232,16 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     if name == "open"
         && let (Ok(Out::Json(v)), Some(path)) = (&mut out, args.get("path").and_then(Value::as_str))
     {
+        // (item 30, owner: "a damaged Word file opens with a warning") a main part that is not well formed opens as far as it reads
+        if matches!(ext_of(path).as_str(), "docx" | "docm" | "dotx" | "dotm")
+            && let Ok(bytes) = wordcraft_engine::io::read_file(path)
+            && let Some(why) = wordcraft_docx::main_part_damage(&bytes)
+        {
+            v["damaged"] = json!(format!(
+                "the file's main text part is damaged ({why}): it opened with what comes before the damage; the rest was not read, and a save writes only what opened"
+            ));
+            v["next_step"] = json!("tell the user the file is damaged and that only the part before the damage opened; keep the original file");
+        }
         match would_drop(path) {
             Ok(None) => {}
             Ok(Some(problems)) => {

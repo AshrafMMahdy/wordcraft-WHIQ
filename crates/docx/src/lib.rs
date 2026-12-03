@@ -149,3 +149,18 @@ pub enum DocxError {
     #[error("encrypted document: {0}")]
     Encryption(String),
 }
+
+/// WHIQ item 30: why the main document part of the Word package `bytes` is not well formed (a
+/// mismatched end tag, an element left open, a stray `<`), or `None` when it is. Such a file opens
+/// with what comes before the damage (the owner: "a damaged Word file opens with a warning rather
+/// than being refused"); the caller says so, since a save writes only that.
+pub fn main_part_damage(bytes: &[u8]) -> Option<String> {
+    let pkg = package::Package::open(bytes).ok()?;
+    let main = pkg
+        .rels("")
+        .by_type(package::rt::OFFICE_DOC)
+        .filter(|r| !r.external)
+        .map(|r| r.target.clone())
+        .unwrap_or_else(|| "word/document.xml".to_string());
+    pkg.xml_strict(&main).err().map(|e| e.to_string())
+}

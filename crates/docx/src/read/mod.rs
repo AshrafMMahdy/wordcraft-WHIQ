@@ -153,7 +153,9 @@ fn read_checked(pkg: &Package) -> Result<Document, DocxError> {
 pub(crate) fn read_opened(pkg: &Package) -> Result<Document, DocxError> {
     let root_rels = pkg.rels("");
     let main = root_rels.by_type(rt::OFFICE_DOC).filter(|r| !r.external).map(|r| r.target.clone()).unwrap_or_else(|| "word/document.xml".to_string());
-    let Some(root) = pkg.xml_strict(&main)? else {
+    // WHIQ item 30 (owner: "a damaged Word file opens with a warning rather than being refused"):
+    // the main part is read as far as it is well formed; `main_part_damage` says what was not.
+    let Some(root) = pkg.xml(&main)? else {
         return Err(DocxError::MissingPart(main));
     };
     if root.name != "w:document" {

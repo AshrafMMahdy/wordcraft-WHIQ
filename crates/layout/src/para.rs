@@ -508,6 +508,9 @@ struct Builder<'a> {
     levels: Vec<u8>,
     /// Text drawn by clusters that stand for an object, by cluster index (see `ParaLayout::shown`).
     shown: Vec<(usize, String, Vec<std::ops::Range<usize>>)>,
+    /// The text shown before and after the piece [`Builder::shape_around`] shapes, which its first
+    /// and last letters may join (upstream #4093; empty otherwise).
+    around: (String, String),
 }
 
 /// What a piece of text is shaped as: one face, case, script formatting and direction.
@@ -746,6 +749,14 @@ impl<'a> Builder<'a> {
         self.shape_with(text, base, rc, kind_override, true);
     }
 
+    /// [`Builder::shape`] of paragraph text whose letters may join the text shown on either side:
+    /// an Arabic word with a coloured letter, or a tracked insertion, is one word (upstream #4093).
+    fn shape_around(&mut self, text: &str, base: usize, rc: &Arc<ResolvedChar>, before: &str, after: &str) {
+        self.around = (before.to_owned(), after.to_owned());
+        self.shape_with(text, base, rc, None, true);
+        self.around = (String::new(), String::new());
+    }
+
     /// `para_text`: `text` is paragraph text at `base`, so the paragraph's bidi levels apply
     /// (false for field results and list labels, which are shaped on their own).
     fn shape_with(&mut self, text: &str, base: usize, rc: &Arc<ResolvedChar>, kind_override: Option<ClKind>, para_text: bool) {
@@ -884,10 +895,16 @@ impl<'a> Builder<'a> {
             };
             // The shaper kerns by default; Word kerns only when Kerning for fonts covers the size.
             let features: &[wordcraft_fonts::Feature] = if rc.kerned() { &[] } else { &no_kern };
+            // Letters join across a change of font or direction inside the run too, and past its
+            // edges into the text shown beside it.
+            let around = wordcraft_fonts::ShapeContext {
+                before: if a == 0 { self.around.0.as_str() } else { text.get(..a).unwrap_or("") },
+                after: if b == text.len() { self.around.1.as_str() } else { text.get(b..).unwrap_or("") },
+            };
             let shaped = if use_levels {
-                wordcraft_fonts::shape_run(&st.face, shape_text, features, map, key.rtl)
+                wordcraft_fonts::shape_run_in(&st.face, shape_text, features, map, key.rtl, around)
             } else {
-                wordcraft_fonts::shape(&st.face, shape_text, features, map)
+                wordcraft_fonts::shape_in(&st.face, shape_text, features, map, around)
             };
             let k = st.size / st.face.upem.max(1.0) as f32;
             let hscale = rc.scale / 100.0;
@@ -1234,7 +1251,16 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
     let resolve = |c: &CharProps| -> Arc<ResolvedChar> { Arc::new(doc.styles.resolve_char_in(para_style, table_chr, c)) };
     let levels = bidi_levels(&p.text, rp.bidi);
     let mut b =
-        Builder { env, styles: Vec::new(), style_index: Default::default(), glyphs: Vec::new(), clusters: Vec::new(), levels, shown: Vec::new() };
+        Builder {
+            env,
+            styles: Vec::new(),
+            style_index: Default::default(),
+            glyphs: Vec::new(),
+            clusters: Vec::new(),
+            levels,
+            shown: Vec::new(),
+            around: (String::new(), String::new()),
+        };
     let mark_rc = resolve(&p.mark);
     let mark_style = b.style(&mark_rc, None, false);
     let mut has_page_fields = false;
@@ -1258,6 +1284,16 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
     let mut left: Vec<std::ops::Range<usize>> = Vec::new();
     // Each run's proofing language and whether it is checked (spelling, grammar, hyphenation).
     let mut runs: Vec<ProofRun> = Vec::new();
+    // The text on the page, when its letters join their neighbours (Arabic…): a letter joins the
+    // next one shown, across a change of formatting and past text left out (upstream #4093). How
+    // far into it the runs have come, and where a letter's context may begin (past a drop cap).
+    let shown_text: Option<String> = (!p.text.is_ascii() && p.text.chars().any(wordcraft_fonts::joins_cursively)).then(|| {
+        p.run_ranges()
+            .filter(|(_, props)| !left_out(&resolve(props), b.env.show_hidden, b.env.hide_deleted))
+            .filter_map(|(range, _)| p.text.get(range))
+            .collect()
+    });
+    let (mut shown_at, mut shown_floor) = (0usize, 0usize);
     for (range, props) in p.run_ranges() {
         let rc = resolve(props);
         runs.push(ProofRun::of(range.clone(), &rc));
@@ -1301,6 +1337,13 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
             }
             continue;
         }
+        // The shown text on either side of this run.
+        let shown_start = shown_at;
+        shown_at = shown_at.saturating_add(text.len());
+        let (around_before, around_after) = match &shown_text {
+            Some(s) => (s.get(shown_floor.min(shown_start)..shown_start).unwrap_or("").to_owned(), s.get(shown_at..).unwrap_or("").to_owned()),
+            None => (String::new(), String::new()),
+        };
         let mut seg = 0;
         if range.start == 0
             && let Some(c) = drop_first
@@ -1322,7 +1365,13 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
                 c.adv = 0.0;
             }
             seg = c.len_utf8();
+            // A drop cap is drawn apart from its word: nothing after it joins it, in this run or
+            // in the runs after it.
+            shown_floor = shown_start.saturating_add(seg);
         }
+        // The first piece continues what came before the run; after a drop cap or a break nothing
+        // joins (that letter is drawn apart, a break is no letter). The same at the end.
+        let mut before: &str = if seg == 0 { &around_before } else { "" };
         for (i, c) in text.char_indices() {
             if i < seg {
                 continue;
@@ -1332,8 +1381,9 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
                 continue;
             }
             if let Some(s) = text.get(seg..i) {
-                b.shape(s, range.start + seg, &rc, None);
+                b.shape_around(s, range.start + seg, &rc, before, "");
             }
+            before = "";
             seg = i + c.len_utf8();
             let (start, end) = (range.start + i, range.start + i + c.len_utf8());
             let si = b.style(&rc, None, false);
@@ -1451,7 +1501,7 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
             }
         }
         if let Some(s) = text.get(seg..) {
-            b.shape(s, range.start + seg, &rc, None);
+            b.shape_around(s, range.start + seg, &rc, before, &around_after);
         }
     }
     if rp.snap_to_grid {

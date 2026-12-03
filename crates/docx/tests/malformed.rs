@@ -73,16 +73,20 @@ fn body_zip(body: &str) -> Vec<u8> {
 }
 
 #[test]
-fn a_malformed_main_part_is_an_error_not_a_truncated_document() {
+fn a_malformed_main_part_opens_with_its_damage_said() {
     let cases = [
         ("a less-than sign in a run", "<w:p><w:r><w:t>before a <- b after</w:t></w:r></w:p><w:p><w:r><w:t>last</w:t></w:r></w:p>"),
         ("a paragraph left open", "<w:p><w:r><w:t>first</w:t></w:r></w:p><w:p><w:r><w:t>second</w:t></w:r><w:p><w:r><w:t>third</w:t></w:r></w:p>"),
         ("a mismatched end tag", "<w:p><w:r><w:t>one</w:t></w:p></w:r><w:p><w:r><w:t>two</w:t></w:r></w:p>"),
     ];
+    // WHIQ item 30: it opens (what comes before the damage) and the damage is said.
     for (what, body) in cases {
-        assert!(matches!(read(&body_zip(body)), Err(DocxError::Xml(_))), "{what}");
+        let bytes = body_zip(body);
+        assert!(read(&bytes).is_ok(), "{what}: opens");
+        assert!(wordcraft_docx::main_part_damage(&bytes).is_some(), "{what}: the damage is said");
     }
     let whole = "<w:p><w:r><w:t>a &lt;- b</w:t></w:r></w:p><w:p><w:r><w:t>last</w:t></w:r></w:p>";
+    assert_eq!(wordcraft_docx::main_part_damage(&body_zip(whole)), None, "a well-formed part has no damage");
     let d = read(&body_zip(whole)).unwrap();
     assert_eq!(d.plain_text(wordcraft_doc::StoryRef::Body), "a <- b\nlast", "well-formed text still reads whole");
 }
