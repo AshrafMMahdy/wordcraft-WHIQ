@@ -836,8 +836,16 @@ impl Reader<'_> {
                 if rule && let Some(o) = self.opaque(k, rels, "docx", true) {
                     pb.push_obj(o, props);
                 } else {
-                    // Every VML shape in it, and a `v:group`'s members (upstream #1662).
-                    for o in self.read_vml_all(sc, k, rels) {
+                    // Every VML shape in it, and a `v:group`'s members (upstream #1662); one the
+                    // reader can't show is kept as it is, as a drawing is (WHIQ item 30: an old
+                    // shape was lost on save).
+                    let shapes = self.read_vml_all(sc, k, rels);
+                    if shapes.is_empty() {
+                        if let Some(o) = self.opaque(k, rels, "docx", true) {
+                            pb.push_obj(o, props);
+                        }
+                    }
+                    for o in shapes {
                         self.emit_obj(sc, pb, o, props);
                     }
                 }
