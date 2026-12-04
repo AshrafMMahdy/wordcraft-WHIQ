@@ -856,7 +856,7 @@ impl Writer<'_> {
                         "wpg:wgp"
                     }
                 };
-                for c in children.iter().take(wordcraft_doc::para::MAX_GROUP_CHILDREN) {
+                for c in children {
                     let at = (c.x, c.y);
                     match &c.obj {
                         InlineObject::Image { media, .. } => {

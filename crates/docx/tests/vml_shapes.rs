@@ -135,23 +135,6 @@ fn a_vml_group_with_no_member_we_can_show_is_kept_as_written() {
 }
 
 #[test]
-fn deeply_nested_vml_groups_stop_at_the_depth_bound() {
-    // A hostile file nests groups without end; reading one must not run away.
-    let depth = 64;
-    let mut inner = r#"<v:rect style="left:0;top:0;width:10;height:10"/>"#.to_string();
-    for _ in 0..depth {
-        inner = format!(r#"<v:group style="left:0;top:0;width:100;height:100" coordsize="100,100">{inner}</v:group>"#);
-    }
-    let d = read_body(&pict(&format!(r#"<v:group style="width:100pt;height:100pt" coordsize="100,100">{inner}</v:group>"#)));
-    // Past the bound nothing is read: the picture is kept whole as it was written, not drawn in part.
-    assert!(
-        matches!(objects(&d), [InlineObject::Opaque { format, xml, .. }] if format == "docx" && xml.matches("<v:group").count() == depth + 1),
-        "{:?}",
-        objects(&d)
-    );
-}
-
-#[test]
 fn a_picture_with_a_shape_we_cannot_show_is_kept_whole_not_drawn_in_part() {
     // A rectangle we draw and a polyline we do not: drawing only the rectangle would lose the
     // polyline on save, so the whole picture is kept as written, both shapes in it (WHIQ item 30).
@@ -333,4 +316,23 @@ fn a_picture_with_an_activex_control_is_kept_whole() {
         r##"<v:rect style="width:100pt;height:50pt" fillcolor="#ff0000"/><w:control w:name="CheckBox1" w:shapeid="_x0000_s1026"/>"##,
     ));
     assert!(matches!(objects(&d), [InlineObject::Opaque { xml, .. }] if xml.contains("w:control")), "{:?}", objects(&d));
+}
+
+#[test]
+fn deep_and_large_vml_groups_are_read_whole_as_word_does() {
+    // Word puts no limit on group nesting (Microsoft's VML reference: "there is no limitation on
+    // the levels of nesting") nor on a group's members; the XML reader's agreed limits (256
+    // levels, 8,000,000 elements) bound a hostile file. 64 levels and 1,500 members were cut at
+    // 8 levels and 1,000 members (owner 2026-12-04: keep a number only where Word has it).
+    let mut inner = r#"<v:rect style="left:0;top:0;width:10;height:10"/>"#.to_string();
+    for _ in 0..64 {
+        inner = format!(r#"<v:group style="left:0;top:0;width:1000;height:1000" coordsize="1000,1000">{inner}</v:group>"#);
+    }
+    let d = read_body(&pict(&format!(r#"<v:group style="width:100pt;height:100pt" coordsize="1000,1000">{inner}</v:group>"#)));
+    let InlineObject::Group { children, .. } = &objects(&d)[0] else { panic!("{:?}", objects(&d)) };
+    assert_eq!(children.len(), 1, "the rectangle 64 groups down is read");
+    let many: String = (0..1500).map(|i| format!(r#"<v:rect style="left:{i};top:0;width:1;height:1"/>"#)).collect();
+    let d = read_body(&pict(&format!(r#"<v:group style="width:100pt;height:100pt" coordsize="2000,1000">{many}</v:group>"#)));
+    let InlineObject::Group { children, .. } = &objects(&d)[0] else { panic!() };
+    assert_eq!(children.len(), 1500, "every member is read");
 }

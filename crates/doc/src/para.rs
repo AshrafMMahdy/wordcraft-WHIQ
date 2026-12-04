@@ -579,9 +579,6 @@ pub struct GroupChild {
     pub obj: InlineObject,
 }
 
-/// Most members a group keeps (hostile files).
-pub const MAX_GROUP_CHILDREN: usize = 1000;
-
 /// The background fill and outline of a Drawing Canvas (an [`InlineObject::Group`] with `canvas`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -681,7 +678,6 @@ impl InlineObject {
         let sy = if fin(*ch_h) > 0.0 { fin(h) / ch_h } else { 1.0 };
         children
             .iter()
-            .take(MAX_GROUP_CHILDREN)
             .filter_map(|c| {
                 let (cw, chh, _) = c.obj.frame()?;
                 let r = [x + fin(c.x) * sx, y + fin(c.y) * sy, (fin(cw) * sx).clamp(0.0, 4000.0), (fin(chh) * sy).clamp(0.0, 4000.0)];

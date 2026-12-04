@@ -12,8 +12,6 @@ use crate::package::{Rel, Rels, rel_is, rt};
 use crate::units::{MAX_LEN_PT, int};
 use crate::xml::El;
 
-/// Deepest `dsp:grpSp` nesting followed.
-const MAX_GROUP_DEPTH: usize = 8;
 /// Most shapes read from one drawing.
 const MAX_SHAPES: usize = 10_000;
 /// Most items emitted for one diagram.
@@ -89,7 +87,7 @@ fn collect<'a>(tree: &'a El, xf: Xf, depth: usize, out: &mut Vec<(Xf, &'a El)>) 
     for e in tree.els() {
         match e.name.as_str() {
             "dsp:sp" if out.len() < MAX_SHAPES => out.push((xf, e)),
-            "dsp:grpSp" if depth < MAX_GROUP_DEPTH => collect(e, xf.then(group_xf(e)), depth + 1, out),
+            "dsp:grpSp" => collect(e, xf.then(group_xf(e)), depth + 1, out),
             _ => {}
         }
     }
@@ -684,8 +682,9 @@ mod tests {
     #[test]
     fn text_far_outside_nested_groups_stays_finite() {
         // Eight groups each scaling 1e9: a shape at -1e9 EMU ends up beyond f32 before clamping.
+        // (Any depth is followed, as Word: the XML reader's agreed 256 levels bound it.)
         let mut tree = r#"<dsp:sp><dsp:spPr><a:xfrm><a:off x="-1000000000" y="0"/><a:ext cx="1000000000" cy="0"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></dsp:spPr><dsp:txBody><a:bodyPr/><a:p><a:r><a:t>Far</a:t></a:r></a:p></dsp:txBody></dsp:sp>"#.to_string();
-        for _ in 0..MAX_GROUP_DEPTH {
+        for _ in 0..8 {
             tree = format!(
                 r#"<dsp:grpSp><dsp:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000000000" cy="1"/><a:chOff x="0" y="0"/><a:chExt cx="1" cy="1"/></a:xfrm></dsp:grpSpPr>{tree}</dsp:grpSp>"#
             );

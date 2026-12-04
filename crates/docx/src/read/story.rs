@@ -30,8 +30,6 @@ const MAX_TABLE_DEPTH: usize = 24;
 const MAX_FIELD_DEPTH: usize = 32;
 /// Deepest text-box-in-text-box nesting.
 const MAX_STORY_DEPTH: usize = 4;
-/// Deepest `v:group` nesting followed (hostile files).
-const MAX_VML_GROUP_DEPTH: usize = 8;
 /// Longest field code we keep (Zotero's citation codes embed item data as JSON).
 const MAX_INSTR: usize = 2 * 1024 * 1024;
 /// Longest legacy form field definition (`w:ffData`) we keep.
@@ -1438,9 +1436,6 @@ impl Reader<'_> {
     ) {
         let (x0, y0, sx, sy) = t;
         for e in g.els() {
-            if out.len() >= wordcraft_doc::para::MAX_GROUP_CHILDREN {
-                return;
-            }
             let e = match e.name.as_str() {
                 "mc:AlternateContent" => match children_of_choice(e).and_then(|c| c.els().next()) {
                     Some(c) => c,
@@ -1615,10 +1610,6 @@ impl Reader<'_> {
     fn read_vml_all(&mut self, sc: &mut StoryCtx, pict: &El, rels: &Rels) -> Vec<InlineObject> {
         let mut out = Vec::new();
         for e in pict.els().filter(|e| e.name.starts_with("v:") && e.local() != "shapetype") {
-            if out.len() >= wordcraft_doc::para::MAX_GROUP_CHILDREN {
-                self.vml_skipped = true;
-                break;
-            }
             if sc.in_hf
                 && let Some(wm) = vml_watermark(e)
                 && self.doc.settings.watermark.as_ref().is_none_or(|w| *w == wm)
@@ -1630,7 +1621,7 @@ impl Reader<'_> {
                 continue;
             }
             let o = if e.local() == "group" { self.read_vml_group(sc, pict, e, rels) } else { self.read_vml_shape(sc, pict, e, rels, None) };
-            if o.is_none() {
+            if o.is_none() && !vml_holds_nothing(e) {
                 self.vml_skipped = true;
             }
             out.extend(o);
@@ -1685,10 +1676,6 @@ impl Reader<'_> {
         let max = crate::units::MAX_LEN_PT;
         let fit = |v: f32, lo: f32| wordcraft_geom::finite(v).clamp(lo, max);
         for e in g.els() {
-            if out.len() >= wordcraft_doc::para::MAX_GROUP_CHILDREN {
-                self.vml_skipped = true;
-                return;
-            }
             if !e.name.starts_with("v:") || e.local() == "shapetype" {
                 continue;
             }
@@ -1696,10 +1683,6 @@ impl Reader<'_> {
             let num = |k: &str| vml_style(style, k).and_then(|v| measure(v, 1.0)).map_or(0.0, wordcraft_geom::finite);
             let ((ox, oy), (ew, eh)) = ((num("left"), num("top")), (num("width"), num("height")));
             if e.local() == "group" {
-                if depth >= MAX_VML_GROUP_DEPTH {
-                    self.vml_skipped = true;
-                    continue;
-                }
                 // Its members' space maps onto its own box.
                 let (cw, ch) = vml_coordpair(e, "coordsize").filter(|(cw, ch)| *cw > 0.0 && *ch > 0.0).unwrap_or((ew.max(1.0), eh.max(1.0)));
                 let (cox, coy) = vml_coordpair(e, "coordorigin").unwrap_or((0.0, 0.0));
@@ -1709,7 +1692,9 @@ impl Reader<'_> {
                 continue;
             }
             let Some(mut obj) = self.read_vml_shape(sc, pict, e, rels, Some((sx, sy))) else {
-                self.vml_skipped = true;
+                if !vml_holds_nothing(e) {
+                    self.vml_skipped = true;
+                }
                 continue;
             };
             // A member is placed by `x`/`y`, so a line's own offset comes off the member itself.
@@ -2308,6 +2293,17 @@ fn vml_coordpair(e: &El, name: &str) -> Option<(f32, f32)> {
 
 /// The first `v:textbox` under `e` holding text, with its `w:txbxContent` (depth-first, bounded
 /// like `El::find`): in a group, a member's margins go with that member's text.
+/// (WHIQ item 30) A `v:shape` with nothing to show and nothing to keep: no shape type, path or
+/// WordArt, no picture, and a text box (if any) with no content. Word draws nothing for it, so
+/// leaving it out is not a picture the reader cannot show (which keeps the whole `w:pict` as
+/// written, and with it the group's other text boxes unread).
+fn vml_holds_nothing(e: &El) -> bool {
+    e.local() == "shape"
+        && e.attr("type").is_none()
+        && e.attr("path").is_none()
+        && e.els().all(|c| c.name == "v:textbox" && c.child("w:txbxContent").is_none())
+}
+
 fn vml_textbox(e: &El, depth: usize) -> Option<(&El, &El)> {
     if depth > crate::xml::MAX_DEPTH {
         return None;

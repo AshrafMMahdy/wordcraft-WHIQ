@@ -17,8 +17,6 @@ const CB_SPA: usize = 26;
 const CB_FTXBXS: usize = 22;
 /// Largest frame or offset kept (points; 22 inches, Word's own limit for sizes).
 const MAX_PT: f32 = 1584.0;
-/// Deepest group nesting flattened.
-const MAX_GROUP_DEPTH: usize = 8;
 
 /// The (CP, data) entries of a PLC with `cb`-byte data elements, the trailing CP dropped.
 fn plc(table: &[u8], (fc, lcb): (u32, u32), cb: usize) -> Vec<(u32, &[u8])> {
@@ -239,18 +237,12 @@ fn members_into(nodes: &[Node], t: (f32, f32, f32, f32), depth: usize, b: &Build
     let (x0, y0, sx, sy) = t;
     let fit = |v: f32| if v.is_finite() { v.clamp(-1e7, 1e7) } else { 0.0 };
     for n in nodes {
-        if out.len() >= wordcraft_doc::para::MAX_GROUP_CHILDREN {
-            return;
-        }
         let sp = n.sp();
         let Some([l, t, r, btm]) = sp.child else { continue };
         let (ox, oy) = (l as f32, t as f32);
         let (ew, eh) = ((r as f64 - l as f64) as f32, (btm as f64 - t as f64) as f32);
         match n {
             Node::Group(_, members) => {
-                if depth >= MAX_GROUP_DEPTH {
-                    continue;
-                }
                 let [gl, gt, gr, gb] = sp.group_space.unwrap_or([l, t, r, btm]);
                 let (gw, gh) = ((gr as f64 - gl as f64) as f32, (gb as f64 - gt as f64) as f32);
                 let (kx, ky) = if gw > 0.0 && gh > 0.0 { (ew / gw, eh / gh) } else { (1.0, 1.0) };

@@ -7,7 +7,7 @@
 //! Shape Fill and Shape Outline colour its background and border.
 
 use serde_json::{Value, json};
-use wordcraft_doc::para::{CanvasStyle, Float, GroupChild, InlineObject, MAX_GROUP_CHILDREN};
+use wordcraft_doc::para::{CanvasStyle, Float, GroupChild, InlineObject};
 use wordcraft_doc::{PartKind, Pos, StoryRef};
 
 use super::objects::object_selection;
@@ -76,9 +76,6 @@ fn insert(s: &mut Session, v: &Value) -> CmdResult {
 pub fn add_member(s: &mut Session, obj: InlineObject) -> Result<Option<usize>, CmdError> {
     let Some((pos, canvas)) = selected_canvas(s) else { return Ok(None) };
     let InlineObject::Group { w: cw, h: ch, children, .. } = canvas else { return Ok(None) };
-    if children.len() >= MAX_GROUP_CHILDREN {
-        return Err(CmdError::Failed("the drawing canvas is full".into()));
-    }
     let (cw, ch, n) = (*cw, *ch, children.len());
     let mut obj = obj;
     let (ow, oh, _) = obj.frame().ok_or_else(|| CmdError::Params("not a picture or shape".into()))?;
