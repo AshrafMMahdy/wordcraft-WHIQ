@@ -949,6 +949,12 @@ fn vml_textpath_in_header_is_the_watermark() {
     let wm = |body: &str| wordcraft_docx::read(&docx(body, &rels, &parts)).unwrap().settings.watermark.map(|w| w.text);
     assert_eq!(wm(only_footer).as_deref(), Some("BOZZA"));
     assert_eq!(wm(body).as_deref(), Some("CONFIDENTIAL"));
+    // The footer's different one is not the document's: it is kept in the footer as written,
+    // not dropped (WHIQ item 30).
+    let d = wordcraft_docx::read(&docx(body, &rels, &parts)).unwrap();
+    let fid = d.last_section.footers.default.unwrap();
+    let kept: Vec<_> = d.parts.get(&fid).unwrap().blocks.iter().filter_map(|b| b.as_para()).flat_map(|p| p.objects.iter()).collect();
+    assert!(matches!(kept.as_slice(), [InlineObject::Opaque { xml, .. }] if xml.contains("BOZZA")), "{kept:?}");
 
     // Hostile values: an oversized string is capped, garbage rotation/opacity/colour don't panic,
     // an empty string is no watermark.

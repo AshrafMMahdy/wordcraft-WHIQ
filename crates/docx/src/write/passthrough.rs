@@ -298,7 +298,7 @@ fn leading_end(p: &Paragraph) -> usize {
 
 impl Writer<'_> {
     /// Opaque markup with relationships: renumbered for this part, its parts queued.
-    fn opaque_markup(&mut self, xml: &str, refs: &[wordcraft_doc::graphic::EmbeddedRef], rels: &mut PartRels) -> Option<String> {
+    pub(super) fn opaque_markup(&mut self, xml: &str, refs: &[wordcraft_doc::graphic::EmbeddedRef], rels: &mut PartRels) -> Option<String> {
         if refs.is_empty() {
             return crate::xml::parse(xml.as_bytes()).is_ok().then(|| xml.to_string());
         }
@@ -490,8 +490,8 @@ impl Writer<'_> {
 
     /// An opaque object among the runs: unknown markup, or an inline wrapper's start or end.
     /// Returns false for objects written elsewhere.
-    pub(super) fn opaque_inline(&mut self, w: &mut W, o: &InlineObject, rels: &mut PartRels) -> bool {
-        let InlineObject::Opaque { format, xml, refs, .. } = o else { return false };
+    pub(super) fn opaque_inline(&mut self, w: &mut W, o: &InlineObject) -> bool {
+        let InlineObject::Opaque { format, xml, .. } = o else { return false };
         match format.as_str() {
             OPEN => {
                 if let Some(close) = close_tag(xml) {
@@ -505,12 +505,6 @@ impl Writer<'_> {
                     && let Some(tag) = self.inline_wraps.pop()
                 {
                     w.raw(&tag);
-                }
-                true
-            }
-            "docx" if !refs.is_empty() => {
-                if let Some(x) = self.opaque_markup(xml, refs, rels) {
-                    w.raw(&x);
                 }
                 true
             }

@@ -411,6 +411,14 @@ impl Package {
         }
     }
 
+    /// [`Package::xml`], read as far as the part is well formed ([`xml::parse_partial`]).
+    pub fn xml_partial(&self, name: &str) -> Result<Option<El>, DocxError> {
+        match self.get(name) {
+            Some(b) => xml::parse_partial(b).map(Some),
+            None => Ok(None),
+        }
+    }
+
     pub fn xml(&self, name: &str) -> Result<Option<El>, DocxError> {
         match self.get(name) {
             Some(b) => xml::parse(b).map(Some),

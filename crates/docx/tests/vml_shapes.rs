@@ -122,15 +122,16 @@ fn nested_vml_groups_are_flattened_into_the_outer_one() {
 }
 
 #[test]
-fn a_vml_group_with_no_member_we_can_show_is_left_out() {
-    // Only a shape definition, and a shape we draw nothing for (no stroke, no fill).
+fn a_vml_group_with_no_member_we_can_show_is_kept_as_written() {
+    // Only a shape definition, and a shape we draw nothing for (no stroke, no fill): the
+    // picture is kept as it was written, so a save does not lose it (WHIQ item 30).
     let d = read_body(&pict(concat!(
         r#"<v:group style="width:100pt;height:50pt" coordsize="1000,500">"#,
         r#"<v:shapetype id="t1" o:spt="202"/>"#,
         r#"<v:rect style="left:0;top:0;width:10;height:10" stroked="f" filled="f"/>"#,
         r#"</v:group>"#,
     )));
-    assert!(objects(&d).is_empty(), "nothing to show: {:?}", objects(&d));
+    assert!(matches!(objects(&d), [InlineObject::Opaque { format, xml, .. }] if format == "docx" && xml.contains("<v:group")), "{:?}", objects(&d));
 }
 
 #[test]
@@ -142,8 +143,39 @@ fn deeply_nested_vml_groups_stop_at_the_depth_bound() {
         inner = format!(r#"<v:group style="left:0;top:0;width:100;height:100" coordsize="100,100">{inner}</v:group>"#);
     }
     let d = read_body(&pict(&format!(r#"<v:group style="width:100pt;height:100pt" coordsize="100,100">{inner}</v:group>"#)));
-    // Past the bound nothing is read, so the outermost group has no member and is left out.
-    assert!(objects(&d).is_empty(), "{:?}", objects(&d));
+    // Past the bound nothing is read: the picture is kept whole as it was written, not drawn in part.
+    assert!(
+        matches!(objects(&d), [InlineObject::Opaque { format, xml, .. }] if format == "docx" && xml.matches("<v:group").count() == depth + 1),
+        "{:?}",
+        objects(&d)
+    );
+}
+
+#[test]
+fn a_picture_with_a_shape_we_cannot_show_is_kept_whole_not_drawn_in_part() {
+    // A rectangle we draw and a polyline we do not: drawing only the rectangle would lose the
+    // polyline on save, so the whole picture is kept as written, both shapes in it (WHIQ item 30).
+    let body = pict(concat!(
+        r##"<v:rect style="width:100pt;height:50pt" fillcolor="#ff0000"/>"##,
+        r#"<v:polyline points="0,0 10,10 20,0" style="width:20pt;height:10pt"/>"#,
+    ));
+    let d = read_body(&body);
+    let [InlineObject::Opaque { format, xml, .. }] = objects(&d) else { panic!("{:?}", objects(&d)) };
+    assert_eq!(format, "docx");
+    assert!(xml.contains("<v:rect") && xml.contains("<v:polyline"), "{xml}");
+    let back = wordcraft_docx::read(&wordcraft_docx::write(&d).unwrap()).unwrap();
+    assert_eq!(objects(&back), objects(&d), "saved and read again, the picture is the same");
+}
+
+#[test]
+fn a_group_with_one_member_we_cannot_show_is_kept_whole() {
+    let d = read_body(&pict(concat!(
+        r#"<v:group style="width:100pt;height:50pt" coordsize="1000,500">"#,
+        r#"<v:rect style="left:0;top:0;width:400;height:500"/>"#,
+        r#"<v:polyline points="0,0 10,10" style="left:600;top:0;width:400;height:500"/>"#,
+        r#"</v:group>"#,
+    )));
+    assert!(matches!(objects(&d), [InlineObject::Opaque { xml, .. }] if xml.contains("<v:polyline")), "{:?}", objects(&d));
 }
 
 #[test]
@@ -269,4 +301,36 @@ fn a_top_level_shape_still_finds_its_shapetype() {
     )));
     let InlineObject::Shape { kind, fill, .. } = objects(&d)[0] else { panic!("{:?}", objects(&d)) };
     assert_eq!((kind, fill), (ShapeKind::Diamond, Some(wordcraft_doc::Rgb(0x00, 0xff, 0x00))));
+}
+
+#[test]
+fn a_kept_picture_keeps_its_run_formatting_and_its_tracked_insertion() {
+    // WHIQ item 30: the run around a picture kept as written lost its `w:rPr` and the `w:ins`
+    // around it, so a tracked picture was saved as an accepted one.
+    let d = read_body(concat!(
+        r#"<w:p><w:ins w:id="1" w:author="Ana" w:date="2026-01-01T00:00:00Z"><w:r><w:rPr><w:b/></w:rPr><w:pict>"#,
+        r#"<v:polyline points="0,0 10,10 20,0" style="width:20pt;height:10pt"/></w:pict></w:r></w:ins></w:p>"#,
+    ));
+    assert!(matches!(objects(&d), [InlineObject::Opaque { .. }]), "{:?}", objects(&d));
+    let bytes = wordcraft_docx::write(&d).unwrap();
+    let mut zr = zip::ZipArchive::new(std::io::Cursor::new(bytes.clone())).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut zr.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    let at = xml.find("<w:pict").expect("the picture is written");
+    let before = &xml[..at];
+    let ins = before.rfind("<w:ins ").expect("inside a tracked insertion");
+    assert!(before[ins..].contains("w:author=\"Ana\"") && !before[ins..].contains("</w:ins>"), "{xml}");
+    assert!(before[before.rfind("<w:r").unwrap()..].contains("<w:b"), "bold, as it was: {xml}");
+    let back = wordcraft_docx::read(&bytes).unwrap();
+    assert_eq!(objects(&back), objects(&d), "read again, the same picture");
+    assert!(back.revisions.iter().any(|r| r.author == "Ana"), "still a tracked change by Ana");
+}
+
+#[test]
+fn a_picture_with_an_activex_control_is_kept_whole() {
+    // A `w:control` beside the shape is not read: the picture is kept as written, the control in it.
+    let d = read_body(&pict(
+        r##"<v:rect style="width:100pt;height:50pt" fillcolor="#ff0000"/><w:control w:name="CheckBox1" w:shapeid="_x0000_s1026"/>"##,
+    ));
+    assert!(matches!(objects(&d), [InlineObject::Opaque { xml, .. }] if xml.contains("w:control")), "{:?}", objects(&d));
 }

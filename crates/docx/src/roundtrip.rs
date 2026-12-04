@@ -41,6 +41,8 @@ pub const NOISE_ATTRS: &[&str] = &[
     "w14:textId",
     "mc:Ignorable",
     "xml:space",
+    // (WHIQ item 30) a VML shape's drawing id, which Word gives each shape again when it opens a file
+    "o:spid",
 ];
 
 /// Elements a save may drop without any visible change: proofing state and the page breaks of
@@ -439,12 +441,16 @@ pub struct Report {
     pub renamed_parts: Vec<(String, String)>,
     /// (item 29.8) What the save writes otherwise and loses nothing by (not a loss): parts with nothing in them left out.
     pub benign: Vec<String>,
+    /// (WHIQ item 30) Text parts that could not be compared, the original's markup not being well formed (a damaged file): what a
+    /// save loses of them is not known, so the check is not a pass.
+    pub not_compared: Vec<String>,
 }
 
 impl Report {
     /// Nothing a reader can see changed and nothing was dropped.
     pub fn lossless(&self) -> bool {
         self.missing_parts.is_empty()
+            && self.not_compared.is_empty()
             && self.changed_binary_parts.is_empty()
             && self.missing_rels.is_empty()
             && self.stories.iter().all(|s| s.losses.is_empty() && s.attr_losses.is_empty() && s.format_losses.is_empty() && s.text_changes.is_empty())
@@ -454,6 +460,11 @@ impl Report {
     pub fn summary(&self) -> Vec<String> {
         let mut out = Vec::new();
         out.extend(self.missing_parts.iter().map(|p| format!("missing part {p}")));
+        out.extend(
+            self.not_compared
+                .iter()
+                .map(|p| format!("{p} not compared: the original is not well-formed XML, so what a save loses of it is not known")),
+        );
         out.extend(self.changed_binary_parts.iter().map(|p| format!("binary part changed {p}")));
         out.extend(self.missing_rels.iter().map(|(s, t, x)| format!("missing relationship {s} -> {x} ({t})")));
         for s in &self.stories {
@@ -500,9 +511,10 @@ impl Report {
             })
             .collect();
         format!(
-            "{{\"lossless\":{},\"missingParts\":{},\"addedParts\":{},\"changedBinaryParts\":{},\"missingRelationships\":{},\"stories\":[{}],\"problems\":{},\"benign\":{}}}",
+            "{{\"lossless\":{},\"missingParts\":{},\"notCompared\":{},\"addedParts\":{},\"changedBinaryParts\":{},\"missingRelationships\":{},\"stories\":[{}],\"problems\":{},\"benign\":{}}}",
             self.lossless(),
             list(&self.missing_parts),
+            list(&self.not_compared),
             list(&self.added_parts),
             list(&self.changed_binary_parts),
             list(&self.missing_rels.iter().map(|(s, t, x)| format!("{s} -> {x} ({t})")).collect::<Vec<_>>()),
@@ -577,6 +589,8 @@ pub fn compare(before: &[u8], after: &[u8]) -> Result<Report, DocxError> {
         }
         if let (Some(x), Some(y)) = (a.get(pa).and_then(parse_expanded), b.get(pb).and_then(parse_expanded)) {
             rep.stories.push(story_diff(&format!("{pa} (saved as {pb})"), &x, &y));
+        } else {
+            rep.not_compared.push(pa.clone());
         }
         rep.missing_parts.retain(|m| m != pa);
         rep.added_parts.retain(|m| m != pb);
@@ -597,7 +611,10 @@ pub fn compare(before: &[u8], after: &[u8]) -> Result<Report, DocxError> {
             if !same && (paired.contains_key(part) || paired.values().any(|p| p == part)) {
                 continue;
             }
-            let (Some(ta), Some(tb)) = (parse_expanded(x), parse_expanded(y)) else { continue };
+            let (Some(ta), Some(tb)) = (parse_expanded(x), parse_expanded(y)) else {
+                rep.not_compared.push(part.clone());
+                continue;
+            };
             rep.stories.push(story_diff(part, &ta, &tb));
         } else if matches!(part.as_str(), "word/styles.xml" | "word/numbering.xml") {
             // WHIQ item 30: tracked changes held in the style sheet or the list definitions (a style
@@ -675,11 +692,48 @@ fn header_footer_slots(pkg: &Package) -> BTreeMap<(usize, String, String), Strin
     out
 }
 
+/// (WHIQ item 30) A tree without its VML shape types (`v:shapetype`): a shape type is a definition the shapes drawn from it
+/// take what they need from, written again by the writer where it is needed, so it is not compared element by element.
+fn without_shapetypes(n: &Node) -> Node {
+    fn go(n: &Node, depth: usize) -> Node {
+        let mut out = Node { name: n.name.clone(), attrs: n.attrs.clone(), text: n.text.clone(), kids: Vec::new() };
+        if depth < 512 {
+            out.kids = n.kids.iter().filter(|k| k.name != "v:shapetype").map(|k| go(k, depth + 1)).collect();
+        }
+        out
+    }
+    go(n, 0)
+}
+
+/// (WHIQ item 30) What the reader takes from a legacy VML picture (`w:pict`) that it writes back as DrawingML: these elements
+/// and `element@attribute`s are rewritten, not lost. Anything else of a VML shape (WordArt's `v:textpath`, a picture's crop,
+/// a gradient fill, a shadow, a dash style, a fill's transparency …) is still reported as lost.
+fn vml_mapped(key: &str) -> bool {
+    const SHAPES: &[&str] = &["v:shape", "v:rect", "v:roundrect", "v:oval", "v:line"];
+    let Some((el, at)) = key.split_once('@') else {
+        return SHAPES.contains(&key)
+            || matches!(key, "w:pict" | "v:group" | "v:imagedata" | "v:textbox" | "v:fill" | "v:stroke" | "v:path" | "w10:wrap");
+    };
+    match (el, at) {
+        ("w:pict", _) => true,
+        (e, "id" | "style" | "type" | "fillcolor" | "strokecolor" | "strokeweight" | "filled" | "stroked" | "alt") if SHAPES.contains(&e) => true,
+        ("v:shape", "path" | "coordsize" | "coordorigin" | "o:spt") => true,
+        ("v:line", "from" | "to") => true,
+        ("v:group", "id" | "style" | "coordsize" | "coordorigin" | "alt") => true,
+        ("v:imagedata", "r:id" | "r:pict" | "o:title") => true,
+        ("v:textbox", "style" | "inset" | "o:insetmode") => true,
+        ("v:stroke", "startarrow" | "endarrow") => true,
+        ("w10:wrap", "type") => true,
+        _ => false,
+    }
+}
+
 fn story_diff(part: &str, a: &Node, b: &Node) -> StoryDiff {
     let (na, nb) = (normalise(a), normalise(b));
+    let (sa, sb) = (without_shapetypes(&na), without_shapetypes(&nb));
     let (mut ia, mut ib) = (BTreeMap::new(), BTreeMap::new());
-    inventory(&na, &mut ia);
-    inventory(&nb, &mut ib);
+    inventory(&sa, &mut ia);
+    inventory(&sb, &mut ib);
     let losses: Vec<(String, usize, usize)> = ia
         .iter()
         .filter_map(|(k, n)| {
@@ -688,8 +742,8 @@ fn story_diff(part: &str, a: &Node, b: &Node) -> StoryDiff {
         })
         .collect();
     let (mut aa, mut ab) = (BTreeMap::new(), BTreeMap::new());
-    attr_inventory(&na, &mut aa);
-    attr_inventory(&nb, &mut ab);
+    attr_inventory(&sa, &mut aa);
+    attr_inventory(&sb, &mut ab);
     let attr_losses: Vec<(String, usize, usize)> = aa
         .iter()
         .filter_map(|(k, n)| {
@@ -726,14 +780,13 @@ fn story_diff(part: &str, a: &Node, b: &Node) -> StoryDiff {
         })
         .collect();
     // (WHIQ item 30) a legacy VML picture or shape (`w:pict`) is written back as DrawingML (`w:drawing`): when every `w:pict` that
-    // went is matched by a `w:drawing` that came, its VML elements and attributes were rewritten, not lost
+    // went is matched by a `w:drawing` that came, what the reader takes from VML was rewritten, not lost ([`vml_mapped`])
     let count = |m: &BTreeMap<String, usize>, k: &str| m.get(k).copied().unwrap_or(0);
     let picts_gone = count(&ia, "w:pict").saturating_sub(count(&ib, "w:pict"));
     let drawings_new = count(&ib, "w:drawing").saturating_sub(count(&ia, "w:drawing"));
-    let vml = |k: &str| k.starts_with("v:") || k.starts_with("o:") || k == "w:pict" || k.starts_with("w:pict@");
     let (losses, attr_losses): (Vec<(String, usize, usize)>, Vec<(String, usize, usize)>) = if picts_gone > 0 && drawings_new >= picts_gone {
         benign.push(format!("{picts_gone} legacy VML picture(s) written as DrawingML"));
-        (losses.into_iter().filter(|(k, ..)| !vml(k)).collect(), attr_losses.into_iter().filter(|(k, ..): &(String, usize, usize)| !vml(k)).collect())
+        (losses.into_iter().filter(|(k, ..)| !vml_mapped(k)).collect(), attr_losses.into_iter().filter(|(k, ..)| !vml_mapped(k)).collect())
     } else {
         (losses, attr_losses)
     };

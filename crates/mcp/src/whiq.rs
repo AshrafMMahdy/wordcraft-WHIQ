@@ -777,16 +777,12 @@ fn ext_of(path: &str) -> String {
 
 /// (item 29.8, owner D2 A) What a save would drop from the Word file at `path` (it is opened and saved in memory; the open document
 /// and the file are untouched): None when nothing would. Only Word packages are checked.
-fn would_drop(path: &str) -> Result<Option<Value>, String> {
-    if !matches!(ext_of(path).as_str(), "docx" | "docm" | "dotx" | "dotm") {
-        return Ok(None);
-    }
-    let bytes = wordcraft_engine::io::read_file(path)?;
+fn would_drop(path: &str, bytes: &[u8]) -> Result<Option<Value>, String> {
     // a file that is not a package (text named .docx, read as text) has no parts to keep
     if !bytes.starts_with(b"PK\x03\x04") {
         return Ok(None);
     }
-    let (report, _) = wordcraft_docx::roundtrip::check(&bytes, path).map_err(|e| format!("{path}: {e}"))?;
+    let (report, _) = wordcraft_docx::roundtrip::check(bytes, path).map_err(|e| format!("{path}: {e}"))?;
     if report.lossless() {
         return Ok(None);
     }
@@ -1232,23 +1228,44 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     if name == "open"
         && let (Ok(Out::Json(v)), Some(path)) = (&mut out, args.get("path").and_then(Value::as_str))
     {
-        // (item 30, owner: "a damaged Word file opens with a warning") a main part that is not well formed opens as far as it reads
-        if matches!(ext_of(path).as_str(), "docx" | "docm" | "dotx" | "dotm")
-            && let Ok(bytes) = wordcraft_engine::io::read_file(path)
-            && let Some(why) = wordcraft_docx::main_part_damage(&bytes)
-        {
-            v["damaged"] = json!(format!(
-                "the file's main text part is damaged ({why}): it opened with what comes before the damage; the rest was not read, and a save writes only what opened"
-            ));
-            v["next_step"] = json!("tell the user the file is damaged and that only the part before the damage opened; keep the original file");
-        }
-        match would_drop(path) {
-            Ok(None) => {}
-            Ok(Some(problems)) => {
-                v["would_drop"] = problems;
-                v["next_step"] = json!("a save would drop what would_drop lists: tell the user before editing, or keep the original file");
+        if matches!(ext_of(path).as_str(), "docx" | "docm" | "dotx" | "dotm") {
+            match wordcraft_engine::io::read_file(path) {
+                Err(e) => v["save_check"] = json!(format!("what a save would drop could not be checked: {e}")),
+                Ok(bytes) => {
+                    // (item 30, owner: "a damaged Word file opens with a warning") a main part that is not well formed opens as far
+                    // as it reads
+                    let damaged = wordcraft_docx::main_part_damage(&bytes);
+                    if let Some(why) = &damaged {
+                        v["damaged"] = json!(format!(
+                            "the file's main text part is damaged ({why}): the text before the damage opened, the text after it did not, and a save writes only what opened"
+                        ));
+                    }
+                    let drops = match would_drop(path, &bytes) {
+                        Ok(d) => d,
+                        Err(e) => {
+                            v["save_check"] = json!(format!("what a save would drop could not be checked: {e}"));
+                            None
+                        }
+                    };
+                    let drops = drops.is_some_and(|problems| {
+                        v["would_drop"] = problems;
+                        true
+                    });
+                    let step = match (damaged.is_some(), drops) {
+                        (true, true) => Some(
+                            "tell the user the file is damaged, that only the text before the damage opened, and that a save would also drop what would_drop lists; keep the original file",
+                        ),
+                        (true, false) => {
+                            Some("tell the user the file is damaged and that only the text before the damage opened; keep the original file")
+                        }
+                        (false, true) => Some("a save would drop what would_drop lists: tell the user before editing, or keep the original file"),
+                        (false, false) => None,
+                    };
+                    if let Some(step) = step {
+                        v["next_step"] = json!(step);
+                    }
+                }
             }
-            Err(e) => v["save_check"] = json!(format!("what a save would drop could not be checked: {e}")),
         }
     }
     // (item 29.8) which documents the call opened, closed, saved or changed: the platform tracks them from this, not from a name

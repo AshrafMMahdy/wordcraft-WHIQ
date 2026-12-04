@@ -74,6 +74,9 @@ pub(crate) struct Reader<'p> {
     hf_by_path: HashMap<String, u32>,
     /// Header/footer parts being read right now (see [`MAX_HF_DEPTH`]).
     hf_depth: usize,
+    /// A VML shape or group member of the `w:pict` being read could not be shown (WHIQ item 30):
+    /// the picture is then kept whole as it was written, not drawn in part.
+    pub(crate) vml_skipped: bool,
     pub footnotes: HashMap<i64, u32>,
     pub endnotes: HashMap<i64, u32>,
     /// The note being read (kind, part id): its `w:footnoteRef` / `w:endnoteRef` mark is a
@@ -155,7 +158,7 @@ pub(crate) fn read_opened(pkg: &Package) -> Result<Document, DocxError> {
     let main = root_rels.by_type(rt::OFFICE_DOC).filter(|r| !r.external).map(|r| r.target.clone()).unwrap_or_else(|| "word/document.xml".to_string());
     // WHIQ item 30 (owner: "a damaged Word file opens with a warning rather than being refused"):
     // the main part is read as far as it is well formed; `main_part_damage` says what was not.
-    let Some(root) = pkg.xml(&main)? else {
+    let Some(root) = pkg.xml_partial(&main)? else {
         return Err(DocxError::MissingPart(main));
     };
     if root.name != "w:document" {
@@ -175,6 +178,7 @@ pub(crate) fn read_opened(pkg: &Package) -> Result<Document, DocxError> {
         media_by_path: HashMap::new(),
         hf_by_path: HashMap::new(),
         hf_depth: 0,
+        vml_skipped: false,
         footnotes: HashMap::new(),
         endnotes: HashMap::new(),
         current_note: None,
@@ -707,7 +711,9 @@ impl Reader<'_> {
         }
         if self.doc.parts.len() >= MAX_PARTS || self.hf_depth >= MAX_HF_DEPTH {
             if self.doc.parts.len() >= MAX_PARTS {
-                wordcraft_doc::notes::note(format!("the file holds more than {MAX_PARTS} stories (headers, footers, notes, comments, text boxes): the ones past them were not read"));
+                wordcraft_doc::notes::note(format!(
+                    "the file holds more than {MAX_PARTS} stories (headers, footers, notes, comments, text boxes): the ones past them were not read"
+                ));
             }
             return None;
         }
@@ -1213,7 +1219,9 @@ impl Reader<'_> {
             }
             let Some(fid) = n.attr("w:id").and_then(int) else { continue };
             if self.doc.parts.len() >= MAX_PARTS {
-                wordcraft_doc::notes::note(format!("the file holds more than {MAX_PARTS} stories (headers, footers, notes, comments, text boxes): the ones past them were not read"));
+                wordcraft_doc::notes::note(format!(
+                    "the file holds more than {MAX_PARTS} stories (headers, footers, notes, comments, text boxes): the ones past them were not read"
+                ));
                 break;
             }
             // Reserve the id first: the note's own reference mark points at it.
@@ -1293,7 +1301,9 @@ impl Reader<'_> {
         let mut entries: BTreeMap<u32, Comment> = BTreeMap::new();
         for c in root.children("w:comment") {
             if self.doc.parts.len() >= MAX_PARTS {
-                wordcraft_doc::notes::note(format!("the file holds more than {MAX_PARTS} stories (headers, footers, notes, comments, text boxes): the ones past them were not read"));
+                wordcraft_doc::notes::note(format!(
+                    "the file holds more than {MAX_PARTS} stories (headers, footers, notes, comments, text boxes): the ones past them were not read"
+                ));
                 break;
             }
             let file_id = c.attr("w:id").unwrap_or("").to_string();

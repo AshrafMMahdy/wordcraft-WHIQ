@@ -78,12 +78,23 @@ fn a_malformed_main_part_opens_with_its_damage_said() {
         ("a less-than sign in a run", "<w:p><w:r><w:t>before a <- b after</w:t></w:r></w:p><w:p><w:r><w:t>last</w:t></w:r></w:p>"),
         ("a paragraph left open", "<w:p><w:r><w:t>first</w:t></w:r></w:p><w:p><w:r><w:t>second</w:t></w:r><w:p><w:r><w:t>third</w:t></w:r></w:p>"),
         ("a mismatched end tag", "<w:p><w:r><w:t>one</w:t></w:p></w:r><w:p><w:r><w:t>two</w:t></w:r></w:p>"),
+        // syntax errors: the read stops at them (they were refused, as a missing file)
+        ("a bare ampersand", "<w:p><w:r><w:t>first</w:t></w:r></w:p><w:p><w:r><w:t>Smith & Sons</w:t></w:r></w:p>"),
+        ("a comment left open", "<w:p><w:r><w:t>first</w:t></w:r></w:p><!-- a note <w:p><w:r><w:t>gone</w:t></w:r></w:p>"),
     ];
     // WHIQ item 30: it opens (what comes before the damage) and the damage is said.
     for (what, body) in cases {
         let bytes = body_zip(body);
-        assert!(read(&bytes).is_ok(), "{what}: opens");
+        let d = read(&bytes).unwrap_or_else(|e| panic!("{what}: opens ({e})"));
         assert!(wordcraft_docx::main_part_damage(&bytes).is_some(), "{what}: the damage is said");
+        let text = d.plain_text(wordcraft_doc::StoryRef::Body);
+        assert!(["before", "first", "one"].iter().any(|t| text.starts_with(t)), "{what}: what comes before the damage opened: {text:?}");
+        let (report, _) = wordcraft_docx::roundtrip::check(&bytes, "damaged.docx").unwrap();
+        assert!(
+            !report.lossless() && report.not_compared == ["word/document.xml"],
+            "{what}: the save check says it could not compare: {:?}",
+            report.summary()
+        );
     }
     let whole = "<w:p><w:r><w:t>a &lt;- b</w:t></w:r></w:p><w:p><w:r><w:t>last</w:t></w:r></w:p>";
     assert_eq!(wordcraft_docx::main_part_damage(&body_zip(whole)), None, "a well-formed part has no damage");

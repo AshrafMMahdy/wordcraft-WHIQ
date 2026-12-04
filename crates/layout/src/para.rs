@@ -508,9 +508,6 @@ struct Builder<'a> {
     levels: Vec<u8>,
     /// Text drawn by clusters that stand for an object, by cluster index (see `ParaLayout::shown`).
     shown: Vec<(usize, String, Vec<std::ops::Range<usize>>)>,
-    /// The text shown before and after the piece [`Builder::shape_around`] shapes, which its first
-    /// and last letters may join (upstream #4093; empty otherwise).
-    around: (String, String),
 }
 
 /// What a piece of text is shaped as: one face, case, script formatting and direction.
@@ -746,20 +743,19 @@ impl<'a> Builder<'a> {
 
     /// Shape `text` (a piece of the paragraph starting at byte `base`) in one style and append clusters.
     fn shape(&mut self, text: &str, base: usize, rc: &Arc<ResolvedChar>, kind_override: Option<ClKind>) {
-        self.shape_with(text, base, rc, kind_override, true);
+        self.shape_with(text, base, rc, kind_override, true, ("", ""));
     }
 
     /// [`Builder::shape`] of paragraph text whose letters may join the text shown on either side:
     /// an Arabic word with a coloured letter, or a tracked insertion, is one word (upstream #4093).
     fn shape_around(&mut self, text: &str, base: usize, rc: &Arc<ResolvedChar>, before: &str, after: &str) {
-        self.around = (before.to_owned(), after.to_owned());
-        self.shape_with(text, base, rc, None, true);
-        self.around = (String::new(), String::new());
+        self.shape_with(text, base, rc, None, true, (before, after));
     }
 
     /// `para_text`: `text` is paragraph text at `base`, so the paragraph's bidi levels apply
     /// (false for field results and list labels, which are shaped on their own).
-    fn shape_with(&mut self, text: &str, base: usize, rc: &Arc<ResolvedChar>, kind_override: Option<ClKind>, para_text: bool) {
+    /// `around`: the text shown before and after `text`, which its first and last letters may join (upstream #4093).
+    fn shape_with(&mut self, text: &str, base: usize, rc: &Arc<ResolvedChar>, kind_override: Option<ClKind>, para_text: bool, around: (&str, &str)) {
         if text.is_empty() {
             return;
         }
@@ -897,14 +893,14 @@ impl<'a> Builder<'a> {
             let features: &[wordcraft_fonts::Feature] = if rc.kerned() { &[] } else { &no_kern };
             // Letters join across a change of font or direction inside the run too, and past its
             // edges into the text shown beside it.
-            let around = wordcraft_fonts::ShapeContext {
-                before: if a == 0 { self.around.0.as_str() } else { text.get(..a).unwrap_or("") },
-                after: if b == text.len() { self.around.1.as_str() } else { text.get(b..).unwrap_or("") },
+            let context = wordcraft_fonts::ShapeContext {
+                before: if a == 0 { around.0 } else { text.get(..a).unwrap_or("") },
+                after: if b == text.len() { around.1 } else { text.get(b..).unwrap_or("") },
             };
             let shaped = if use_levels {
-                wordcraft_fonts::shape_run_in(&st.face, shape_text, features, map, key.rtl, around)
+                wordcraft_fonts::shape_run_in(&st.face, shape_text, features, map, key.rtl, context)
             } else {
-                wordcraft_fonts::shape_in(&st.face, shape_text, features, map, around)
+                wordcraft_fonts::shape_in(&st.face, shape_text, features, map, context)
             };
             let k = st.size / st.face.upem.max(1.0) as f32;
             let hscale = rc.scale / 100.0;
@@ -963,7 +959,7 @@ impl<'a> Builder<'a> {
     /// One cluster for a whole object with its display text (fields, note references).
     fn shape_atomic(&mut self, text: &str, start: usize, end: usize, rc: &Arc<ResolvedChar>) {
         let before = self.clusters.len();
-        self.shape_with(text, start, rc, None, false);
+        self.shape_with(text, start, rc, None, false, ("", ""));
         let added: Vec<Cluster> = self.clusters.drain(before..).collect();
         let Some(first) = added.first() else {
             let si = self.style(rc, None, false);
@@ -1166,7 +1162,7 @@ impl Builder<'_> {
         self.shape_atomic(base, start, end, rc);
         let ci = self.clusters.len().checked_sub(1)?;
         let (bc, bg) = (self.clusters.len(), self.glyphs.len());
-        self.shape_with(ruby, 0, ruby_rc, None, false);
+        self.shape_with(ruby, 0, ruby_rc, None, false, ("", ""));
         let cl: Vec<Cluster> = self.clusters.drain(bc..).collect();
         let ruby_w: f32 = cl.iter().map(|c| c.adv).sum();
         let base_w = self.clusters.get(ci).map_or(0.0, |c| c.adv);
@@ -1251,16 +1247,7 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
     let resolve = |c: &CharProps| -> Arc<ResolvedChar> { Arc::new(doc.styles.resolve_char_in(para_style, table_chr, c)) };
     let levels = bidi_levels(&p.text, rp.bidi);
     let mut b =
-        Builder {
-            env,
-            styles: Vec::new(),
-            style_index: Default::default(),
-            glyphs: Vec::new(),
-            clusters: Vec::new(),
-            levels,
-            shown: Vec::new(),
-            around: (String::new(), String::new()),
-        };
+        Builder { env, styles: Vec::new(), style_index: Default::default(), glyphs: Vec::new(), clusters: Vec::new(), levels, shown: Vec::new() };
     let mark_rc = resolve(&p.mark);
     let mark_style = b.style(&mark_rc, None, false);
     let mut has_page_fields = false;
@@ -1341,8 +1328,8 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
         let shown_start = shown_at;
         shown_at = shown_at.saturating_add(text.len());
         let (around_before, around_after) = match &shown_text {
-            Some(s) => (s.get(shown_floor.min(shown_start)..shown_start).unwrap_or("").to_owned(), s.get(shown_at..).unwrap_or("").to_owned()),
-            None => (String::new(), String::new()),
+            Some(s) => (s.get(shown_floor.min(shown_start)..shown_start).unwrap_or(""), s.get(shown_at..).unwrap_or("")),
+            None => ("", ""),
         };
         let mut seg = 0;
         if range.start == 0
@@ -1371,7 +1358,7 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
         }
         // The first piece continues what came before the run; after a drop cap or a break nothing
         // joins (that letter is drawn apart, a break is no letter). The same at the end.
-        let mut before: &str = if seg == 0 { &around_before } else { "" };
+        let mut before: &str = if seg == 0 { around_before } else { "" };
         for (i, c) in text.char_indices() {
             if i < seg {
                 continue;
@@ -1501,7 +1488,7 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
             }
         }
         if let Some(s) = text.get(seg..) {
-            b.shape_around(s, range.start + seg, &rc, before, &around_after);
+            b.shape_around(s, range.start + seg, &rc, before, around_after);
         }
     }
     if rp.snap_to_grid {
@@ -1573,7 +1560,7 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
         // The label's own levels stand in for the paragraph's while it is shaped (`para_text`), so
         // the runs they report as right to left are shaped so, brackets mirrored.
         let saved = (!lv.is_empty()).then(|| std::mem::replace(&mut b.levels, lv.clone()));
-        b.shape_with(text, 0, &rc, None, saved.is_some());
+        b.shape_with(text, 0, &rc, None, saved.is_some(), ("", ""));
         if let Some(levels) = saved {
             b.levels = levels;
         }

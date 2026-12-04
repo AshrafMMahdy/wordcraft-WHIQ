@@ -432,11 +432,13 @@ pub(crate) struct Change {
     pub(crate) kind: &'static str,
     pub(crate) rev: Option<u32>,
     pub(crate) props: Vec<Value>,
+    /// For a style definition's change: the style's id (WHIQ item 30: resolved on its own by id).
+    pub(crate) style: Option<String>,
 }
 
 impl Change {
     fn format(a: Pos, b: Pos, rev: u32, props: Vec<Value>) -> Change {
-        Change { a, b, kind: "format", rev: Some(rev), props }
+        Change { a, b, kind: "format", rev: Some(rev), props, style: None }
     }
 }
 
@@ -450,7 +452,7 @@ fn mark_change(s: &Session, story: StoryRef, path: &wordcraft_doc::Path) -> Opti
     }
     let a = Pos { story, path: path.clone(), off: p.len() };
     let b = if super::has_next_para(s, story, path) { Pos { story, path: path.with_last(path.last().saturating_add(1)), off: 0 } } else { a.clone() };
-    Some(Change { a, b, kind, rev: p.mark.ins.or(p.mark.del), props: Vec::new() })
+    Some(Change { a, b, kind, rev: p.mark.ins.or(p.mark.del), props: Vec::new(), style: None })
 }
 
 /// The kind of an insertion / deletion change: `insert`, `delete`, or for one end of a move
@@ -509,6 +511,12 @@ fn resolve_all(s: &mut Session, accept: bool) -> CmdResult {
 }
 
 pub(crate) fn resolve_sel(s: &mut Session, accept: bool) -> CmdResult {
+    resolve_sel_with(s, accept, true)
+}
+
+/// [`resolve_sel`]; `styles`: whether a selection at the start of the document also takes the style definitions' changes
+/// (as Word's Accept does there). Resolving one change by its id does not (WHIQ item 30): the styles are changes of their own.
+pub(crate) fn resolve_sel_with(s: &mut Session, accept: bool, styles: bool) -> CmdResult {
     let (a, b) = s.sel.ordered();
     // A caret right before a tracked paragraph mark (and no tracked text around it): that mark.
     let mut caret_mark = None;
@@ -569,7 +577,7 @@ pub(crate) fn resolve_sel(s: &mut Session, accept: bool) -> CmdResult {
                 (a.clone(), a)
             }
             None => {
-                if resolve_styles_sel(s, &a, accept)? {
+                if styles && resolve_styles_sel(s, &a, accept)? {
                     return sel_result(s);
                 }
                 if resolve_cell(s, a.story, &a.path, accept)? {
@@ -596,7 +604,9 @@ pub(crate) fn resolve_sel(s: &mut Session, accept: bool) -> CmdResult {
         }
     }
     super::moves::resolve(s, &moves, accept)?;
-    resolve_styles_sel(s, &a, accept)?;
+    if styles {
+        resolve_styles_sel(s, &a, accept)?;
+    }
     s.sel = Selection::caret(a);
     s.clamp_selection();
     sel_result(s)
@@ -609,7 +619,7 @@ pub(crate) fn changes(s: &Session) -> Vec<Change> {
     let start = s.doc.start_of(StoryRef::Body);
     for st in &s.doc.styles.styles {
         if let Some(ch) = &st.fmt_change {
-            out.push(Change::format(start.clone(), start.clone(), ch.rev, fmt_revisions::style_diff(st)));
+            out.push(Change { style: Some(st.id.clone()), ..Change::format(start.clone(), start.clone(), ch.rev, fmt_revisions::style_diff(st)) });
         }
     }
     for path in s.doc.para_paths(StoryRef::Body) {
@@ -636,7 +646,7 @@ pub(crate) fn changes(s: &Session) -> Vec<Change> {
         for (r, c) in p.run_ranges() {
             let kind = run_kind(&s.doc, c.ins, c.del);
             if !kind.is_empty() {
-                out.push(Change { a: mk(&path, r.start), b: mk(&path, r.end), kind, rev: c.ins.or(c.del), props: Vec::new() });
+                out.push(Change { a: mk(&path, r.start), b: mk(&path, r.end), kind, rev: c.ins.or(c.del), props: Vec::new(), style: None });
             }
             let Some(ch) = &c.fmt_change else { continue };
             let props = fmt_revisions::char_diff(c);

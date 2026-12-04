@@ -821,6 +821,8 @@ struct Entry {
     text: String,
     a: Pos,
     b: Pos,
+    /// A style definition's change: the style (its id), resolved on its own.
+    style: Option<String>,
 }
 
 /// Every tracked change in the body, with ids made of what the change is (kind, author, date,
@@ -833,7 +835,7 @@ fn entries(s: &Session) -> Vec<Entry> {
         let author = rev.map(|r| r.author.clone()).unwrap_or_default();
         let date = rev.map(|r| r.date.clone()).unwrap_or_default();
         let text = range_text(s, &c.a, &c.b);
-        let key = format!("{}|{author}|{date}|{text}|{}", c.kind, Value::Array(c.props.clone()));
+        let key = format!("{}|{author}|{date}|{text}|{}|{}", c.kind, Value::Array(c.props.clone()), c.style.as_deref().unwrap_or(""));
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         for byte in key.bytes() {
             h ^= u64::from(byte);
@@ -843,7 +845,7 @@ fn entries(s: &Session) -> Vec<Entry> {
         let n = seen.entry(base.clone()).or_insert(0);
         *n += 1;
         let id = if *n == 1 { base } else { format!("{base}-{n}") };
-        out.push(Entry { id, kind: c.kind, rev: c.rev, author, date, text, a: c.a, b: c.b });
+        out.push(Entry { id, kind: c.kind, rev: c.rev, author, date, text, a: c.a, b: c.b, style: c.style });
     }
     out
 }
@@ -912,11 +914,16 @@ fn report(s: &mut Session, v: &Value) -> CmdResult {
             continue;
         }
         *counts.entry(e.kind).or_default() += 1;
-        list.push(json!({
+        let mut item = json!({
             "id": e.id, "kind": e.kind, "author": e.author, "date": e.date, "text": e.text,
             "paragraph": paragraph_index(s, &e.a.path), "location": {"start": loc(&e.a), "end": loc(&e.b)},
             "context": context(s, &e.a, &e.b),
-        }));
+        });
+        // A style definition's change: which style (it has no text or place of its own)
+        if let Some(st) = e.style.as_deref().and_then(|id| s.doc.styles.styles.iter().find(|x| x.id == id)) {
+            item["style"] = json!(if st.name.is_empty() { &st.id } else { &st.name });
+        }
+        list.push(item);
     }
     let comments: Vec<Value> = super::review::comment_list(s)
         .into_iter()
@@ -955,8 +962,14 @@ fn resolve(s: &mut Session, v: &Value) -> CmdResult {
         let list = entries(s);
         let Some(e) = list.iter().rev().find(|e| wanted(e) && !tried.contains(&e.id)) else { break };
         tried.insert(e.id.clone());
-        s.sel = Selection { anchor: e.a.clone(), focus: e.b.clone() };
-        super::review::resolve_sel(s, accept)?;
+        if let Some(id) = &e.style {
+            if let Some(st) = s.doc.styles.styles.iter_mut().find(|x| &x.id == id) {
+                super::fmt_revisions::resolve_style(st, accept);
+            }
+        } else {
+            s.sel = Selection { anchor: e.a.clone(), focus: e.b.clone() };
+            super::review::resolve_sel_with(s, accept, false)?;
+        }
         done.push(e.id.clone());
     }
     let not_found: Vec<&String> = ids.iter().filter(|i| !done.iter().any(|d| d.eq_ignore_ascii_case(i))).collect();
@@ -1089,6 +1102,34 @@ mod tests {
         assert_eq!(rep["changes"].as_array().unwrap().len(), 2, "the second operation's changes are still there: {rep}");
         s.run("review.resolve", &json!({"accept": false, "author": "reviewer"})).unwrap();
         assert_eq!(s.doc.plain_text(StoryRef::Body), "Alpha BETA gamma.\nDelta epsilon.");
+    }
+
+    #[test]
+    fn a_change_at_the_start_and_a_style_change_are_resolved_each_on_its_own() {
+        // WHIQ item 30: accepting the first paragraph's change by its id accepted every style
+        // definition's change too (they sit at the start of the document).
+        let mut s = session("Alpha beta.\nGamma.");
+        s.run("review.edit", &json!({"ops": [{"op": "replace", "anchor": "Alpha", "with": "ALPHA"}]})).unwrap();
+        s.doc.revisions.push(wordcraft_doc::Revision { kind: wordcraft_doc::RevisionKind::Format, author: "Styler".into(), ..Default::default() });
+        let rev = (s.doc.revisions.len() - 1) as u32;
+        let st = s.doc.styles.styles.iter_mut().find(|x| x.id == "Heading1").unwrap();
+        let mut old = st.clone();
+        old.para.align = Some(wordcraft_doc::props::Align::Center);
+        st.fmt_change = wordcraft_doc::props::PropChange::boxed(rev, old);
+        let rep = s.run("review.changeReport", &json!({})).unwrap();
+        let list = rep["changes"].as_array().unwrap();
+        let style = list.iter().find(|c| c["author"] == "Styler").unwrap();
+        let name = s.doc.styles.styles.iter().find(|x| x.id == "Heading1").map(|x| x.name.clone()).unwrap();
+        assert_eq!(style["style"], json!(name), "the style is named: {style}");
+        let text: Vec<String> = list.iter().filter(|c| c["author"] != "Styler").map(|c| c["id"].as_str().unwrap().to_string()).collect();
+        s.run("review.resolve", &json!({"accept": true, "ids": text})).unwrap();
+        assert!(s.doc.styles.styles.iter().any(|x| x.fmt_change.is_some()), "the style's change is still there");
+        let rep = s.run("review.changeReport", &json!({})).unwrap();
+        assert_eq!(rep["changes"].as_array().unwrap().len(), 1, "{rep}");
+        s.run("review.resolve", &json!({"accept": false, "ids": [style["id"].clone()]})).unwrap();
+        let st = s.doc.styles.styles.iter().find(|x| x.id == "Heading1").unwrap();
+        assert!(st.fmt_change.is_none() && st.para.align == Some(wordcraft_doc::props::Align::Center), "rejected: back as it was");
+        assert_eq!(s.doc.plain_text(StoryRef::Body), "ALPHA beta.\nGamma.");
     }
 
     #[test]

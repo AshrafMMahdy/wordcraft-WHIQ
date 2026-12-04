@@ -847,19 +847,30 @@ impl Reader<'_> {
                     // A Word signature line stays signable (upstream).
                     self.emit_obj(sc, pb, o, props);
                 } else {
-                    // Every VML shape in it, and a `v:group`'s members (upstream #1662); one the
-                    // reader can't show is kept as it is, as a drawing is (WHIQ item 30: an old
-                    // shape was lost on save).
+                    // Every VML shape in it, and a `v:group`'s members (upstream #1662). When any of
+                    // them can't be shown, the whole picture is kept as it was written, as a drawing
+                    // is (WHIQ item 30: an old shape, or the part of a picture the reader skipped,
+                    // was lost on save); a header's watermark is the document's, written again from it.
+                    // Anything in it but VML (an ActiveX `w:control`, a `w:movie`) is not read: kept too.
+                    // (The flag is this picture's: a picture inside one of its text boxes keeps its own.)
+                    let outer = std::mem::replace(&mut self.vml_skipped, k.els().any(|e| !e.name.starts_with("v:")));
+                    let had_watermark = self.doc.settings.watermark.is_some();
                     let shapes = self.read_vml_all(sc, k, rels);
-                    // (a header's watermark is the document's, written again from it: not kept twice)
-                    let watermark = sc.in_hf && k.els().any(|e| e.name.starts_with("v:") && vml_watermark(e).is_some());
-                    if shapes.is_empty() && !watermark {
+                    let skipped = std::mem::replace(&mut self.vml_skipped, outer);
+                    let watermark_only =
+                        shapes.is_empty() && !skipped && sc.in_hf && k.els().any(|e| e.name.starts_with("v:") && vml_watermark(e).is_some());
+                    if (skipped || shapes.is_empty()) && !watermark_only {
+                        // kept whole: a watermark in it is not also taken as the document's
+                        if !had_watermark {
+                            self.doc.settings.watermark = None;
+                        }
                         if let Some(o) = self.opaque(k, rels, "docx", true) {
                             pb.push_obj(o, props);
                         }
-                    }
-                    for o in shapes {
-                        self.emit_obj(sc, pb, o, props);
+                    } else {
+                        for o in shapes {
+                            self.emit_obj(sc, pb, o, props);
+                        }
                     }
                 }
             }
@@ -1605,17 +1616,23 @@ impl Reader<'_> {
         let mut out = Vec::new();
         for e in pict.els().filter(|e| e.name.starts_with("v:") && e.local() != "shapetype") {
             if out.len() >= wordcraft_doc::para::MAX_GROUP_CHILDREN {
+                self.vml_skipped = true;
                 break;
             }
             if sc.in_hf
                 && let Some(wm) = vml_watermark(e)
+                && self.doc.settings.watermark.as_ref().is_none_or(|w| *w == wm)
             {
                 // The document's watermark (the first one found); drawn on every page, not as
-                // a shape, so it is not one of the objects this picture contributes.
+                // a shape, so it is not one of the objects this picture contributes. Another
+                // section's different watermark is not the document's: it is kept as written.
                 self.doc.settings.watermark.get_or_insert(wm);
                 continue;
             }
             let o = if e.local() == "group" { self.read_vml_group(sc, pict, e, rels) } else { self.read_vml_shape(sc, pict, e, rels, None) };
+            if o.is_none() {
+                self.vml_skipped = true;
+            }
             out.extend(o);
         }
         out
@@ -1624,7 +1641,11 @@ impl Reader<'_> {
     /// The first VML drawing in `pict`, for the places that show a single one: an OLE object's
     /// picture and a `mc:Fallback` preview.
     fn read_vml(&mut self, sc: &mut StoryCtx, pict: &El, rels: &Rels) -> Option<InlineObject> {
-        self.read_vml_all(sc, pict, rels).into_iter().next()
+        // (the skipped flag is the `w:pict`'s being read, if any: not this object's)
+        let outer = self.vml_skipped;
+        let first = self.read_vml_all(sc, pict, rels).into_iter().next();
+        self.vml_skipped = outer;
+        first
     }
 
     /// A `v:group`: its own box from its `style`, its members in the space `coordsize` and
@@ -1665,6 +1686,7 @@ impl Reader<'_> {
         let fit = |v: f32, lo: f32| wordcraft_geom::finite(v).clamp(lo, max);
         for e in g.els() {
             if out.len() >= wordcraft_doc::para::MAX_GROUP_CHILDREN {
+                self.vml_skipped = true;
                 return;
             }
             if !e.name.starts_with("v:") || e.local() == "shapetype" {
@@ -1675,6 +1697,7 @@ impl Reader<'_> {
             let ((ox, oy), (ew, eh)) = ((num("left"), num("top")), (num("width"), num("height")));
             if e.local() == "group" {
                 if depth >= MAX_VML_GROUP_DEPTH {
+                    self.vml_skipped = true;
                     continue;
                 }
                 // Its members' space maps onto its own box.
@@ -1685,7 +1708,10 @@ impl Reader<'_> {
                 self.vml_group_members(sc, pict, e, rels, nt, depth + 1, out);
                 continue;
             }
-            let Some(mut obj) = self.read_vml_shape(sc, pict, e, rels, Some((sx, sy))) else { continue };
+            let Some(mut obj) = self.read_vml_shape(sc, pict, e, rels, Some((sx, sy))) else {
+                self.vml_skipped = true;
+                continue;
+            };
             // A member is placed by `x`/`y`, so a line's own offset comes off the member itself.
             let (dx, dy) = match obj.float_mut() {
                 Some(f) => {
@@ -2271,9 +2297,6 @@ fn vml_spt(shape: &El, shapetype: Option<&El>, type_id: Option<&str>) -> Option<
         .or_else(|| type_id?.strip_prefix("_x0000_t").and_then(num))
 }
 
-/// The value of property `key` in a VML `style` attribute (CSS declarations; the last one wins).
-/// The first `v:textbox` under `e` holding text, with its `w:txbxContent` (depth-first, bounded
-/// like `El::find`): in a group, a member's margins go with that member's text.
 /// A VML `coordsize="w,h"` or `coordorigin="x,y"` pair (ECMA-376 Part 4 §14.1.2): the member
 /// space of a group, in its own unitless coordinates.
 fn vml_coordpair(e: &El, name: &str) -> Option<(f32, f32)> {
@@ -2283,6 +2306,8 @@ fn vml_coordpair(e: &El, name: &str) -> Option<(f32, f32)> {
     Some((n(x)?, n(y)?))
 }
 
+/// The first `v:textbox` under `e` holding text, with its `w:txbxContent` (depth-first, bounded
+/// like `El::find`): in a group, a member's margins go with that member's text.
 fn vml_textbox(e: &El, depth: usize) -> Option<(&El, &El)> {
     if depth > crate::xml::MAX_DEPTH {
         return None;
@@ -2293,6 +2318,7 @@ fn vml_textbox(e: &El, depth: usize) -> Option<(&El, &El)> {
     })
 }
 
+/// The value of property `key` in a VML `style` attribute (CSS declarations; the last one wins).
 fn vml_style<'a>(style: &'a str, key: &str) -> Option<&'a str> {
     style.rsplit(';').filter_map(|d| d.split_once(':')).find(|(k, _)| k.trim().eq_ignore_ascii_case(key)).map(|(_, v)| v.trim())
 }

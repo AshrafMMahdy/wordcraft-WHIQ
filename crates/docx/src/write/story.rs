@@ -382,7 +382,7 @@ impl Writer<'_> {
                     if open_link.take().is_some() {
                         w.close("w:hyperlink");
                     }
-                    self.opaque_inline(w, o, rels);
+                    self.opaque_inline(w, o);
                     i += 1;
                     continue;
                 }
@@ -921,10 +921,15 @@ impl Writer<'_> {
                 self.rev_close(w, props);
             }
             // WHIQ: kept markup with relationships (and wrapper tags written out of place).
-            InlineObject::Opaque { .. } if self.opaque_inline(w, o, rels) => {}
+            InlineObject::Opaque { .. } if self.opaque_inline(w, o) => {}
+            InlineObject::Opaque { format, xml, refs, .. } if format == "docx" && !refs.is_empty() => {
+                if let Some(x) = self.opaque_markup(xml, refs, rels) {
+                    self.kept_run(w, &x, props);
+                }
+            }
             InlineObject::Opaque { format, xml, text, .. } => {
                 if format == "docx" && crate::xml::parse(xml.as_bytes()).is_ok() {
-                    w.raw(xml);
+                    self.kept_run(w, xml, props);
                 } else if !text.is_empty() {
                     self.rev_open(w, props);
                     w.open("w:r", &[]);
@@ -935,6 +940,25 @@ impl Writer<'_> {
                 }
             }
         }
+    }
+
+    /// Markup kept as it was written: a kept run (`w:r` around what the reader could not show, a legacy picture say) is written
+    /// with its run's formatting and inside the run's tracked insertion or deletion, as every other run is (WHIQ item 30: a
+    /// tracked picture was saved as an accepted one, its formatting gone). Anything else is written as it is.
+    fn kept_run(&mut self, w: &mut W, xml: &str, props: &CharProps) {
+        let open_end =
+            xml.find('>').map(|i| i + 1).filter(|&at| (xml.starts_with("<w:r>") || xml.starts_with("<w:r ")) && !xml[..at].ends_with("/>"));
+        let Some(at) = open_end else {
+            w.raw(xml);
+            return;
+        };
+        self.rev_open(w, props);
+        w.raw(&xml[..at]);
+        if !xml[at..].starts_with("<w:rPr") {
+            self.rpr(w, props);
+        }
+        w.raw(&xml[at..]);
+        self.rev_close(w, props);
     }
 
     fn field(&mut self, w: &mut W, instr: &str, result: &str, locked: bool, dirty: bool, form: &str, props: &CharProps) {

@@ -416,7 +416,19 @@ pub fn parse_strict(bytes: &[u8]) -> Result<El, DocxError> {
     parse_with(bytes, &[], true)
 }
 
+/// [`parse`], read as far as the markup is well formed (WHIQ item 30, owner: "a damaged Word file opens with a warning rather
+/// than being refused"): what follows the first syntax error (a bare `&`, a comment left open, a broken tag) is left out, as
+/// at a truncation. [`parse_strict`] says what the damage is.
+pub fn parse_partial(bytes: &[u8]) -> Result<El, DocxError> {
+    parse_mode(bytes, &[], false, true)
+}
+
 fn parse_with(bytes: &[u8], extra: &[(&'static str, &str)], strict: bool) -> Result<El, DocxError> {
+    parse_mode(bytes, extra, strict, false)
+}
+
+/// `strict`: an element left open is an error; `partial`: a syntax error ends the read (see [`parse_partial`]).
+fn parse_mode(bytes: &[u8], extra: &[(&'static str, &str)], strict: bool, partial: bool) -> Result<El, DocxError> {
     // UTF-16 (with a BOM) is transcoded to UTF-8; a UTF-8 BOM is stripped.
     let transcoded = utf16_to_utf8(bytes);
     let bytes = match &transcoded {
@@ -437,7 +449,12 @@ fn parse_with(bytes: &[u8], extra: &[(&'static str, &str)], strict: bool) -> Res
     let mut buf = Vec::new();
     loop {
         buf.clear();
-        let (res, ev) = r.read_resolved_event_into(&mut buf).map_err(|e| DocxError::Xml(e.to_string()))?;
+        let (res, ev) = match r.read_resolved_event_into(&mut buf) {
+            Ok(x) => x,
+            // a partial read stops at the damage, once the root has opened
+            Err(_) if partial && !stack.is_empty() => break,
+            Err(e) => return Err(DocxError::Xml(e.to_string())),
+        };
         let el_prefix = match &res {
             ResolveResult::Bound(ns) => Some(match prefix_for(ns.as_ref(), extra) {
                 "?" => std::borrow::Cow::Owned(unknown_prefix(ns.as_ref())),

@@ -651,3 +651,13 @@ desktop app only, as before.
   shape written back as DrawingML is not listed as lost (every `w:pict` that went matched by a `w:drawing` that came: said as benign).
 - Release: the fonts come from this fork's `craft-fonts` branch (storytold/craft-fonts 4391305, tree 93881ff, checked at build).
 - Tests: docx fixtures (VML, watermark), `a_legacy_vml_shape_written_as_drawingml_is_not_a_loss`, the joining tests, automation_roots.
+- Blind review fixes: a `w:pict` with any shape or group member the reader cannot show (a polyline, WordArt, a member past the group
+  depth or count) is kept whole as written, not drawn in part; only the document's watermark is taken from a header (another
+  section's different one is kept); the round-trip check counts as rewritten only what the reader maps from VML (shapes' size,
+  colours, image, text box, arrows, wrap: `vml_mapped`), so a shadow, a crop, a gradient or a fill's transparency is still a loss;
+  shape types are not compared element by element and `o:spid` (Word assigns it again) is noise; a kept run keeps its `w:rPr` and its
+  `w:ins`/`w:del`; resolving changes by id no longer resolves the style definitions' changes with the first paragraph's (a style's
+  change resolves by its own id, and the report names the style); a syntax error (a bare `&`, a comment left open) opens what comes
+  before it instead of being refused as a missing file, and damage before the text starts is refused as damage; the round-trip check
+  says a part it could not compare (`not_compared`); `open` reads the file once and joins its next steps; the joining port borrows the
+  shown text instead of copying it per run.

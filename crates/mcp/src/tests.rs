@@ -504,6 +504,31 @@ fn seventeen_tools_and_what_each_answer_says() {
     let v = tool(&mut s, "open", json!({"path": odd.to_str().unwrap()}));
     assert!(v["would_drop"].to_string().contains("customXml/item9.xml"), "{v}");
     assert!(v["next_step"].as_str().unwrap().contains("would_drop"), "{v}");
+    // (WHIQ item 30) a bare `&` opens what comes before it, says so once in next_step with what a save drops; damage before the
+    // text begins is refused as a damaged file, not as a missing one
+    let damaged = |name: &str, xml: &str| {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        z.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut z, xml.as_bytes()).unwrap();
+        let p = dir.join(name);
+        std::fs::write(&p, z.finish().unwrap().into_inner()).unwrap();
+        p
+    };
+    let w = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+    let p = damaged(
+        "amp.docx",
+        &format!("<w:document {w}><w:body><w:p><w:r><w:t>Alpha</w:t></w:r></w:p><w:p><w:r><w:t>Smith & Sons</w:t></w:r></w:p></w:body></w:document>"),
+    );
+    let v = tool(&mut s, "open", json!({"path": p.to_str().unwrap()}));
+    assert!(v["damaged"].as_str().unwrap().contains("the text before the damage opened"), "{v}");
+    assert!(v["would_drop"].to_string().contains("word/document.xml not compared"), "{v}");
+    let step = v["next_step"].as_str().unwrap();
+    assert!(step.contains("damaged") && step.contains("would_drop"), "one next step says both: {v}");
+    let p = damaged("broken.docx", &format!("& <w:document {w}><w:body/></w:document>"));
+    let r = call(&mut s, 18, "tools/call", json!({"name": "open", "arguments": {"path": p.to_str().unwrap()}}));
+    let e = &r["result"]["structuredContent"];
+    assert!(r["result"]["isError"] == true && e["error"]["code"] != "not_found", "{r}");
+    assert!(e.to_string().contains("damaged"), "{r}");
     let notes = dir.join("notes.docx");
     std::fs::write(&notes, "plain text named .docx").unwrap();
     let r = call(&mut s, 19, "tools/call", json!({"name": "open", "arguments": {"path": notes.to_str().unwrap()}}));

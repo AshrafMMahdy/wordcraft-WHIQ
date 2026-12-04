@@ -94,16 +94,39 @@ fn what_a_save_writes_otherwise_is_not_a_loss() {
 
 /// WHIQ item 30: a legacy VML shape (`w:pict`) is written back as DrawingML; its VML elements and attributes are rewritten, not
 /// lost, and the check says so instead of listing them.
-#[test]
-fn a_legacy_vml_shape_written_as_drawingml_is_not_a_loss() {
+fn vml_check(pict: &str) -> roundtrip::Report {
     let v = r#"xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office""#;
     let body = format!(
-        r##"<w:document {W} {v}><w:body><w:p><w:r><w:t>Old box:</w:t></w:r><w:r><w:pict><v:rect id="r1" style="width:50pt;height:20pt" fillcolor="#336699" strokecolor="black"/></w:pict></w:r></w:p><w:sectPr/></w:body></w:document>"##
+        r##"<w:document {W} {v}><w:body><w:p><w:r><w:t>Old box:</w:t></w:r><w:r><w:pict>{pict}</w:pict></w:r></w:p><w:sectPr/></w:body></w:document>"##
     );
     let ct = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
-    let bytes = zip(&[("[Content_Types].xml", ct.to_string()), ("_rels/.rels", rels(&[("officeDocument", "word/document.xml")])), ("word/document.xml", body)]);
-    let (report, _) = roundtrip::check(&bytes, "box.docx").unwrap();
+    let bytes = zip(&[
+        ("[Content_Types].xml", ct.to_string()),
+        ("_rels/.rels", rels(&[("officeDocument", "word/document.xml")])),
+        ("word/document.xml", body),
+    ]);
+    roundtrip::check(&bytes, "box.docx").unwrap().0
+}
+
+#[test]
+fn a_legacy_vml_shape_written_as_drawingml_is_not_a_loss() {
+    let report = vml_check(
+        r##"<v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe"><v:stroke joinstyle="miter"/><v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype><v:rect id="r1" o:spid="_x0000_s1026" style="width:50pt;height:20pt" fillcolor="#336699" strokecolor="black"/>"##,
+    );
     let summary = report.summary();
-    assert!(!summary.iter().any(|l| l.contains("v:rect") || l.contains("w:pict")), "{summary:?}");
-    assert!(report.stories.iter().flat_map(|s| &s.benign).any(|b| b.contains("1 legacy VML picture(s) written as DrawingML")), "{:?}", report.stories);
+    assert!(!summary.iter().any(|l| l.contains("v:") || l.contains("o:") || l.contains("w:pict")), "{summary:?}");
+    assert!(
+        report.stories.iter().flat_map(|s| &s.benign).any(|b| b.contains("1 legacy VML picture(s) written as DrawingML")),
+        "{:?}",
+        report.stories
+    );
+}
+
+#[test]
+fn what_drawingml_does_not_take_from_a_vml_shape_is_still_a_loss() {
+    // A shadow and a half-transparent fill: the rectangle is drawn, these are not (WHIQ item 30).
+    let report = vml_check(r##"<v:rect style="width:50pt;height:20pt" fillcolor="#336699"><v:fill opacity=".5"/><v:shadow on="t"/></v:rect>"##);
+    let lost: Vec<&str> = report.stories.iter().flat_map(|s| s.losses.iter().chain(&s.attr_losses)).map(|(k, ..)| k.as_str()).collect();
+    assert!(lost.contains(&"v:shadow") && lost.contains(&"v:fill@opacity") && lost.contains(&"v:shadow@on"), "{lost:?}");
+    assert!(!lost.iter().any(|k| k.starts_with("v:rect") || *k == "w:pict"), "{lost:?}");
 }

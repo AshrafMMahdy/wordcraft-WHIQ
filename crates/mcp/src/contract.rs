@@ -449,6 +449,14 @@ pub fn classify(msg: &str, tool: &str, args: &Value, commands: &[String]) -> Too
     if lower.contains("no space left") || lower.contains("os error 28") || lower.contains("os error 112") || lower.contains("disk full") {
         return ToolError::new(code::DISK_FULL, msg, "free space on the disk and save again; the document is still open");
     }
+    // (WHIQ item 30) a file whose markup is broken before anything of it reads (the parser's "`;` not found" is no missing file)
+    if lower.contains("malformed xml") && !path.is_empty() {
+        return ToolError::new(
+            code::FAILED,
+            msg,
+            "the file is damaged (its markup is not well formed) and could not be read: tell the user, and ask for an intact copy (Word can repair some damaged files)",
+        );
+    }
     if lower.contains("no such file") || lower.contains("os error 2") || lower.contains("not found") || lower.contains("cannot find") {
         let near = nearby_files(path);
         let next =
