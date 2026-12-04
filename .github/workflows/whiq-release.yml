@@ -35,8 +35,11 @@ concurrency:
 env:
   APP: wordcraft
   # The craft-fonts commit every craft fork pins (Latin presentation fonts, Noto Sans Arabic,
-  # Japanese and Chinese): WHIQ-CHANGES.md, "Parity pass".
+  # Japanese and Chinese): WHIQ-CHANGES.md, "Parity pass". The fonts come from this fork's own
+  # `craft-fonts` branch, which holds that commit's tree byte for byte (WHIQ item 30: a build depends
+  # on no other repository); the build checks the tree.
   CRAFT_FONTS_REF: 43913056ce82a3fdad0ef69f6b88d1dc922a8104
+  CRAFT_FONTS_TREE: 93881ff18a529640eff62e771ba85d1f805376ec
   CRAFT_FONTS_REQUIRED: "1"
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
@@ -84,12 +87,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.ref }}
-      - name: Check out craft-fonts at the pin
+      - name: Check out craft-fonts (this fork's craft-fonts branch)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: storytold/craft-fonts
-          ref: ${{ env.CRAFT_FONTS_REF }}
+          ref: craft-fonts
           path: craft-fonts
+      - name: craft-fonts is the pinned tree
+        shell: bash
+        run: test "$(git -C craft-fonts rev-parse 'HEAD^{tree}')" = "$CRAFT_FONTS_TREE"
       - name: musl toolchain (Linux)
         if: runner.os == 'Linux'
         run: |

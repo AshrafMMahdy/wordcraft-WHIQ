@@ -851,7 +851,9 @@ impl Reader<'_> {
                     // reader can't show is kept as it is, as a drawing is (WHIQ item 30: an old
                     // shape was lost on save).
                     let shapes = self.read_vml_all(sc, k, rels);
-                    if shapes.is_empty() {
+                    // (a header's watermark is the document's, written again from it: not kept twice)
+                    let watermark = sc.in_hf && k.els().any(|e| e.name.starts_with("v:") && vml_watermark(e).is_some());
+                    if shapes.is_empty() && !watermark {
                         if let Some(o) = self.opaque(k, rels, "docx", true) {
                             pb.push_obj(o, props);
                         }

@@ -690,7 +690,7 @@ fn story_diff(part: &str, a: &Node, b: &Node) -> StoryDiff {
     let (mut aa, mut ab) = (BTreeMap::new(), BTreeMap::new());
     attr_inventory(&na, &mut aa);
     attr_inventory(&nb, &mut ab);
-    let attr_losses = aa
+    let attr_losses: Vec<(String, usize, usize)> = aa
         .iter()
         .filter_map(|(k, n)| {
             let m = ab.get(k).copied().unwrap_or(0);
@@ -725,6 +725,18 @@ fn story_diff(part: &str, a: &Node, b: &Node) -> StoryDiff {
             true
         })
         .collect();
+    // (WHIQ item 30) a legacy VML picture or shape (`w:pict`) is written back as DrawingML (`w:drawing`): when every `w:pict` that
+    // went is matched by a `w:drawing` that came, its VML elements and attributes were rewritten, not lost
+    let count = |m: &BTreeMap<String, usize>, k: &str| m.get(k).copied().unwrap_or(0);
+    let picts_gone = count(&ia, "w:pict").saturating_sub(count(&ib, "w:pict"));
+    let drawings_new = count(&ib, "w:drawing").saturating_sub(count(&ia, "w:drawing"));
+    let vml = |k: &str| k.starts_with("v:") || k.starts_with("o:") || k == "w:pict" || k.starts_with("w:pict@");
+    let (losses, attr_losses): (Vec<(String, usize, usize)>, Vec<(String, usize, usize)>) = if picts_gone > 0 && drawings_new >= picts_gone {
+        benign.push(format!("{picts_gone} legacy VML picture(s) written as DrawingML"));
+        (losses.into_iter().filter(|(k, ..)| !vml(k)).collect(), attr_losses.into_iter().filter(|(k, ..): &(String, usize, usize)| !vml(k)).collect())
+    } else {
+        (losses, attr_losses)
+    };
     StoryDiff {
         part: part.to_string(),
         losses,

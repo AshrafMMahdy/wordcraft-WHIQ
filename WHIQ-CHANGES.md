@@ -634,3 +634,20 @@ desktop app only, as before.
 - `open` names every Word type it opens: .docx, the macro-enabled .docm, the templates .dotx and .dotm, and Word 97-2003 .doc (it
   named .docx and .doc only, though .docm, .dotx and .dotm opened and saved, so an agent could take a .docm for a file it cannot
   edit). The platform now sends each of these to WordCraft to read and preview.
+
+## Item 30: upstream fixes taken, and faults of ours fixed (2026-12-04)
+
+- Upstream picks: a malformed main part is reported (8a3d7bc7); an automation save checks the directory entry it replaces, not only a
+  link's target (75ea3e24, its test moved to this fork's tool names); Arabic letter numbering (b032cfa3); brackets of right-to-left list
+  labels (17b3119e, onto this fork's shaper); mixed-direction runs saved with their direction (36a58266); every VML shape and a group's
+  members (25439af8), signature lines (2e9a78c7); equations at paragraph level (e6b03a2c); tracked style changes w:stylePrChange (ef097cb0).
+- Arabic letters join across a change of formatting or a tracked insertion (upstream #4093, ported by hand onto this fork's shaper:
+  `ShapeContext`, `shape_in`, `joins_cursively`, the layout's `shape_around`).
+- A damaged main part opens with what comes before the damage, and `open` says so (`damaged`, a next step to tell the user and keep the
+  original) — the owner's answer: warn, not refuse.
+- A VML picture the reader cannot show is kept as it was written (it was lost on save), except a header's watermark, which the document
+  writes again from its own setting (not kept twice); the hostile-shape test now expects the picture kept, never drawn.
+- The round-trip check (`open`'s `would_drop`): tracked changes in styles.xml and numbering.xml are compared; a legacy VML picture or
+  shape written back as DrawingML is not listed as lost (every `w:pict` that went matched by a `w:drawing` that came: said as benign).
+- Release: the fonts come from this fork's `craft-fonts` branch (storytold/craft-fonts 4391305, tree 93881ff, checked at build).
+- Tests: docx fixtures (VML, watermark), `a_legacy_vml_shape_written_as_drawingml_is_not_a_loss`, the joining tests, automation_roots.

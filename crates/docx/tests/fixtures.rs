@@ -2055,7 +2055,8 @@ fn vml_preset_shapes_are_drawn() {
     assert_eq!(shape(22), None);
 }
 
-/// #1377: hostile shape type numbers and references are skipped, never a panic.
+/// #1377: hostile shape type numbers and references are never a panic and never drawn; the
+/// picture is kept as it was written (WHIQ item 30: a VML picture the reader can't show is kept).
 #[test]
 fn vml_preset_hostile_types_never_panic() {
     let shapes = [
@@ -2071,7 +2072,7 @@ fn vml_preset_hostile_types_never_panic() {
     let body: String = shapes.iter().map(|s| format!("<w:p><w:r><w:pict>{s}</w:pict></w:r></w:p>")).collect();
     let d = read_body(&body);
     for (i, p) in paras(&d).iter().enumerate().take(7) {
-        assert!(p.objects.is_empty(), "shape {i}: {:?}", p.objects);
+        assert!(matches!(p.objects.as_slice(), [InlineObject::Opaque { format, .. }] if format == "docx"), "shape {i}: {:?}", p.objects);
     }
     match paras(&d)[7].objects.first() {
         Some(InlineObject::Shape { kind: ShapeKind::Arrow, w, h, stroke_width, .. }) => {
