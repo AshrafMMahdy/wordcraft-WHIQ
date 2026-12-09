@@ -673,3 +673,6 @@ desktop app only, as before.
   `whiq_markdown.rs` to `whiq_theme.rs`. The contract tests that made documents with it make them with `new` / `open` and the
   commands; `markdown_imports_the_platforms_document_shapes_with_a_theme` and `blocks_import_user_text_verbatim` went with the
   tool; `a_theme_restyles_the_open_document` keeps the theme's test. Tool list: `tests::sixteen_tools_and_what_each_answer_says`.
+- **Typing after a new table of contents goes on after it** (fault found 2026-12-09 writing a report the Word way): Insert ▸ Table of
+  Contents left the insertion point at the table's start, so the next words typed went in front of the contents. As in Word, the
+  insertion point now goes on in the paragraph after the table. Test: `tests::typing_after_a_new_table_of_contents_goes_after_it`.

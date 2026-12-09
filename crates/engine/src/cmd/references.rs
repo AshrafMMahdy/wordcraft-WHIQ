@@ -454,6 +454,13 @@ fn insert_toc(s: &mut Session, v: &Value) -> CmdResult {
     s.doc.insert_block(StoryRef::Body, &Path::top(i), Block::Para(head))?;
     let leader = leader(p::str(v, "tabLeader").unwrap_or("dot"));
     regenerate_toc(s, Some(leader))?;
+    // WHIQ (item 63, 2026-12-09): as in Word, the insertion point goes on after the table, in the paragraph that held it (it was
+    // left at the table's start, so the next words typed went in front of the contents).
+    if let Some((_, end)) = toc_range(s)
+        && s.doc.para(StoryRef::Body, &Path::top(end + 1)).is_some()
+    {
+        s.sel = Selection::caret(Pos { story: StoryRef::Body, path: Path::top(end + 1), off: 0 });
+    }
     s.clamp_selection();
     sel_result(s)
 }

@@ -2353,6 +2353,20 @@ fn toc_and_fields() {
     assert_eq!(s.doc.plain_text(StoryRef::Body).matches("Summary\t").count(), 1, "one TOC entry after update");
 }
 
+/// WHIQ (item 63): as in Word, typing after Insert > Table of Contents goes on after the table, not in front of it.
+#[test]
+fn typing_after_a_new_table_of_contents_goes_after_it() {
+    let mut s = Session::new(crate::sample::report());
+    run(&mut s, "caret.docStart", json!({}));
+    run(&mut s, "text.newParagraph", json!({}));
+    run(&mut s, "caret.docStart", json!({}));
+    run(&mut s, "references.toc", json!({}));
+    run(&mut s, "text.insert", json!({"text": "After the contents"}));
+    let t = text(&s);
+    let (toc, typed) = (t.find("Contents").unwrap(), t.find("After the contents").unwrap());
+    assert!(typed > toc && typed > t.find("Summary\t").unwrap(), "{t}");
+}
+
 #[test]
 fn toc_refresh_after_save_and_reopen() {
     for extension in ["docx", "json"] {
