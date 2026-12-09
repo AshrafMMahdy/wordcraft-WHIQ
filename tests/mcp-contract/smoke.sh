@@ -14,6 +14,7 @@ bin="$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")"   # the server is exec
 work="$(mktemp -d "${TMPDIR:-/tmp}/whiq-smoke.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 fail=0
+printf '# One\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n> A quote.\n' > "$work/smoke.md"
 coproc MCP { cd "$work" && exec "$bin" mcp --automation-read-root "$work" --automation-write-root "$work" --author "Smoke Agent" 2>"$work/stderr.log"; }
 id=0
 # send METHOD PARAMS-JSON -> prints the reply line
@@ -54,7 +55,10 @@ check review_edit '{"caller":"Smoke Reviewer","ops":[{"op":"replace","anchor":"S
 check list_changes '{}' '"author":"Smoke Reviewer"'
 check accept_changes '{"author":"Smoke Reviewer"}' '"resolved":\['
 check roundtrip_check '{"path":"report.docx"}' '"lossless":true'
-check import_markdown '{"markdown":"---\ntitle: Smoke\n---\n\n[TOC]\n\n# One\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n> [!NOTE]\n> Callout.\n\n\\pagebreak\n\n## Two\n"}' '"callouts":1'
+check open_document '{"path":"smoke.md"}' '"isError":false'
+check execute '{"command":"caret.docEnd"}' '"isError":false'
+check execute '{"command":"insert.pageBreak"}' '"isError":false'
+check type_text '{"text":"Two"}' '"isError":false'
 check render_page '{"pages":"1-2","dpi":36}' '"total_pages"'
 check save_document '{"path":"markdown.docx"}' '"saved":true'
 check server_status '{}' '"faces":[1-9][0-9]*,"families":\["'

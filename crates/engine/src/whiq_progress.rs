@@ -130,10 +130,6 @@ mod tests {
         assert!(e.to_string().starts_with("cancelled: stopped before operation 1 of 1"), "{e}");
         assert_eq!(s.doc.plain_text(wordcraft_doc::StoryRef::Body), before);
         assert!(s.doc.revisions.is_empty());
-        // A Markdown import.
-        let e = s.run("file.importMarkdown", &json!({"markdown": "# Title\n\nBody"})).unwrap_err();
-        assert!(e.to_string().starts_with("cancelled:"), "{e}");
-        assert_eq!(s.doc.plain_text(wordcraft_doc::StoryRef::Body), before);
         // A PDF export: no file.
         let dir = std::env::temp_dir().join(format!("wc-cancel-pdf-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);

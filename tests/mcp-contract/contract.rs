@@ -714,7 +714,6 @@ fn annotations_say_what_each_tool_does() {
     // `_meta["whiq/files"]`: the arguments naming files a call reads, and whether it opens the document.
     let files = |n: &str| tools.iter().find(|t| t["name"] == n).unwrap()["_meta"]["whiq/files"].clone();
     assert_eq!(files("open_document"), json!({"read": ["path"], "opens": true}));
-    assert_eq!(files("import_markdown"), json!({"read": ["path"], "opens": true}));
     assert_eq!(files("new_document"), json!({"read": [], "opens": true}));
     assert_eq!(files("roundtrip_check"), json!({"read": ["path"], "opens": false}));
     assert_eq!(files("compare_documents"), json!({"read": ["revised", "original"], "opens": false}));
@@ -878,99 +877,15 @@ fn review_edits_by_anchor_are_tracked_reported_and_resolvable() {
     assert!(!cmp["changes"].as_array().unwrap().is_empty(), "{cmp}");
 }
 
-/// Unzipped parts of a saved package, by name.
-fn parts(path: &std::path::Path) -> std::collections::BTreeMap<String, String> {
-    let mut z = zip::ZipArchive::new(std::io::Cursor::new(std::fs::read(path).unwrap())).unwrap();
-    let mut out = std::collections::BTreeMap::new();
-    for i in 0..z.len() {
-        let mut f = z.by_index(i).unwrap();
-        let mut b = Vec::new();
-        std::io::Read::read_to_end(&mut f, &mut b).unwrap();
-        out.insert(f.name().to_string(), String::from_utf8_lossy(&b).into_owned());
-    }
-    out
-}
-
-// Markdown import of the platform's document shapes, with a theme.
+// A theme restyles the open document as one style batch.
 #[test]
-fn markdown_imports_the_platforms_document_shapes_with_a_theme() {
-    let d = Dir::new("markdown");
-    std::fs::create_dir_all(d.path("figures")).unwrap();
-    std::fs::write(d.path("figures/chart.png"), corpus::PNG).unwrap();
-    std::fs::write(d.path("logo.png"), corpus::PNG).unwrap();
-    let md = "---\ntitle: Site Survey\nsubtitle: Building C\ndate: 17 October 2026\nauthor: Field Team\nheader: \"{title}\"\n---\n\n[TOC]\n\n# Findings\n\nThe roof is sound.\n\n## Measurements\n\n| Room | Area |\n|---|---|\n| Hall | 40 m² |\n| Office | 12 m² |\n\n![Floor plan](figures/chart.png)\n\n> [!WARNING]\n> The east stair needs a handrail.\n\n1. First step\n2. Second step\n\n- Bullet\n  - Nested bullet\n\n```\nreading = 42\n```\n\n\\pagebreak\n\n### Appendix\n\n#### Detail\n\n:::tip Remember\nKeep the photos.\n:::\n";
-    std::fs::write(d.path("survey.md"), md).unwrap();
+fn a_theme_restyles_the_open_document() {
+    let d = Dir::new("theme");
     let mut m = Mcp::start(&d.0, &[]);
-    let r = m.ok("import_markdown", json!({"path": "survey.md", "theme": {"fonts": {"body": "Source Sans 3", "heading": "Source Serif 4"}, "colors": {"primary": "1F3864", "accent": "2E75B6"}, "logo": "logo.png"}}));
-    assert_eq!((r["images"].as_u64(), r["callouts"].as_u64(), r["pageBreaks"].as_u64()), (Some(1), Some(2), Some(1)), "{r}");
-    assert_eq!(r["cover"], true);
-    assert_eq!(r["toc"], true);
-    assert!(r["theme"].as_array().unwrap().iter().any(|x| x == "logo"), "{r}");
-    let doc = m.ok("inspect_document", json!({}));
-    let styles: Vec<&str> = doc["blocks"].as_array().unwrap().iter().filter_map(|b| b["style"].as_str()).collect();
-    for s in ["Title", "Subtitle", "TOC1", "Heading1", "Heading2", "Heading3", "Heading4", "ListParagraph", "Code"] {
-        assert!(styles.contains(&s), "{s} in {styles:?}");
-    }
-    m.ok("save_document", json!({"path": "survey.docx"}));
-    let p = parts(&d.path("survey.docx"));
-    let body = &p["word/document.xml"];
-    assert!(body.contains("<w:drawing>") || body.contains("<w:drawing "), "the picture is embedded");
-    assert!(body.contains("TOC \\o"), "a TOC field");
-    assert!(body.contains("<w:tblHeader") && body.contains("w:fill=\"1F3864\""), "header row repeated and shaded in the theme colour");
-    assert!(body.contains("w:pageBreakBefore") || body.contains("w:type=\"page\""), "page breaks");
-    assert!(body.contains("<w:titlePg"), "the cover page has no header or footer");
-    let footer = p.iter().find(|(k, _)| k.starts_with("word/footer")).map(|(_, v)| v.clone()).unwrap();
-    assert!(footer.contains("PAGE") && footer.contains("NUMPAGES"), "page numbers in the footer: {footer}");
-    let header = p.iter().find(|(k, _)| k.starts_with("word/header")).map(|(_, v)| v.clone()).unwrap();
-    assert!(header.contains("Site Survey") && header.contains("<w:drawing"), "title and logo in the header");
-    assert!(p["word/styles.xml"].contains("Source Serif 4"), "the theme's heading font is in the styles");
-    assert!(p.keys().any(|k| k.starts_with("word/media/")));
-    // It renders, cover and content.
-    let img = m.call("render_page", json!({"pages": "1-2", "dpi": 50}));
-    assert_eq!(img["content"].as_array().unwrap().iter().filter(|c| c["type"] == "image").count(), 2);
-    // The theme alone, on another document.
     m.ok("new_document", json!({}));
     m.ok("type_text", json!({"text": "Hello"}));
     let t = m.ok("apply_theme", json!({"theme": {"font": "Inter", "primary": "#880000"}}));
     assert!(t["applied"].as_array().unwrap().iter().any(|x| x == "body font"), "{t}");
-    m.err("import_markdown", json!({}), "invalid_argument");
-}
-
-// Literal import: `blocks` carry user text into the saved .docx exactly as typed (no Markdown read).
-#[test]
-fn blocks_import_user_text_verbatim() {
-    let d = Dir::new("blocks");
-    let mut m = Mcp::start(&d.0, &[]);
-    let note = "   indented *not bold*\nsecond line `x` \\pagebreak [TOC]\n\tTab & <tag> # 1. - + &amp; \\*";
-    let cell = "  a\nb | c";
-    let r = m.ok(
-        "import_markdown",
-        json!({"title": "Site diary", "blocks": [
-            {"type": "heading", "level": 1, "text": "Notes [x](http://e.com)"},
-            {"text": note},
-            {"type": "page_break"},
-            {"type": "table", "rows": [["date", "note"], ["2026-10-20", cell]]},
-            {"runs": [{"text": "  Signed: ", "bold": true}, "_A. Name_"]},
-        ]}),
-    );
-    assert_eq!((r["tables"].as_u64(), r["pageBreaks"].as_u64(), r["cover"].as_bool()), (Some(1), Some(1), Some(true)), "{r}");
-    m.ok("save_document", json!({"path": "diary.docx"}));
-    let body = &parts(&d.path("diary.docx"))["word/document.xml"];
-    assert!(body.contains(">   indented *not bold*<"), "leading spaces kept in the file: {body}");
-    assert!(body.contains("<w:br"), "a line break is a break");
-    assert!(body.contains("Tab &amp; &lt;tag&gt; # 1. - + &amp;amp; \\*"), "every character as typed");
-    assert!(body.contains("<w:tblHeader"), "the first row is a header row");
-    drop(m);
-    let mut m = Mcp::start(&d.0, &[]);
-    m.ok("open_document", json!({"path": "diary.docx"}));
-    let doc = m.ok("inspect_document", json!({}));
-    let all = doc.to_string();
-    let texts: Vec<&str> = doc["blocks"].as_array().unwrap().iter().filter_map(|b| b["text"].as_str()).collect();
-    for want in ["Notes [x](http://e.com)", note, "  Signed: _A. Name_"] {
-        assert!(texts.contains(&want), "{want:?} in {texts:?}");
-    }
-    assert!(all.contains(&serde_json::to_string(cell).unwrap()), "the cell as typed: {all}");
-    m.err("import_markdown", json!({"blocks": [{"type": "chart"}]}), "invalid_argument");
 }
 
 // A hard kill: the documents set aside beside the active one are in checkpoints too.
@@ -981,7 +896,8 @@ fn a_hard_kill_keeps_a_checkpoint_of_every_open_document() {
     m.ok("save_document", json!({"path": "first.docx"}));
     m.ok("type_text", json!({"text": "first draft"}));
     // An open sets the unsaved first document aside (it stays open) and edits a second one.
-    m.ok("import_markdown", json!({"markdown": "Second document."}));
+    m.ok("new_document", json!({}));
+    m.ok("type_text", json!({"text": "Second document."}));
     m.ok("save_document", json!({"path": "second.docx"}));
     m.ok("type_text", json!({"text": "More. "}));
     let find = |prefix: &str| d.names().into_iter().find(|n| n.starts_with(prefix) && n.ends_with(".docx"));
@@ -1000,7 +916,8 @@ fn document_handles_keep_an_export_apart_from_the_open_document() {
     let mut m = Mcp::start(&d.0, &[]);
     let user = m.ok("new_document", json!({}))["document"].as_str().unwrap().to_string();
     m.ok("type_text", json!({"text": "The user's unsaved work."}));
-    let export = m.ok("import_markdown", json!({"markdown": "# Export\n\nBody.", "footer": "none"}))["document"].as_str().unwrap().to_string();
+    let export = m.ok("new_document", json!({}))["document"].as_str().unwrap().to_string();
+    m.ok("type_text", json!({"text": "Export\nBody.", "paragraphs": true}));
     assert_ne!(export, user);
     m.ok("save_document", json!({"path": "export.docx", "document": export}));
     assert!(d.path("export.docx").is_file());
@@ -1024,7 +941,8 @@ fn document_handles_keep_an_export_apart_from_the_open_document() {
     assert_eq!(m.ok("server_status", json!({}))["documents"].as_array().unwrap().len(), 1);
     assert_eq!(text_of(&mut m), "The user's unsaved work.");
     // Every document with unsaved work is recovered when the client goes away, each to its own file.
-    m.ok("import_markdown", json!({"markdown": "Second export, not saved."}));
+    m.ok("new_document", json!({}));
+    m.ok("type_text", json!({"text": "Second export, not saved."}));
     m.close();
     let recovered: Vec<String> = d.names().into_iter().filter(|n| n.contains(".recovered-") && n.ends_with(".docx")).collect();
     assert_eq!(recovered.len(), 2, "{:?}", d.names());
@@ -1085,7 +1003,12 @@ fn png_size(b64: &str) -> (u32, u32) {
 fn pages_render_to_png_and_pdf_by_range_with_and_without_markup() {
     let d = Dir::new("render");
     let mut m = Mcp::start(&d.0, &[]);
-    m.ok("import_markdown", json!({"markdown": "# One\n\nFirst page text.\n\n\\pagebreak\n\n# Two\n\nSecond page text.\n\n\\pagebreak\n\n# Three\n\nThird page text.", "footer": "none"}));
+    m.ok("new_document", json!({}));
+    m.ok("type_text", json!({"text": "One\nFirst page text.", "paragraphs": true}));
+    m.ok("execute", json!({"command": "insert.pageBreak"}));
+    m.ok("type_text", json!({"text": "Two\nSecond page text.", "paragraphs": true}));
+    m.ok("execute", json!({"command": "insert.pageBreak"}));
+    m.ok("type_text", json!({"text": "Three\nThird page text.", "paragraphs": true}));
     m.ok("review_edit", json!({"caller": "Reviewer", "ops": [{"op": "replace", "anchor": "Second page", "with": "Middle page"}, {"op": "comment", "anchor": "Third page", "text": "A remark for the margin."}]}));
     // A range at a DPI: one image per page, sized by the DPI.
     let r = m.call("render_page", json!({"pages": "1-3", "dpi": 72}));
@@ -1158,9 +1081,15 @@ fn render_preview_and_export_markdown_draw_the_document_in_parts() {
     let d = Dir::new("preview");
     std::fs::write(d.path("chart.png"), corpus::PNG).unwrap();
     let mut m = Mcp::start(&d.0, &[]);
-    let md = "# Findings\n\nThe roof is **sound**.\n\n| Room | Area |\n|---|---|\n| Hall | 40 m² |\n\n![Floor plan](chart.png)\n\n1. First step\n2. Second step\n\nمرحبا بالعالم\n";
+    // A Markdown file opened as Word opens a file; the picture inserted and the Arabic line typed as a person would.
+    let md = "# Findings\n\nThe roof is **sound**.\n\n| Room | Area |\n|---|---|\n| Hall | 40 m² |\n\n1. First step\n2. Second step\n";
     std::fs::write(d.path("survey.md"), md).unwrap();
-    m.ok("import_markdown", json!({"path": "survey.md", "cover": false, "footer": "none"}));
+    m.ok("open_document", json!({"path": "survey.md"}));
+    m.ok("execute", json!({"command": "caret.docEnd"}));
+    m.ok("execute", json!({"command": "text.newParagraph"}));
+    m.ok("execute", json!({"command": "insert.picture", "params": {"path": "chart.png", "alt": "Floor plan"}}));
+    m.ok("execute", json!({"command": "text.newParagraph"}));
+    m.ok("type_text", json!({"text": "مرحبا بالعالم"}));
     let full = m.call("render_preview", json!({}));
     assert_eq!(full["isError"], false, "{full}");
     let sc = &full["structuredContent"];
@@ -1179,7 +1108,7 @@ fn render_preview_and_export_markdown_draw_the_document_in_parts() {
     let md = r["markdown"].as_str().unwrap();
     assert!(md.starts_with("# Findings\n\nThe roof is **sound**."), "{md}");
     assert!(
-        md.contains("| **Room** | **Area** |\n| --- | --- |\n| Hall | 40 m² |")
+        md.contains("| Room | Area |\n| --- | --- |\n| Hall | 40 m² |")
             && md.contains("1. First step\n2. Second step")
             && md.contains("![Floor plan](picture:"),
         "{md}"
@@ -1235,7 +1164,8 @@ fn hundreds_of_edits_go_in_one_call() {
     for i in 0..200 {
         md.push_str(&format!("Clause {i}: the Contractor shall deliver item {i}.\n\n"));
     }
-    m.ok("import_markdown", json!({"markdown": md, "cover": false, "footer": "none"}));
+    std::fs::write(d.path("clauses.md"), &md).unwrap();
+    m.ok("open_document", json!({"path": "clauses.md"}));
     let mut ops = vec![json!({"op": "replace", "anchor": "Contractor", "with": "Supplier", "occurrence": "all"})];
     for i in 0..100 {
         ops.push(json!({"op": "insert_paragraph", "anchor": format!("Clause {i}:"), "text": format!("Note {i} added.")}));
@@ -1292,8 +1222,15 @@ fn an_agent_works_a_word_document_like_a_person_in_word() {
     std::fs::write(d.path("plan.png"), corpus::PNG).unwrap();
     std::fs::write(d.path("photo.png"), corpus::PNG).unwrap();
     let mut m = Mcp::start(&d.0, &[]);
-    let md = "# Site report\n\nThe roof is sound.\n\n## Rooms\n\n| Room | Area |\n|---|---|\n| Hall | 40 m² |\n| Office | 12 m² |\n| Store | 6 m² |\n\n![Floor plan](plan.png)\n\n1. Inspect the stair\n2. Fix the gutter\n\nObsolete paragraph to remove.\n";
-    m.ok("import_markdown", json!({"markdown": md, "cover": false, "header": "Acme Survey", "footer": "Page {page} of {pages}"}));
+    let md = "# Site report\n\nThe roof is sound.\n\n## Rooms\n\n| Room | Area |\n|---|---|\n| Hall | 40 m² |\n| Office | 12 m² |\n| Store | 6 m² |\n\n1. Inspect the stair\n2. Fix the gutter\n\nObsolete paragraph to remove.\n";
+    std::fs::write(d.path("report.md"), md).unwrap();
+    m.ok("open_document", json!({"path": "report.md"}));
+    m.ok("execute", json!({"command": "insert.header", "params": {"text": "Acme Survey"}}));
+    m.ok("execute", json!({"command": "insert.footer", "params": {"text": "Page "}}));
+    m.ok("execute", json!({"command": "insert.closeHeader"}));
+    m.ok("execute", json!({"command": "caret.docEnd"}));
+    m.ok("execute", json!({"command": "text.newParagraph"}));
+    m.ok("execute", json!({"command": "insert.picture", "params": {"path": "plan.png", "alt": "Floor plan"}}));
     // CREATE — a caption under the picture, a footnote, a comment, a heading, a section, a TOC.
     m.ok("select_text", json!({"text": "The roof is sound."}));
     m.ok("execute", json!({"command": "caret.end"}));
@@ -1423,7 +1360,8 @@ fn an_agent_works_a_word_document_like_a_person_in_word() {
 fn export_markdown_reads_path_and_never_writes_over_it() {
     let d = Dir::new("md-read");
     let mut m = Mcp::start(&d.0, &[]);
-    m.ok("import_markdown", json!({"markdown": "# Contract\n\nThe Supplier shall deliver.\n", "cover": false, "footer": "none"}));
+    std::fs::write(d.path("contract.md"), "# Contract\n\nThe Supplier shall deliver.\n").unwrap();
+    m.ok("open_document", json!({"path": "contract.md"}));
     m.ok("save_document", json!({"path": "contract.docx"}));
     m.ok("new_document", json!({}));
     m.ok("type_text", json!({"text": "Open one"}));

@@ -244,7 +244,6 @@ impl Server {
 const WITHOUT_DOCUMENT: &[&str] = &[
     "open_document",
     "new_document",
-    "import_markdown",
     "close_document",
     "server_status",
     "job_status",
@@ -257,7 +256,7 @@ const WITHOUT_DOCUMENT: &[&str] = &[
 ];
 
 /// WHIQ: tools that put a document in place of an evicted one.
-const REPLACES_DOCUMENT: &[&str] = &["open_document", "new_document", "import_markdown", "close_document"];
+const REPLACES_DOCUMENT: &[&str] = &["open_document", "new_document", "close_document"];
 
 impl Server {
     /// A `tools/call` through the contract: recovered work reported first, the call, then the

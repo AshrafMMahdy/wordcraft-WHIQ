@@ -13,7 +13,7 @@
 //! - [`render_markdown`]: the same walk as Markdown for an agent to read: headings, list labels,
 //!   GFM tables (merged cells noted under the table), tracked changes and comments in
 //!   CriticMarkup (`{++…++}`, `{--…--}`, `{==…==}{>>…<<}`), footnotes (`[^1]`), page breaks as
-//!   `<!-- pagebreak -->` (what `import_markdown` reads).
+//!   `<!-- pagebreak -->`.
 //! - [`plan`]: where the parts are: top-level blocks taken in order until a part holds
 //!   `part_chars` characters of text (and, for the page, `picture_budget` bytes of pictures); a
 //!   table larger than a part is split between rows, its header rows repeated in each piece.

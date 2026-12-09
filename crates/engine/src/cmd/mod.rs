@@ -47,7 +47,7 @@ pub mod templates;
 pub mod text;
 pub mod tools;
 pub mod view;
-pub mod whiq_markdown;
+pub mod whiq_theme;
 pub mod whiq_preview;
 pub mod whiq_review;
 pub mod wordart;
@@ -86,7 +86,7 @@ pub fn registry() -> Registry {
     // WHIQ: review by anchor text, change report, accept/reject by change, author or kind.
     v.extend(whiq_review::specs());
     // WHIQ: Markdown import of the platform's document shapes; themes.
-    v.extend(whiq_markdown::specs());
+    v.extend(whiq_theme::specs());
     // WHIQ: the Preview pane's page and the agent's Markdown, in parts.
     v.extend(whiq_preview::specs());
     v.extend(file::specs());

@@ -64,7 +64,7 @@ fn ann(name: &str) -> Ann {
         "select_text" | "cancel" | "evict" => STATE,
         // Opening or starting a document replaces the open one (auto-saved first when it has
         // unsaved changes): the same arguments give the same result.
-        "new_document" | "open_document" | "import_markdown" | "close_document" => REPLACES,
+        "new_document" | "open_document" | "close_document" => REPLACES,
         // Writing files: never silently over another one, but `overwrite: true` can.
         "save_document" | "export_pdf" => CHANGES,
         // Review edits are tracked (reversible), but a batch can delete text and paragraphs;
@@ -83,7 +83,7 @@ fn ann(name: &str) -> Ann {
 /// first `read` argument when one is given. Tools that read no file have no entry.
 fn files_meta(name: &str) -> Option<Value> {
     let (read, opens): (&[&str], bool) = match name {
-        "open_document" | "import_markdown" => (&["path"], true),
+        "open_document" => (&["path"], true),
         "new_document" => (&[], true),
         "roundtrip_check" | "render_preview" | "export_markdown" => (&["path"], false),
         "compare_documents" => (&["revised", "original"], false),
@@ -104,7 +104,7 @@ fn b(desc: &str) -> Value {
 
 /// WHIQ: tools that open or start a document: the open one stays open beside it (unless blank and
 /// untouched), the new one becomes active, and the answer names its `document` handle.
-pub const OPENS_DOCUMENT: &[&str] = &["open_document", "new_document", "import_markdown"];
+pub const OPENS_DOCUMENT: &[&str] = &["open_document", "new_document"];
 
 /// WHIQ: tools that act on no document (no `document` argument).
 const NO_DOCUMENT: &[&str] = &[
@@ -137,7 +137,7 @@ fn common_props(name: &str) -> Vec<(&'static str, Value)> {
     if !NO_DOCUMENT.contains(&name) && !OPENS_DOCUMENT.contains(&name) {
         v.push((
             "document",
-            s("The document to act on: the `document` handle open_document / new_document / import_markdown returned (default: the active one)"),
+            s("The document to act on: the `document` handle open_document / new_document returned (default: the active one)"),
         ));
     }
     if matches!(name, "save_document" | "export_pdf" | "export_markdown" | "execute" | "batch") || name.starts_with("review") {
@@ -242,26 +242,6 @@ fn own_tools() -> Vec<Value> {
                 "markup": b("Print Markup: tracked changes marked up and comments beside each page (default false)"),
             }),
             &["path"],
-        ),
-        def(
-            "import_markdown",
-            "Import Markdown",
-            "Start a document from Markdown with the platform's shapes: headings 1–4, tables (header row shaded, bold, repeated), pictures by path, callouts (> [!NOTE], !!! tip, :::warning), numbered and bulleted lists, code blocks, page breaks (\\pagebreak, <!-- pagebreak -->), a table of contents ([TOC]), a cover block (front matter title, subtitle, date, author), headers and footers with page numbers ({page} of {pages}). The theme (fonts, colours, logo) is applied as one style batch. Replaces the open document. For user text that must stay exactly as typed, pass `blocks` instead of Markdown: their text is literal (no Markdown is read; leading spaces, line breaks and every character are kept).",
-            json!({
-                "markdown": s("The Markdown text"),
-                "path": s("A .md file instead (pictures are read relative to it)"),
-                "blocks": {"type": "array", "items": {"type": "object"}, "description": "Instead of Markdown, the document as blocks whose text is taken literally (\\n is a line break): {type: \"paragraph\", text, style?: name, heading?: 1-6} or {runs: [{text, bold?, italic?, underline?, strike?, color?, size?, font?}]}; {type: \"heading\", level, text}; {type: \"table\", rows: [[cell text or {text, runs}]], header?: true (the first row: shaded, bold, repeated)}; {type: \"page_break\"}; a string is a paragraph"},
-                "theme": {"type": "object", "description": "{fonts: {body, heading}, colors: {text, primary, accent, tableHeader, tableHeaderText}, logo: path, size: pt}"},
-                "toc": b("Add a table of contents at the top, after the title page when there is one (or where a [TOC] line is)"),
-                "cover": b("Cover block from title/subtitle/date/author (default when there is a title)"),
-                "title": s("Cover title (else front matter)"),
-                "subtitle": s("Cover subtitle"),
-                "date": s("Cover date"),
-                "author": s("Cover author (also the document's author)"),
-                "header": s("Header text; {page} {pages} {title} {date}"),
-                "footer": s("Footer text (default \"Page {page} of {pages}\"; \"none\" for none)"),
-            }),
-            &[],
         ),
         def(
             "apply_theme",
@@ -713,20 +693,6 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
                 p["pages"] = json!(spec);
             }
             exec(b, "file.printPdf", p).map(Out::Json).map_err(|e| contract::classify(&e, "export_pdf", a, &[]))
-        }
-        "import_markdown" => {
-            let mut p = a.as_object().cloned().unwrap_or_default();
-            for k in crate::contract::COMMON_ARGS {
-                p.remove(*k);
-            }
-            if p.get("markdown").is_none() && p.get("path").is_none() && p.get("blocks").is_none() {
-                return Err(ToolError::new(
-                    "invalid_argument",
-                    "missing `markdown`, `path` or `blocks`",
-                    "pass the Markdown text as `markdown`, a .md file as `path`, or literal text as `blocks` ([{\"text\": \"…\"}])",
-                ));
-            }
-            exec(b, "file.importMarkdown", Value::Object(p)).map(Out::Json).map_err(|e| contract::classify(&e, "import_markdown", a, &[]))
         }
         "apply_theme" => exec(b, "styles.applyTheme", json!({"theme": a.get("theme").cloned().unwrap_or(json!({}))}))
             .map(Out::Json)

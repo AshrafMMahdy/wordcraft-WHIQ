@@ -24,7 +24,7 @@ files; unsaved work is auto-saved to `<name>.recovered-<stamp>.docx` on SIGTERM,
 panic or memory eviction; saves keep a replaced file as `OLD_<name>` unless `overwrite: true`;
 `caller` signs each call's changes. Tools added: `server_status`, `job_status`, `export_pdf`,
 `close_document`, `review_edit`, `list_changes`, `accept_changes`, `reject_changes`,
-`find_anchor`, `compare_documents`, `import_markdown`, `apply_theme`, `roundtrip_check`. Flags:
+`find_anchor`, `compare_documents`, `apply_theme`, `roundtrip_check`. Flags:
 `--job-after-ms`, `--max-result-bytes`, `--max-memory-mb`. Details and tests:
 [WHIQ-CHANGES.md](../WHIQ-CHANGES.md), `tests/mcp-contract/`.
 
