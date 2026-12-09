@@ -165,7 +165,7 @@ fn own_tools() -> Vec<Value> {
         def(
             "cancel",
             "Cancel",
-            "Stop the running call (or job `job_id`) at its next safe point. The document is put back as it was before the call (a review edit batch, a batch of commands, a multi-paragraph text.insert, a Markdown import: nothing of it stays; a PDF export writes no file); a page range being rendered answers with continue_from. The stopped call answers with code `cancelled` (job status `cancelled`, for a job). queued: true also drops the calls waiting behind it. Answered even while the call runs.",
+            "Stop the running call (or job `job_id`) at its next safe point. The document is put back as it was before the call (a review edit batch, a batch of commands, a multi-paragraph text.insert: nothing of it stays; a PDF export writes no file); a page range being rendered answers with continue_from. The stopped call answers with code `cancelled` (job status `cancelled`, for a job). queued: true also drops the calls waiting behind it. Answered even while the call runs.",
             json!({"job_id": s("The job to stop (default: the running call)"), "queued": b("Also drop the calls waiting behind the running one (each answers `cancelled`)")}),
             &[],
         ),

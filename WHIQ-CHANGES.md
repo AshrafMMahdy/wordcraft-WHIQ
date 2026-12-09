@@ -676,3 +676,10 @@ desktop app only, as before.
 - **Typing after a new table of contents goes on after it** (fault found 2026-12-09 writing a report the Word way): Insert ▸ Table of
   Contents left the insertion point at the table's start, so the next words typed went in front of the contents. As in Word, the
   insertion point now goes on in the paragraph after the table. Test: `tests::typing_after_a_new_table_of_contents_goes_after_it`.
+
+## Item 63 review (2026-12-09): replacing the contents keeps the insertion point; import_markdown's last words
+
+- **references.toc with settings over an existing table of contents** leaves the insertion point where it was, moved with the text,
+  as Word does (it was put at the table's start); one that was inside the old table goes on after the new one. Test:
+  `replacing_the_contents_leaves_the_insertion_point_where_it_was`.
+- The `cancel` tool's description no longer names a Markdown import; a stale comment fixed.

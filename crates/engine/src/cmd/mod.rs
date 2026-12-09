@@ -85,7 +85,7 @@ pub fn registry() -> Registry {
     v.extend(review::specs());
     // WHIQ: review by anchor text, change report, accept/reject by change, author or kind.
     v.extend(whiq_review::specs());
-    // WHIQ: Markdown import of the platform's document shapes; themes.
+    // WHIQ: themes as one style batch (styles.applyTheme).
     v.extend(whiq_theme::specs());
     // WHIQ: the Preview pane's page and the agent's Markdown, in parts.
     v.extend(whiq_preview::specs());

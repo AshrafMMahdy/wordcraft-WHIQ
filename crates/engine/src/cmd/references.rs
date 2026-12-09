@@ -415,6 +415,9 @@ fn insert_toc(s: &mut Session, v: &Value) -> CmdResult {
     let replace = v.as_object().is_some_and(|m| !m.is_empty());
     // Replacing a table puts the new one where the old one was, in place of an empty paragraph.
     let mut placeholder = false;
+    // WHIQ (item 63 review): the insertion point before a replacement, and the old table's blocks, so it can be put back
+    let before = s.sel.focus.clone();
+    let mut replaced: Option<(usize, usize)> = None;
     let at = match toc_range(s) {
         // `{}` updates the table there; settings replace it where it is.
         Some(_) if !replace => {
@@ -422,6 +425,7 @@ fn insert_toc(s: &mut Session, v: &Value) -> CmdResult {
             return sel_result(s);
         }
         Some((start, end)) => {
+            replaced = Some((start, end));
             for i in (start..=end).rev() {
                 s.doc.remove_block(StoryRef::Body, &Path::top(i))?;
             }
@@ -456,10 +460,27 @@ fn insert_toc(s: &mut Session, v: &Value) -> CmdResult {
     regenerate_toc(s, Some(leader))?;
     // WHIQ (item 63, 2026-12-09): as in Word, the insertion point goes on after the table, in the paragraph that held it (it was
     // left at the table's start, so the next words typed went in front of the contents).
-    if let Some((_, end)) = toc_range(s)
-        && s.doc.para(StoryRef::Body, &Path::top(end + 1)).is_some()
-    {
-        s.sel = Selection::caret(Pos { story: StoryRef::Body, path: Path::top(end + 1), off: 0 });
+    // A replacement (new settings) leaves the insertion point where it was, as Word does, moved with the text around it; one that
+    // was in the old table goes on after the new one (it stayed at the table's start, in front of whatever followed).
+    let now = toc_range(s);
+    let after = |s: &Session, end: usize| s.doc.para(StoryRef::Body, &Path::top(end + 1)).is_some().then(|| Pos { story: StoryRef::Body, path: Path::top(end + 1), off: 0 });
+    let caret = match (replaced, now) {
+        (Some((old_start, old_end)), Some((ns, ne))) if before.story == StoryRef::Body => match before.path.0.first().map(|b| *b as usize) {
+            Some(b) if b < old_start => Some(before.clone()),
+            Some(b) if b > old_end => {
+                let mut path = before.path.clone();
+                if let Some(first) = path.0.first_mut() {
+                    *first = (b - (old_end - old_start + 1) + (ne - ns + 1)) as u32;
+                }
+                Some(Pos { path, ..before.clone() })
+            }
+            _ => after(s, ne),
+        },
+        (_, Some((_, end))) => after(s, end),
+        _ => None,
+    };
+    if let Some(c) = caret {
+        s.sel = Selection::caret(c);
     }
     s.clamp_selection();
     sel_result(s)

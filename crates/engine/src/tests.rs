@@ -2367,6 +2367,22 @@ fn typing_after_a_new_table_of_contents_goes_after_it() {
     assert!(typed > toc && typed > t.find("Summary\t").unwrap(), "{t}");
 }
 
+/// WHIQ (item 63 review): replacing the contents with new settings leaves the insertion point where it was, moved with the text
+/// (it was put at the table's start); typing then goes where the user was.
+#[test]
+fn replacing_the_contents_leaves_the_insertion_point_where_it_was() {
+    let mut s = Session::new(crate::sample::report());
+    run(&mut s, "caret.docStart", json!({}));
+    run(&mut s, "text.newParagraph", json!({}));
+    run(&mut s, "caret.docStart", json!({}));
+    run(&mut s, "references.toc", json!({}));
+    run(&mut s, "caret.docEnd", json!({}));
+    run(&mut s, "references.toc", json!({"levels": 1, "title": "Contents"}));
+    run(&mut s, "text.insert", json!({"text": "AT THE END"}));
+    let t = text(&s);
+    assert!(t.trim_end().ends_with("AT THE END"), "{t}");
+}
+
 #[test]
 fn toc_refresh_after_save_and_reopen() {
     for extension in ["docx", "json"] {
