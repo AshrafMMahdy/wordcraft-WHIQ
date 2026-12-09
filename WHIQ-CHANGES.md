@@ -79,10 +79,10 @@ ride along as markup).
 
 | Change | Where | Tested by |
 |---|---|---|
-| Engine command `file.importMarkdown` (MCP `import_markdown`): a new document from Markdown text or a `.md` file through the existing CommonMark/GFM importer, plus the platform's shapes: front matter (`title`, `subtitle`, `date`, `author` → a cover block in Title/Subtitle styles followed by a page break, the cover page without header or footer; `header`/`footer` with `{page}`, `{pages}`, `{title}`, `{date}` as PAGE/NUMPAGES fields, the footer defaulting to "Page {page} of {pages}"; `toc`; theme keys); page breaks (`\pagebreak`, `\newpage`, `<!-- pagebreak -->`, `[pagebreak]`, `---pagebreak---`, HTML `page-break-*`); a TOC field with entries (`[TOC]`, `[[TOC]]`, `[[_TOC_]]`, `{{toc}}`, `<!-- toc -->`; after a cover it gets a page of its own, its page numbers refreshed once the pages are final); callouts as one shaded, left-bordered box with a coloured title (GitHub `> [!NOTE]`/TIP/IMPORTANT/WARNING/CAUTION, MkDocs `!!! kind "Title"`, fenced `:::kind Title`); pictures by path, read inside the read root relative to the `.md` file (a missing picture keeps its alt text and is reported in `warnings`); table header rows shaded in the theme colour, bold (white on dark fills) and repeated on each page; code blocks shaded in a fixed-pitch font; paragraphs that start with Arabic/Hebrew letters right to left. Headings 1–4, numbered and bulleted lists (nested), tables, code and emphasis come from the upstream importer. | `crates/engine/src/cmd/whiq_markdown.rs`, `crates/mcp/src/whiq.rs` | engine unit tests in `whiq_markdown.rs`; `markdown_imports_the_platforms_document_shapes_with_a_theme` (contract suite: checks the saved `.docx` for the picture, TOC field, shaded repeated header row, page breaks, title page, PAGE/NUMPAGES footer, header with title and logo, theme fonts in the styles, and renders pages) ; `smoke.sh` |
-| Themes as one style batch: `theme` on `import_markdown`, engine command `styles.applyTheme` (MCP `apply_theme`) on any document: body and heading fonts (and size), text colour, heading colours (primary; Subtitle, Heading 3–4 in the accent), link colour, table header fill and text, a logo top right in the header. Forgiving keys (`fonts.body` or `font`, `colors.primary` or `primary_color`, `#` optional). | `whiq_markdown.rs` (`Theme`, `apply_theme`) | same tests |
+| (Removed in item 63.3, 2026-12-09: engine command `file.importMarkdown` / MCP `import_markdown`, a new document from Markdown with the platform's shapes. A report is written the Word way; `open` reads a `.md` natively. See the last section.) | | |
+| Themes as one style batch: engine command `styles.applyTheme` on any document (since item 63.3 in `whiq_theme.rs`): body and heading fonts (and size), text colour, heading colours (primary; Subtitle, Heading 3–4 in the accent), link colour, table header fill and text, a logo top right in the header. Forgiving keys (`fonts.body` or `font`, `colors.primary` or `primary_color`, `#` optional). | `whiq_markdown.rs` (`Theme`, `apply_theme`) | same tests |
 | `render_page` without `markup` now renders the printed page (no spelling marks or editing view furniture); `markup: true` gives Print Markup. | `crates/mcp/src/whiq.rs` | contract suite |
-| **Corrected 2026-10-21 (platform corpus check, W1):** `toc: true` without a `[TOC]` line put the contents at body position 0, above the cover (`{title, toc: true}` opened on the TOC, the title page second). It now goes at the top *after the title page* when there is one, through the same placeholder a `[TOC]` line leaves: the TOC starts a page of its own after the cover and the body starts the next. Without a title it stays at the top. | `whiq_markdown.rs` (`file.importMarkdown`), the `toc` description in `crates/mcp/src/whiq.rs` | `whiq_markdown.rs` `whiq_a_toc_asked_for_goes_after_the_title_page` (with and without a subtitle; no title) |
+| (W1, `toc: true` of `import_markdown`, went with it in item 63.3.) | | |
 
 ## 5. Render: PNG at a DPI and PDF, with and without markup, for a page range
 
@@ -661,3 +661,15 @@ desktop app only, as before.
   before it instead of being refused as a missing file, and damage before the text starts is refused as damage; the round-trip check
   says a part it could not compare (`not_compared`); `open` reads the file once and joins its next steps; the joining port borrows the
   shown text instead of copying it per run.
+
+## Item 63.3 (2026-12-09): `import_markdown` removed — a report is written the Word way
+
+- **`import_markdown` / engine command `file.importMarkdown` removed** (owner, 2026-12-09, White Hat IQ ledger item 63.3: "remove
+  all 3 'build' tools from each engine"; on this one: "isn't the engine's job creating the native document type, and now you're
+  treating word documents as markdown that get transformed into docx?"). A report is written as in Word — `new` (or `open` on the
+  company template), typed with the document's own styles in a `batch` (`text.insert`, `insert.pageBreak`, `insert.table`,
+  `insert.picture`, `insert.header` / `insert.footer`), then `save` (a `.pdf` path writes a PDF). A `.md` the user has is opened
+  with `open` (the CommonMark / GFM reader: headings as Heading 1–6, emphasis, tables). `styles.applyTheme` stays, moved from
+  `whiq_markdown.rs` to `whiq_theme.rs`. The contract tests that made documents with it make them with `new` / `open` and the
+  commands; `markdown_imports_the_platforms_document_shapes_with_a_theme` and `blocks_import_user_text_verbatim` went with the
+  tool; `a_theme_restyles_the_open_document` keeps the theme's test. Tool list: `tests::sixteen_tools_and_what_each_answer_says`.

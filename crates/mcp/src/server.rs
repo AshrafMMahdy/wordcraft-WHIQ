@@ -17,7 +17,7 @@ const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
 const RESOURCE_NOT_FOUND: i64 = -32002;
 
-const INSTRUCTIONS: &str = "WordCraft is a word processor (a Microsoft Word clone). The tools: new / open / import_markdown make or \
+const INSTRUCTIONS: &str = "WordCraft is a word processor (a Microsoft Word clone). The tools: new / open make or \
 open a document and answer with its `document` handle (pass it as `document` to act on that document while others are open; \
 default: the active one); save writes it (.docx and the other Word formats save it, any other — PDF with `pages` and `markup`, PNG, \
 HTML, Markdown, text — writes a copy); close frees one. inspect gives the structure, export_markdown reads any size as Markdown \
@@ -250,10 +250,10 @@ impl Server {
 }
 
 /// WHIQ: tools that may run while an evicted document waits to be reopened (they don't need it).
-const WITHOUT_DOCUMENT: &[&str] = &["open", "new", "import_markdown", "close", "server_status", "job_status", "cancel", "evict", "list_commands"];
+const WITHOUT_DOCUMENT: &[&str] = &["open", "new", "close", "server_status", "job_status", "cancel", "evict", "list_commands"];
 
 /// WHIQ: tools that put a document in place of an evicted one.
-const REPLACES_DOCUMENT: &[&str] = &["open", "new", "import_markdown", "close"];
+const REPLACES_DOCUMENT: &[&str] = &["open", "new", "close"];
 
 impl Server {
     /// A `tools/call` through the contract: recovered work reported first, the call, then the

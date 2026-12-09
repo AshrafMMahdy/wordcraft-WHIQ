@@ -438,7 +438,7 @@ fn a_failed_batch_command_keeps_the_ones_before_it() {
 /// item 29.8: the tools the agent has (17, and two marked for the platform), the documents a call touched, what a save of a Word file
 /// would drop, the lifecycle commands left to their tools, and the change list and a check run paged as reads.
 #[test]
-fn seventeen_tools_and_what_each_answer_says() {
+fn sixteen_tools_and_what_each_answer_says() {
     let mut s = Server::new(Box::new(Headless::default()));
     let list = call(&mut s, 2, "tools/list", json!({}));
     let tools = list["result"]["tools"].as_array().unwrap();
@@ -451,7 +451,6 @@ fn seventeen_tools_and_what_each_answer_says() {
         "open",
         "save",
         "close",
-        "import_markdown",
         "inspect",
         "export_markdown",
         "render",

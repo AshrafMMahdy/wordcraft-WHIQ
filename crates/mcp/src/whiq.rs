@@ -10,7 +10,7 @@
 //!   tools that can delete or overwrite, `idempotentHint` where true);
 //! - new tools: `server_status`, `job_status` (answered by the runtime while a call runs),
 //!   `render` with a DPI, a page range and markup, `close`, `changes`;
-//! - (item 29.8) seventeen tools for the agent; every other action is a command (`execute`, `batch`); each answer says which
+//! - (item 29.8) seventeen tools for the agent (sixteen since item 63.3, import_markdown removed); every other action is a command (`execute`, `batch`); each answer says which
 //!   documents the call opened, closed, saved or changed (`documents_touched`); `open` of a Word file says what a save would drop.
 
 use serde_json::{Map, Value, json};
@@ -65,7 +65,7 @@ fn ann(name: &str) -> Ann {
         "cancel" | "evict" => STATE,
         // Opening or starting a document replaces the open one (auto-saved first when it has
         // unsaved changes): the same arguments give the same result.
-        "new" | "open" | "import_markdown" | "close" => REPLACES,
+        "new" | "open" | "close" => REPLACES,
         // Writing files: never silently over another one, but `overwrite: true` can.
         "save" => CHANGES,
         // Review edits are tracked (reversible), but a batch can delete text and paragraphs;
@@ -92,7 +92,7 @@ fn files_meta(name: &str) -> Option<Value> {
         }}));
     }
     let (read, opens): (&[&str], bool) = match name {
-        "open" | "import_markdown" | "new" => (&["path"], true),
+        "open" | "new" => (&["path"], true),
         "render_preview" | "export_markdown" => (&["path"], false),
         "compare_documents" => (&["revised", "original"], false),
         _ => return None,
@@ -112,7 +112,7 @@ fn b(desc: &str) -> Value {
 
 /// WHIQ: tools that open or start a document: the open one stays open beside it (unless blank and
 /// untouched), the new one becomes active, and the answer names its `document` handle.
-pub const OPENS_DOCUMENT: &[&str] = &["open", "new", "import_markdown"];
+pub const OPENS_DOCUMENT: &[&str] = &["open", "new"];
 
 /// WHIQ: tools that act on no document (no `document` argument).
 const NO_DOCUMENT: &[&str] = &["server_status", "job_status", "cancel", "evict", "list_commands", "screenshot", "click", "key", "ui_inspect"];
@@ -133,7 +133,7 @@ fn common_props(name: &str) -> Vec<(&'static str, Value)> {
         v.push(("continue_from", n("Where to resume an answer cut by size (its continue_from), for a call that only reads (a command that changes nothing, action list, check: true)")));
     }
     if !NO_DOCUMENT.contains(&name) && !OPENS_DOCUMENT.contains(&name) {
-        v.push(("document", s("The document to act on: the `document` handle open / new / import_markdown returned (default: the active one)")));
+        v.push(("document", s("The document to act on: the `document` handle open / new returned (default: the active one)")));
     }
     if matches!(name, "save" | "export_markdown" | "execute" | "batch") || name.starts_with("review") {
         v.push(("overwrite", b("Replace an existing file at the path. Without it the existing file is kept as OLD_<name> and the response says so")));
@@ -217,26 +217,6 @@ fn own_tools() -> Vec<Value> {
                 "markup": b("Tracked changes and comments in CriticMarkup (default true); false: the text as if every change were accepted"),
                 "path": s("A file to read (.docx, .doc, .odt, .rtf…) without opening it: the open documents and the file are untouched. Default: the open document"),
                 "out": s("Write the Markdown to this .md file (inside the write root) instead of answering with it; never a document file (.docx, .dotx, .docm…) or the file being read"),
-            }),
-            &[],
-        ),
-        def(
-            "import_markdown",
-            "Import Markdown",
-            "Start a document from Markdown with the platform's shapes: headings 1–4, tables (header row shaded, bold, repeated), pictures by path, callouts (> [!NOTE], !!! tip, :::warning), numbered and bulleted lists, code blocks, page breaks (\\pagebreak, <!-- pagebreak -->), a table of contents ([TOC]), a cover block (front matter title, subtitle, date, author), headers and footers with page numbers ({page} of {pages}). The theme (fonts, colours, logo) is applied as one style batch. Replaces the open document. For user text that must stay exactly as typed, pass `blocks` instead of Markdown: their text is literal (no Markdown is read; leading spaces, line breaks and every character are kept).",
-            json!({
-                "markdown": s("The Markdown text"),
-                "path": s("A .md file instead (pictures are read relative to it)"),
-                "blocks": {"type": "array", "items": {"type": "object"}, "description": "Instead of Markdown, the document as blocks whose text is taken literally (\\n is a line break): {type: \"paragraph\", text, style?: name, heading?: 1-6} or {runs: [{text, bold?, italic?, underline?, strike?, color?, size?, font?}]}; {type: \"heading\", level, text}; {type: \"table\", rows: [[cell text or {text, runs}]], header?: true (the first row: shaded, bold, repeated)}; {type: \"page_break\"}; a string is a paragraph"},
-                "theme": {"type": "object", "description": "{fonts: {body, heading}, colors: {text, primary, accent, tableHeader, tableHeaderText}, logo: path, size: pt}"},
-                "toc": b("Add a table of contents at the top, after the title page when there is one (or where a [TOC] line is)"),
-                "cover": b("Cover block from title/subtitle/date/author (default when there is a title)"),
-                "title": s("Cover title (else front matter)"),
-                "subtitle": s("Cover subtitle"),
-                "date": s("Cover date"),
-                "author": s("Cover author (also the document's author)"),
-                "header": s("Header text; {page} {pages} {title} {date}"),
-                "footer": s("Footer text (default \"Page {page} of {pages}\"; \"none\" for none)"),
             }),
             &[],
         ),
@@ -355,7 +335,7 @@ const EXECUTE_DESC: &str = "Run any WordCraft command by id with its params — 
 finds them and says their params). E.g. {\"command\": \"format.bold\"}, {\"command\": \"insert.table\", \"params\": {\"rows\": 3, \
 \"cols\": 4}}, {\"command\": \"text.insert\", \"params\": {\"paragraphs\": [\"First\", \"Second\"]}}. A command that changes nothing \
 (a find, a list) pages its answer by size (continue_from). Creating, opening, saving and closing are the tools new / open / \
-import_markdown / save / close.";
+save / close.";
 
 const BATCH_DESC: &str = "Run many commands in one call, in order: each item is {command, params} as for execute. Stops at the \
 first error unless keepGoing: the commands before it are kept and the error says which failed (`failed_at`, `results`), so send \
@@ -703,7 +683,6 @@ const LIFECYCLE: &[(&str, &str)] = &[
     ("file.open", "open"),
     ("file.new", "new"),
     ("file.newFromTemplate", "new"),
-    ("file.importMarkdown", "import_markdown"),
     ("file.save", "save"),
     ("file.saveAs", "save"),
     ("file.saveTemplate", "save"),
@@ -935,20 +914,6 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
                 p["pages"] = json!(spec);
             }
             exec(b, "file.printPdf", p).map(Out::Json).map_err(|e| contract::classify(&e, "save", a, &[]))
-        }
-        "import_markdown" => {
-            let mut p = a.as_object().cloned().unwrap_or_default();
-            for k in crate::contract::COMMON_ARGS {
-                p.remove(*k);
-            }
-            if p.get("markdown").is_none() && p.get("path").is_none() && p.get("blocks").is_none() {
-                return Err(ToolError::new(
-                    "invalid_argument",
-                    "missing `markdown`, `path` or `blocks`",
-                    "pass the Markdown text as `markdown`, a .md file as `path`, or literal text as `blocks` ([{\"text\": \"…\"}])",
-                ));
-            }
-            exec(b, "file.importMarkdown", Value::Object(p)).map(Out::Json).map_err(|e| contract::classify(&e, "import_markdown", a, &[]))
         }
         "close" if b.has_handles() => {
             let discard = a.get("discard").and_then(Value::as_bool).unwrap_or(false);
