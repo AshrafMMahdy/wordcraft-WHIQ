@@ -729,3 +729,5 @@ desktop app only, as before.
   - The instructions give a review in one batch (track changes, select, type over, delete, comment).
   - Tests: `compare_goes_into_a_changed_table_by_cell_and_brings_the_revised_comments`, `select_text_says_what_it_selected`,
     `tracked_changes_are_marked_with_author_and_date` (one revision over two stretches counts two).
+  - A selection inside one paragraph (select.range, select.word / sentence / paragraph) answers its `text` too, so a selection is
+    checked without document.selection. Test: `select_text_says_what_it_selected`.

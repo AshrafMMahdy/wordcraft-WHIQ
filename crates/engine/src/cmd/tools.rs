@@ -1942,6 +1942,11 @@ mod tests {
         let r = s.run("select.text", &json!({"text": "45 calendar days", "occurrence": 2})).unwrap();
         assert_eq!(r["match"], json!({"found": "45 calendar days", "kind": "exact", "score": 1, "occurrence": 2}));
         assert_eq!(r["anchor"]["path"], json!([1]));
+        // a selection inside one paragraph answers its text (select.range, select.word / sentence / paragraph)
+        let r = s.run("select.range", &json!({"anchor": {"story": "body", "path": [1], "off": 11}, "focus": {"story": "body", "path": [1], "off": 13}})).unwrap();
+        assert_eq!(r["text"], "45", "{r}");
+        let r = s.run("select.paragraph", &json!({})).unwrap();
+        assert_eq!(r["text"], "Pay within 45 calendar days again.", "{r}");
     }
 
     #[test]

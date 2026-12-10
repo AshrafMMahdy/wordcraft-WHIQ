@@ -308,7 +308,22 @@ fn select_range(s: &mut Session, v: &Value) -> CmdResult {
     let a = v.get("anchor").and_then(parse_pos).ok_or_else(|| CmdError::Params("bad `anchor`".into()))?;
     let b = v.get("focus").and_then(parse_pos).ok_or_else(|| CmdError::Params("bad `focus`".into()))?;
     s.sel = Selection { anchor: s.doc.clamp(&a), focus: s.doc.clamp(&b) };
-    sel_result(s)
+    sel_result_with_text(s)
+}
+
+/// WHIQ (item 64, found by its before / after test): a selection inside one paragraph answers its text too, as select.text's match
+/// does — an agent checked each selection with document.selection before typing over it.
+fn sel_result_with_text(s: &Session) -> CmdResult {
+    let mut r = sel_result(s)?;
+    let (a, b) = s.sel.ordered();
+    if a != b
+        && a.story == b.story
+        && a.path == b.path
+        && let Some(t) = s.doc.para(a.story, &a.path).and_then(|p| p.text.get(a.off..b.off))
+    {
+        r["text"] = Value::String(t.to_string());
+    }
+    Ok(r)
 }
 
 /// A unit a selection grows by: what a double-click (word), Ctrl/⌘+click (sentence) or
@@ -369,7 +384,7 @@ fn select_unit(s: &mut Session, unit: Unit) -> CmdResult {
         let (a, b) = unit_range(s, &f, unit);
         s.sel = Selection { anchor: a, focus: b };
     }
-    sel_result(s)
+    sel_result_with_text(s)
 }
 
 fn select_word(s: &mut Session, _: &Value) -> CmdResult {
