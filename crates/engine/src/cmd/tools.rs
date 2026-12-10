@@ -66,7 +66,7 @@ fn is_english_entry(from: &str) -> bool {
 }
 
 /// Compare and Combine take the same settings.
-const COMPARE_PARAMS: &str = r#"{"path"?: string (revised document), "text"?: string (revised text), "original"?: string (original document; default: this one), "author"?: string (label changes with), "caseChanges"?: bool, "whiteSpace"?: bool, "formatting"?: bool (default true: differences count), "level"?: "word|character", "showIn"?: "original|revised|new" (revised/new: an untitled document), "moves"|"comments"|"tables"|"headersFooters"|"footnotes"|"textBoxes"|"fields"?: bool (accepted; not honoured yet except tables, always compared)}"#;
+const COMPARE_PARAMS: &str = r#"{"path"?: string (revised document), "text"?: string (revised text), "original"?: string (original document; default: this one), "author"?: string (label changes with), "caseChanges"?: bool, "whiteSpace"?: bool, "formatting"?: bool (default true: differences count), "level"?: "word|character", "showIn"?: "original|revised|new" (revised/new: an untitled document), "comments"?: bool (default true: the revised document's comments come with it, as Word's Compare brings them); tables are compared cell by cell when their rows and cells match}"#;
 
 /// AutoCorrect Options (Word keeps them per user; the front end saves them with its preferences).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1046,76 +1046,40 @@ fn compare(s: &mut Session, v: &Value) -> CmdResult {
         formatting: p::bool(v, "formatting").unwrap_or(true),
         characters: matches!(level, "character" | "char"),
     };
-    let not_honoured: Vec<&str> =
-        ["moves", "comments", "headersFooters", "footnotes", "textBoxes", "fields"].into_iter().filter(|k| v.get(*k).is_some()).collect();
     let author = p::str(v, "author").map(str::trim).filter(|a| !a.is_empty()).map(str::to_string).unwrap_or_else(|| s.author.clone());
     let date = super::now_iso();
     let old: Vec<Arc<Block>> = s.doc.body.clone();
-    let new: Vec<Arc<Block>> = revised.body.clone();
+    // WHIQ (item 64, found by its before / after test): the revised document's comments come into the compared document, as Word's
+    // Compare brings them (its Comments option, on by default); their anchors came over with the revised text and their comments did
+    // not (an empty comment, or none). Each takes a free id here, its anchors renumbered to it.
+    let new: Vec<Arc<Block>> = if p::bool(v, "comments").unwrap_or(true) && !revised.comments.is_empty() {
+        let mut map = std::collections::BTreeMap::new();
+        for (rid, c) in &revised.comments {
+            let blocks = revised.parts.get(&c.part).map(|x| x.blocks.clone()).unwrap_or_default();
+            let part = s.doc.try_add_part(wordcraft_doc::PartKind::Comment, blocks)?;
+            let ids = &s.doc.comments;
+            let id = wordcraft_doc::free_id(ids.keys().next_back().copied(), ids.keys().copied(), 0)
+                .ok_or_else(|| CmdError::Failed("no free comment id".into()))?;
+            s.doc.comments.insert(id, wordcraft_doc::Comment { part, parent: None, ..c.clone() });
+            map.insert(*rid, id);
+        }
+        for (rid, c) in &revised.comments {
+            if let (Some(id), Some(parent)) = (map.get(rid), c.parent.and_then(|p| map.get(&p))) {
+                if let Some(x) = s.doc.comments.get_mut(id) {
+                    x.parent = Some(*parent);
+                }
+            }
+        }
+        revised.body.iter().map(|b| Arc::new(renumber_comments(b, &map, 0))).collect()
+    } else {
+        revised.body.clone()
+    };
     s.doc.revisions.push(wordcraft_doc::Revision { kind: RevisionKind::Insert, author: author.clone(), date: date.clone(), move_name: None });
     let ins = (s.doc.revisions.len() - 1) as u32;
     s.doc.revisions.push(wordcraft_doc::Revision { kind: RevisionKind::Delete, author: author.clone(), date: date.clone(), move_name: None });
     let del = (s.doc.revisions.len() - 1) as u32;
-    let key = |b: &Arc<Block>| match &**b {
-        Block::Para(p) => opts.key(&p.plain_text()),
-        // Tables match as a whole, by their text.
-        Block::Table(_) => format!("\u{0}table\u{0}{}", opts.key(&block_text(b, 0))),
-    };
-    let ops = lcs_ops(&old.iter().map(key).collect::<Vec<_>>(), &new.iter().map(key).collect::<Vec<_>>());
-    let mut out: Vec<Arc<Block>> = Vec::new();
-    let (mut i, mut j) = (0usize, 0usize);
-    let mut changes = 0usize;
-    let mut k = 0;
-    while k < ops.len() {
-        match ops.get(k) {
-            Some(Op::Same) => {
-                let (a, b) = (old.get(i), new.get(j));
-                // The revised block, with its formatting changes tracked.
-                if let (Some(Block::Para(pa)), Some(Block::Para(pb))) = (a.map(|x| &**x), b.map(|x| &**x)) {
-                    let mut p = pb.clone();
-                    if opts.formatting && pa.text == pb.text {
-                        let before = s.doc.revisions.len();
-                        super::fmt_revisions::compare_formatting(pa, &mut p, &mut s.doc.revisions, &author, &date);
-                        if s.doc.revisions.len() > before || p != *pb {
-                            changes += 1;
-                        }
-                    }
-                    out.push(para_block(p));
-                } else if let Some(x) = b.or(a) {
-                    out.push(x.clone());
-                }
-                i += 1;
-                j += 1;
-                k += 1;
-            }
-            Some(_) => {
-                // A run of deletions and insertions: changed paragraphs pair up and are diffed
-                // word by word (or by character); the rest are deleted or inserted whole.
-                let run = ops.get(k..).unwrap_or_default().iter().take_while(|o| **o != Op::Same).count();
-                let dels = ops.get(k..k + run).unwrap_or_default().iter().filter(|o| **o == Op::Del).count();
-                let inss = run - dels;
-                for x in 0..dels.max(inss) {
-                    let (a, b) = (if x < dels { old.get(i + x) } else { None }, if x < inss { new.get(j + x) } else { None });
-                    match (a.map(|x| &**x), b.map(|x| &**x)) {
-                        (Some(Block::Para(pa)), Some(Block::Para(pb))) => out.push(para_block(word_diff(pa, pb, ins, del, &opts))),
-                        _ => {
-                            if let Some(x) = a {
-                                out.push(Arc::new(mark_block(x, &|c| c.del = Some(del), 0)));
-                            }
-                            if let Some(x) = b {
-                                out.push(Arc::new(mark_block(x, &|c| c.ins = Some(ins), 0)));
-                            }
-                        }
-                    }
-                    changes += 1;
-                }
-                i += dels;
-                j += inss;
-                k += run.max(1);
-            }
-            None => break,
-        }
-    }
+    let mut cx = DiffCx { ins, del, opts: &opts, revisions: &mut s.doc.revisions, author: &author, date: &date };
+    let (out, changes) = diff_blocks(&old, &new, &mut cx, 0);
     s.doc.body = out;
     s.doc.ensure_nonempty();
     if show_in != "original" || p::str(v, "original").is_some() {
@@ -1132,11 +1096,136 @@ fn compare(s: &mut Session, v: &Value) -> CmdResult {
     if as_block > 0 {
         notes.push(format!("{as_block} changed stretch(es) longer than {MAX_LCS} words were compared as one block (deleted and inserted whole past that)"));
     }
-    let mut out = json!({"changes": changes, "author": author, "notHonoured": not_honoured});
+    let mut out = json!({"changes": changes, "author": author});
     if !notes.is_empty() {
         out["notes"] = json!(notes);
     }
     Ok(out)
+}
+
+/// What a compare writes with: the revision ids of its insertions and deletions, its options, and where formatting changes go.
+struct DiffCx<'a> {
+    ins: u32,
+    del: u32,
+    opts: &'a CompareOptions,
+    revisions: &'a mut Vec<wordcraft_doc::Revision>,
+    author: &'a str,
+    date: &'a str,
+}
+
+/// The revised blocks with the differences from the original marked, and how many changes. Paragraphs match by text (an LCS);
+/// a changed paragraph paired with one is diffed word by word (or by character). WHIQ (item 64, found by its before / after test):
+/// a changed table paired with a table of the same rows and cells is compared cell by cell, as Word's Compare does — it was
+/// deleted and inserted whole, so one changed word in a clause table marked the whole table twice.
+fn diff_blocks(old: &[Arc<Block>], new: &[Arc<Block>], cx: &mut DiffCx, depth: usize) -> (Vec<Arc<Block>>, usize) {
+    let opts = cx.opts;
+    let key = |b: &Arc<Block>| match &**b {
+        Block::Para(p) => opts.key(&p.plain_text()),
+        // Tables match as a whole, by their text; a changed one is compared cell by cell when it pairs with one of its shape.
+        Block::Table(_) => format!("\u{0}table\u{0}{}", opts.key(&block_text(b, 0))),
+    };
+    let ops = lcs_ops(&old.iter().map(key).collect::<Vec<_>>(), &new.iter().map(key).collect::<Vec<_>>());
+    let mut out: Vec<Arc<Block>> = Vec::new();
+    let (mut i, mut j) = (0usize, 0usize);
+    let mut changes = 0usize;
+    let mut k = 0;
+    while k < ops.len() {
+        match ops.get(k) {
+            Some(Op::Same) => {
+                let (a, b) = (old.get(i), new.get(j));
+                // The revised block, with its formatting changes tracked.
+                if let (Some(Block::Para(pa)), Some(Block::Para(pb))) = (a.map(|x| &**x), b.map(|x| &**x)) {
+                    let mut p = pb.clone();
+                    if opts.formatting && pa.text == pb.text {
+                        let before = cx.revisions.len();
+                        super::fmt_revisions::compare_formatting(pa, &mut p, cx.revisions, cx.author, cx.date);
+                        if cx.revisions.len() > before || p != *pb {
+                            changes += 1;
+                        }
+                    }
+                    out.push(para_block(p));
+                } else if let Some(x) = b.or(a) {
+                    out.push(x.clone());
+                }
+                i += 1;
+                j += 1;
+                k += 1;
+            }
+            Some(_) => {
+                // A run of deletions and insertions: changed paragraphs pair up and are diffed word by word (or by character), changed
+                // tables of one shape cell by cell; the rest are deleted or inserted whole.
+                let run = ops.get(k..).unwrap_or_default().iter().take_while(|o| **o != Op::Same).count();
+                let dels = ops.get(k..k + run).unwrap_or_default().iter().filter(|o| **o == Op::Del).count();
+                let inss = run - dels;
+                for x in 0..dels.max(inss) {
+                    let (a, b) = (if x < dels { old.get(i + x) } else { None }, if x < inss { new.get(j + x) } else { None });
+                    match (a.map(|x| &**x), b.map(|x| &**x)) {
+                        (Some(Block::Para(pa)), Some(Block::Para(pb))) => {
+                            out.push(para_block(word_diff(pa, pb, cx.ins, cx.del, opts)));
+                            changes += 1;
+                        }
+                        (Some(Block::Table(ta)), Some(Block::Table(tb))) if depth < 16 && same_shape(ta, tb) => {
+                            let mut t = tb.clone();
+                            for (row, ra) in t.rows.iter_mut().zip(&ta.rows) {
+                                for (cell, ca) in row.cells.iter_mut().zip(&ra.cells) {
+                                    let revised = cell.blocks.clone();
+                                    let (blocks, n) = diff_blocks(&ca.blocks, &revised, cx, depth + 1);
+                                    cell.blocks = blocks;
+                                    changes += n;
+                                }
+                            }
+                            out.push(Arc::new(Block::Table(t)));
+                        }
+                        _ => {
+                            if let Some(x) = a {
+                                out.push(Arc::new(mark_block(x, &|c| c.del = Some(cx.del), 0)));
+                            }
+                            if let Some(x) = b {
+                                out.push(Arc::new(mark_block(x, &|c| c.ins = Some(cx.ins), 0)));
+                            }
+                            changes += 1;
+                        }
+                    }
+                }
+                i += dels;
+                j += inss;
+                k += run.max(1);
+            }
+            None => break,
+        }
+    }
+    (out, changes)
+}
+
+/// A copy of the block with its comment anchors' ids changed as `map` says (in tables, every cell's).
+fn renumber_comments(b: &Block, map: &std::collections::BTreeMap<u32, u32>, depth: usize) -> Block {
+    match b {
+        Block::Para(p) => {
+            let mut p = p.clone();
+            for o in &mut p.objects {
+                if let InlineObject::CommentStart { id } | InlineObject::CommentEnd { id } = o
+                    && let Some(n) = map.get(id)
+                {
+                    *id = *n;
+                }
+            }
+            Block::Para(p)
+        }
+        Block::Table(t) => {
+            let mut t = t.clone();
+            if depth < 16 {
+                for c in t.rows.iter_mut().flat_map(|r| r.cells.iter_mut()) {
+                    c.blocks = c.blocks.iter().map(|x| Arc::new(renumber_comments(x, map, depth + 1))).collect();
+                }
+            }
+            Block::Table(t)
+        }
+    }
+}
+
+/// Two tables of the same rows, each row of the same number of cells: compared cell by cell.
+fn same_shape(a: &wordcraft_doc::table::Table, b: &wordcraft_doc::table::Table) -> bool {
+    a.rows.len() == b.rows.len() && a.rows.iter().zip(&b.rows).all(|(x, y)| x.cells.len() == y.cells.len())
 }
 
 /// A block's text (a table's cells in order), for matching blocks.
@@ -1808,6 +1897,51 @@ mod tests {
         assert!(r["changes"].as_u64().unwrap() >= 2);
         s.run("review.acceptAll", &json!({})).unwrap();
         assert_eq!(s.doc.plain_text(StoryRef::Body), "The dog sat.\nKeep this.\nNew line here.");
+    }
+
+    /// WHIQ (item 64, found by its before / after test): a changed table is compared cell by cell, as Word's Compare does — one
+    /// changed word in a clause table marked the whole table deleted and inserted again — and the revised document's comments come
+    /// with it (an anchor without its comment, or none).
+    #[test]
+    fn compare_goes_into_a_changed_table_by_cell_and_brings_the_revised_comments() {
+        let md = |x: &str| format!("Clauses\n\n| Clause | Text |\n| --- | --- |\n| C-002 | Negotiation for {x} calendar days. |\n| C-003 | Executed in English. |\n");
+        let original = crate::io::open_bytes("o.md", md("30").as_bytes()).unwrap();
+        let mut rev = Session::new(crate::io::open_bytes("r.md", md("21").as_bytes()).unwrap());
+        rev.run("select.text", &json!({"text": "Executed in English"})).unwrap();
+        rev.run("review.newComment", &json!({"text": "Check the language clause."})).unwrap();
+        let dir = std::env::temp_dir().join(format!("wc-cmp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("revised.docx");
+        std::fs::write(&path, crate::io::save_bytes("revised.docx", &rev.doc).unwrap()).unwrap();
+        let mut s = Session::new(original);
+        let r = s.run("review.compare", &json!({"path": path.to_str().unwrap()})).unwrap();
+        let t = s.doc.body.iter().find_map(|b| if let Block::Table(t) = &**b { Some(t.clone()) } else { None }).unwrap();
+        let marked = |c: &wordcraft_doc::table::Cell| {
+            c.blocks.iter().any(|b| matches!(&**b, Block::Para(p) if p.runs.iter().any(|r| r.props.ins.is_some() || r.props.del.is_some())))
+        };
+        let cells: Vec<(usize, usize)> =
+            t.rows.iter().enumerate().flat_map(|(i, r)| r.cells.iter().enumerate().filter(|(_, c)| marked(c)).map(move |(j, _)| (i, j))).collect();
+        assert_eq!(cells, vec![(1, 1)], "only the changed cell is marked: {r}");
+        assert_eq!(r["changes"], 1, "{r}");
+        assert_eq!(s.doc.comments.len(), 1, "{r}");
+        let c = s.doc.comments.values().next().unwrap().clone();
+        assert_eq!(s.doc.plain_text(StoryRef::Part(c.part)), "Check the language clause.");
+        s.run("review.acceptAll", &json!({})).unwrap();
+        assert!(s.doc.plain_text(StoryRef::Body).contains("Negotiation for 21 calendar days."), "{}", s.doc.plain_text(StoryRef::Body));
+        // comments: false leaves them out
+        let mut s = Session::new(crate::io::open_bytes("o.md", md("30").as_bytes()).unwrap());
+        s.run("review.compare", &json!({"path": path.to_str().unwrap(), "comments": false})).unwrap();
+        assert!(s.doc.comments.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// WHIQ (item 64): select.text says what it selected, as its near match does (an agent checked each selection with a second call).
+    #[test]
+    fn select_text_says_what_it_selected() {
+        let mut s = Session::new(Document::from_text("Pay within 45 calendar days.\nPay within 45 calendar days again."));
+        let r = s.run("select.text", &json!({"text": "45 calendar days", "occurrence": 2})).unwrap();
+        assert_eq!(r["match"], json!({"found": "45 calendar days", "kind": "exact", "score": 1, "occurrence": 2}));
+        assert_eq!(r["anchor"]["path"], json!([1]));
     }
 
     #[test]

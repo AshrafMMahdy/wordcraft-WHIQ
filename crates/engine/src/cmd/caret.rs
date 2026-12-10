@@ -457,7 +457,11 @@ fn select_text(s: &mut Session, v: &Value) -> CmdResult {
                 if count == n {
                     s.sel =
                         Selection { anchor: Pos { story, path: path.clone(), off: i }, focus: Pos { story, path: path.clone(), off: i + needle.len() } };
-                    return sel_result(s);
+                    // WHIQ (item 64, found by its before / after test): the answer says what was selected, as a near match's does —
+                    // an agent checked each selection with a second call before typing over it
+                    let mut r = sel_result(s)?;
+                    r["match"] = serde_json::json!({"found": needle, "kind": "exact", "score": 1, "occurrence": n});
+                    return Ok(r);
                 }
             }
         }

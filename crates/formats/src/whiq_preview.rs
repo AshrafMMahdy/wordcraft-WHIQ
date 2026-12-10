@@ -19,7 +19,7 @@
 //!   table larger than a part is split between rows, its header rows repeated in each piece.
 //!   List numbers, note numbers and open comments carry over from the parts before.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use wordcraft_doc::graphic::{Graphic, GraphicItem, PathSeg, TextAlign};
@@ -425,7 +425,10 @@ struct Walker<'a> {
     css_pictures: Vec<(String, String)>,
     css_by_media: HashMap<String, String>,
     hf_cache: HashMap<u32, String>,
-    revs: [HashSet<u32>; 3],
+    /// WHIQ (item 64): the segment being written (every text segment and paragraph end counts one), and the last stretch of
+    /// each kind of change (its revision and segment): a change counts once per stretch, as the change report lists them.
+    seq: u64,
+    last_rev: [Option<(u32, u64)>; 3],
     stats: Stats,
     warnings: Vec<String>,
 }
@@ -457,7 +460,8 @@ impl<'a> Walker<'a> {
             css_pictures: Vec::new(),
             css_by_media: HashMap::new(),
             hf_cache: HashMap::new(),
-            revs: Default::default(),
+            seq: 0,
+            last_rev: [None; 3],
             stats: Stats::default(),
             warnings: Vec::new(),
         }
@@ -1277,6 +1281,7 @@ impl<'a> Walker<'a> {
         }
         let inner = self.segs_html(&segs, &base);
         html.push_str(&inner);
+        self.seq += 1;
         if self.markup
             && let Some(r) = p.mark.ins.or(p.mark.del)
         {
@@ -1330,10 +1335,15 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// WHIQ (item 64, found by its before / after test): a change counts once per marked stretch, as review.changeReport lists
+    /// them; it counted revisions, and one revision can mark several stretches (a compare marks every change with one, an earlier
+    /// file may share one), so five changes read as one insertion and one deletion.
     fn count_rev(&mut self, k: usize, r: u32) {
-        if let Some(set) = self.revs.get_mut(k)
-            && set.insert(r)
-        {
+        let seq = self.seq;
+        let Some(last) = self.last_rev.get_mut(k) else { return };
+        let continues = matches!(*last, Some((lr, ls)) if lr == r && (ls == seq || ls + 1 == seq));
+        *last = Some((r, seq));
+        if !continues {
             match k {
                 0 => self.stats.insertions += 1,
                 1 => self.stats.deletions += 1,
@@ -1375,6 +1385,7 @@ impl<'a> Walker<'a> {
     fn segs_html(&mut self, segs: &[Seg], base: &ResolvedChar) -> String {
         let mut o = String::new();
         for s in segs {
+            self.seq += 1;
             match s {
                 Seg::Text { text, rc } => {
                     self.stats.characters += text.chars().count();
@@ -1790,6 +1801,7 @@ impl<'a> Walker<'a> {
             }
         }
         let mut body = self.segs_md(&segs);
+        self.seq += 1;
         if self.markup
             && let Some(r) = p.mark.ins.or(p.mark.del)
         {
@@ -1841,6 +1853,7 @@ impl<'a> Walker<'a> {
         // Comments opened in this paragraph whose text is highlighted (`{==`).
         let mut here: Vec<u32> = Vec::new();
         for s in segs {
+            self.seq += 1;
             match s {
                 Seg::Text { text, rc } => {
                     self.stats.characters += text.chars().count();
@@ -2552,6 +2565,20 @@ mod tests {
         assert!(r.text.contains("<del class=\"rv-del\" title=\"Deleted by Bob, 2026-10-29 08:00\">ten</del>"), "{}", r.text);
         assert!(r.text.contains("<ins class=\"rv-ins\" title=\"Inserted by Alice, 2026-10-30 09:15\">twelve</ins>"));
         assert_eq!((r.stats.insertions, r.stats.deletions), (1, 1));
+        // (item 64) one revision marking two separate stretches (a compare marks every change with one) counts two, as the change
+        // report lists them; a stretch split by formatting, or across a deleted paragraph mark, is one
+        let mut two = tracked_doc();
+        if let Some(Block::Para(p)) = two.body.first().map(|b| (**b).clone()) {
+            let mut p = p;
+            p.insert_text(p.len(), " Also ", &CharProps::default()).unwrap();
+            p.insert_text(p.len(), "now", &CharProps { ins: Some(0), ..Default::default() }).unwrap();
+            p.insert_text(p.len(), " here", &CharProps { ins: Some(0), bold: Some(true), ..Default::default() }).unwrap();
+            two.body = vec![para_block(p)];
+        }
+        let r = render_html(&two, &Options::default(), Window::Part(1)).unwrap();
+        assert_eq!((r.stats.insertions, r.stats.deletions), (2, 1), "{}", r.text);
+        let m = render_markdown(&two, &Options::default(), Window::Part(1)).unwrap();
+        assert_eq!((m.stats.insertions, m.stats.deletions), (2, 1), "{}", m.text);
         // Without markup: the text as if accepted.
         let r = render_html(&d, &Options { markup: false, ..Options::default() }, Window::Part(1)).unwrap();
         assert!(

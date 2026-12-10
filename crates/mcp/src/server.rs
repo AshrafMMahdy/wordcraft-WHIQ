@@ -23,8 +23,11 @@ default: the active one); save writes it (.docx and the other Word formats save 
 HTML, Markdown, text — writes a copy); close frees one. inspect gives the structure, export_markdown reads any size as Markdown \
 (markup: false the text as accepted; `out` writes it to a file), render draws pages to look at. Every other action is a command — a review too, as in Word: review.trackChanges, the words \
 selected (select.text, with fuzzy: true for a near match) and typed over or commented on (review.newComment), review.changeReport \
-lists the tracked changes, review.resolve accepts or rejects them, review.compare compares two versions: find ids and parameters with \
-list_commands and run them with execute (or several with batch). Common commands: text.insert {text, paragraphs?: true (each line a \
+lists the tracked changes, review.resolve accepts or rejects them, review.compare compares two versions — a review in one batch: \
+[{command:\"review.trackChanges\", params:{value:true}}, {command:\"select.text\", params:{text:\"30 days\"}}, {command:\"text.insert\", \
+params:{text:\"21 days\"}}, {command:\"select.text\", params:{text:\"a sentence quoted loosely\", fuzzy:true}}, {command:\"text.delete\"}, \
+{command:\"select.text\", params:{text:\"Provisional Sums\"}}, {command:\"review.newComment\", params:{text:\"…\"}}] (each select.text \
+answers the text it selected). Find other ids and parameters with list_commands and run them with execute (or several with batch). Common commands: text.insert {text, paragraphs?: true (each line a \
 paragraph)}, text.newParagraph, select.text {text, occurrence?}, para.style {style}, format.bold, styles.applyTheme {theme}. \
 Positions are {story:\"body\", path:[block,(row,cell,block)...], off:byteOffset}. Typical flow: new → execute text.insert \
 {text:\"Hello\"} → execute text.newParagraph → execute para.style {style:\"Heading 1\"} → execute select.text {text:\"Hello\"} → \

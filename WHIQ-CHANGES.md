@@ -713,3 +713,19 @@ desktop app only, as before.
   guessed them), argument synonyms and `background` (an older name of `async`) are refused with the closest names.
 - Readers: `crates/mcp` and `tests/mcp-contract` rewritten on the commands; `smoke.sh` expects `FORMAT_BOLD` refused with
   `format.bold` closest (its fonts check needs `CRAFT_FONTS_DIR`, as before).
+- **Found by item 64's before / after test, fixed.**
+  - `review.compare` compared a changed table as one block: one changed word in a clause table marked the whole table deleted and
+    inserted again (27 and 27 changes for two edits in the contract test). A changed table that pairs with a table of the same rows
+    and cells is now compared cell by cell, as Word's Compare does (`diff_blocks`, recursive into cells).
+  - `review.compare` dropped the revised document's comments (their anchors came over with the text, the comments did not: an empty
+    comment, or none). They now come into the result with their text and replies, as Word's Compare brings them (its Comments
+    option, on by default; `comments: false` leaves them out). The parameters listed as "accepted; not honoured yet" (moves,
+    headersFooters, footnotes, textBoxes, fields) are no longer listed: a parameter not read is refused in words (rule A).
+  - `select.text` answered only where the selection is; an agent checked each selection with a second call before typing over it.
+    It now says what it selected, as its near match does: `match: {found, kind: "exact", score: 1, occurrence}`.
+  - The export's `stats.insertions` / `deletions` counted revisions, and one revision can mark several stretches (a compare marks
+    every change with one; an earlier file may share one): five changes read as one insertion and one deletion. They now count each
+    marked stretch, as review.changeReport lists them.
+  - The instructions give a review in one batch (track changes, select, type over, delete, comment).
+  - Tests: `compare_goes_into_a_changed_table_by_cell_and_brings_the_revised_comments`, `select_text_says_what_it_selected`,
+    `tracked_changes_are_marked_with_author_and_date` (one revision over two stretches counts two).
