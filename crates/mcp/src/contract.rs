@@ -196,8 +196,9 @@ pub fn find_ci(hay: &str, needle: &str, occurrence: usize) -> Option<usize> {
 }
 
 /// Arguments every tool takes besides its own (see [`crate::tools::tool_definitions`]): the same
-/// in every craft app.
-pub const COMMON_ARGS: &[&str] = &["caller", "async", "overwrite"];
+/// in every craft app. (Review of item 64: `overwrite` is an argument of the tools that write a file — save, export_markdown,
+/// execute, batch — in their schemas; on any other tool it was taken and did nothing.)
+pub const COMMON_ARGS: &[&str] = &["caller", "async"];
 
 /// Arguments checked against the schema's `properties` by their exact names (another name is refused, item 64) and types (item
 /// 26). `Err` when a required argument is missing.
@@ -220,7 +221,9 @@ pub fn normalise_args(args: &Value, schema: &Value) -> Result<(Value, Vec<String
                     return Err(ToolError::new(
                         "invalid_argument",
                         format!("`{k}` is not an argument of this tool; nothing was done"),
-                        if near.is_empty() {
+                        if k == "overwrite" {
+                            "leave it out: this tool writes no file (save, export_markdown, execute and batch write one)".to_string()
+                        } else if near.is_empty() {
                             format!("the tool takes: {}", names.join(", "))
                         } else {
                             format!("send it as {} (the tool takes: {})", near.join(" or "), names.join(", "))
@@ -559,6 +562,16 @@ pub fn trim(v: Value, from: usize, max: usize) -> Value {
 mod tests {
     use super::*;
 
+
+    /// Review of item 64: `overwrite` is an argument of the tools that write a file (in their schemas), refused on any other.
+    #[test]
+    fn overwrite_only_where_a_tool_writes() {
+        let reads = json!({"type": "object", "properties": {"kind": {"type": "string"}}});
+        let e = normalise_args(&json!({"overwrite": true}), &reads).unwrap_err();
+        assert!(e.reason.contains("`overwrite` is not an argument") && e.next_step.contains("writes no file"), "{e:?}");
+        let writes = json!({"type": "object", "properties": {"path": {"type": "string"}, "overwrite": {"type": "boolean"}}});
+        assert!(normalise_args(&json!({"overwrite": true}), &writes).is_ok());
+    }
     #[test]
     fn a_misspelt_name_finds_its_closest() {
         let tools = ["save_document", "open_document", "server_status"];

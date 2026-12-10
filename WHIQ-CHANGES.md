@@ -753,3 +753,6 @@ desktop app only, as before.
   - Tests: `select_text_reads_the_text_as_shown`, `compare_keeps_the_comment_anchors_of_both_documents`,
     `a_theme_sets_the_fonts_and_colours_as_one_style_batch` (refusals), MCP
     `parameters_by_their_names_and_a_comparison_beside_the_open_document`; contract tests updated.
+  - `overwrite` is an argument of the tools that write a file (save, export_markdown, execute, batch — in their schemas), refused on
+    any other with "this tool writes no file" (it was a common argument every tool took and most ignored). Test:
+    `overwrite_only_where_a_tool_writes`.
