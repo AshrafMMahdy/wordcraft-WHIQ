@@ -126,12 +126,12 @@ fn common_props(name: &str) -> Vec<(&'static str, Value)> {
         v.push(("continue_from", n("Where to resume an answer cut by size (its continue_from)")));
     } else if name == "execute" {
         // (item 29.8) a command that only reads, the change list and a check run page the same way
-        v.push(("continue_from", n("Where to resume an answer cut by size (its continue_from), for a call that only reads (a command that changes nothing, action list, check: true)")));
+        v.push(("continue_from", n("Where to resume an answer cut by size (its continue_from), for a call that only reads (a command that changes nothing)")));
     }
     if !NO_DOCUMENT.contains(&name) && !OPENS_DOCUMENT.contains(&name) {
         v.push(("document", s("The document to act on: the `document` handle open / new returned (default: the active one)")));
     }
-    if matches!(name, "save" | "export_markdown" | "execute" | "batch") || name.starts_with("review") {
+    if matches!(name, "save" | "export_markdown" | "execute" | "batch") {
         v.push(("overwrite", b("Replace an existing file at the path. Without it the existing file is kept as OLD_<name> and the response says so")));
     }
     v
@@ -161,7 +161,7 @@ fn own_tools() -> Vec<Value> {
         def(
             "cancel",
             "Cancel",
-            "Stop the running call (or job `job_id`) at its next safe point. The document is put back as it was before the call (a review edit batch, a batch of commands, a multi-paragraph text.insert: nothing of it stays; a PDF export writes no file); a page range being rendered answers with continue_from. The stopped call answers with code `cancelled` (job status `cancelled`, for a job). queued: true also drops the calls waiting behind it. Answered even while the call runs.",
+            "Stop the running call (or job `job_id`) at its next safe point. The document is put back as it was before the call (a batch of commands, a multi-paragraph text.insert: nothing of it stays; a PDF export writes no file); a page range being rendered answers with continue_from. The stopped call answers with code `cancelled` (job status `cancelled`, for a job). queued: true also drops the calls waiting behind it. Answered even while the call runs.",
             json!({"job_id": s("The job to stop (default: the running call)"), "queued": b("Also drop the calls waiting behind the running one (each answers `cancelled`)")}),
             &[],
         ),
@@ -1278,7 +1278,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     warnings.extend(wordcraft_engine::doc::notes::take());
     let max = crate::answer_cap::MAX_ANSWER_CHARS;
     // (item 29.8) a call that only reads pages a long answer by size, as the read tools the commands replaced did (get_text,
-    // list_changes, find_anchor): a command that changes nothing, the change list, a check run
+    // list_changes, find_anchor): a command that changes nothing
     let read_only = ann(&name).read_only
         || (name == "execute" && args.get("command").and_then(Value::as_str).is_some_and(reads_only));
     let from = if read_only { args.get("continue_from").and_then(Value::as_u64).unwrap_or(0) as usize } else { 0 };
