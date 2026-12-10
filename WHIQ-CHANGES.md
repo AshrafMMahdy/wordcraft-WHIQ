@@ -756,3 +756,7 @@ desktop app only, as before.
   - `overwrite` is an argument of the tools that write a file (save, export_markdown, execute, batch — in their schemas), refused on
     any other with "this tool writes no file" (it was a common argument every tool took and most ignored). Test:
     `overwrite_only_where_a_tool_writes`.
+- **Item 64.3 and 64.4 (owner, 2026-12-10).** list_commands takes `query`, `offset`, `limit` (and `continue_from`) and answers
+  {items, total, offset}, as the five engines now do. A batch whose command fails is undone whole (the document as it was before
+  the call), as GridCraft's is, unless keepGoing — a review sent as one batch lands whole or not at all, as review_edit did. Tests:
+  `a_failed_batch_command_undoes_the_batch`, the contract's list_commands paging.

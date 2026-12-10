@@ -57,8 +57,11 @@ pub fn tool_definitions() -> Value {
         tool(
             "list_commands",
             "List commands",
-            "Every WordCraft command: id, label, ribbon location, shortcut and params. Filter with `query`.",
-            obj(json!({"query": s("Case-insensitive filter on id/label/location")}), &[]),
+            "Every WordCraft command: id, label, ribbon location, shortcut and params, as {items, total, offset}. Filter with `query`; page with offset / limit.",
+            obj(
+                json!({"query": s("Case-insensitive filter on id/label/location"), "offset": n("Skip this many commands (default 0)"), "limit": n("Return at most this many (default: every match)")}),
+                &[]
+            ),
             true
         ),
         tool(
@@ -168,10 +171,15 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value) -> ToolResult {
                                     .any(|k| c.get(*k).and_then(Value::as_str).is_some_and(|x| x.to_lowercase().contains(&q)))
                         })
                         .collect();
+                    // WHIQ (item 64.3, owner 2026-12-10): one way in the five engines — query, offset, limit, continue_from — and one
+                    // answer, {items, total, offset}
+                    let total = f.len();
+                    let offset = a.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+                    let limit = a.get("limit").and_then(Value::as_u64).map_or(usize::MAX, |l| l as usize);
                     // WHIQ (item 29.8): the parameters a routed command reads beyond the engine's summary
-                    let mut f = Value::Array(f);
-                    crate::whiq::with_extras(&mut f);
-                    ToolResult::json(&f)
+                    let mut items = Value::Array(f.into_iter().skip(offset).take(limit).collect());
+                    crate::whiq::with_extras(&mut items);
+                    ToolResult::json(&json!({"items": items, "total": total, "offset": offset}))
                 }
                 Ok(v) => ToolResult::json(&v),
                 Err(e) => ToolResult::error(e),

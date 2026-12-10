@@ -728,6 +728,11 @@ fn annotations_say_what_each_tool_does() {
     // a command shows the parameters its route reads (the tool it replaced read them): an agent finds them with the command
     let l = m.ok("list_commands", json!({"query": "text.insert"}));
     assert!(l.to_string().contains("paragraphs?: bool"), "{l}");
+    // (item 64.3) one way in the five engines: query, offset, limit — one answer, {items, total, offset}
+    let l = m.ok("list_commands", json!({"query": "format.", "offset": 1, "limit": 2}));
+    assert!(l["items"].as_array().unwrap().len() == 2 && l["total"].as_u64().unwrap() > 2 && l["offset"] == 1, "{l}");
+    let e = m.err("list_commands", json!({"filter": "format."}), "invalid_argument");
+    assert!(e["next_step"].as_str().unwrap().contains("query"), "{e}");
     // the command door says what it runs and how a batch fails
     let desc = |n: &str| tools.iter().find(|t| t["name"] == n).unwrap()["description"].as_str().unwrap().to_string();
     assert!(desc("execute").contains("list_commands") && desc("execute").contains("are the tools new / open"), "{}", desc("execute"));

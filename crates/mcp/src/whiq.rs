@@ -332,10 +332,10 @@ finds them and says their params). E.g. {\"command\": \"format.bold\"}, {\"comma
 (a find, a list) pages its answer by size (continue_from). Creating, opening, saving and closing are the tools new / open / \
 save / close.";
 
-const BATCH_DESC: &str = "Run many commands in one call, in order: each item is {command, params} as for execute. Stops at the \
-first error unless keepGoing: the commands before it are kept and the error says which failed (`failed_at`, `results`), so send \
-that one and the ones after it again (fixed); with keepGoing the rest run and each result says ok or its error. A cancel (stop) \
-undoes the whole batch: the document is as it was before the call.";
+const BATCH_DESC: &str = "Run many commands in one call, in order: each item is {command, params} as for execute. One command \
+failing undoes the whole batch (the document is as it was before the call) and the error says which failed (`failed_at`, `results`): \
+fix it and send the batch again; with keepGoing the rest run past a failure, what worked is kept and each result says ok or its \
+error. A cancel (stop) undoes the whole batch too.";
 
 /// (item 29.8) The tools the platform calls itself, marked `_meta["whiq/audience"] = "platform"`.
 pub const PLATFORM_TOOLS: [&str; 2] = ["render_preview", "evict"];
@@ -959,7 +959,8 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
             let total = list.len();
             let mut out = Vec::new();
             // WHIQ parity pass: a cancelled call leaves the document as it was before the call
-            // (call_tool took its snapshot). A failed command keeps the ones before it (below).
+            // (call_tool took its snapshot). WHIQ (item 64.4, owner 2026-12-10): a failed command undoes the whole batch too, unless
+            // keepGoing, as GridCraft's batch does — a review sent as one batch lands whole or not at all, as review_edit did.
             for (i, c) in list.into_iter().enumerate() {
                 progress(i as u64, total as u64, "batch commands");
                 let id = c.get("command").and_then(Value::as_str).unwrap_or("").to_string();
@@ -984,12 +985,18 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
                     Err(e) => {
                         out.push(json!({"command": id, "ok": false, "error": e.to_json()}));
                         if !keep {
+                            let rolled = b.rollback_call();
                             return Err(ToolError::new(
                                 e.code,
                                 format!("command {} of {total} (`{id}`) failed: {}", i + 1, e.reason),
-                                format!("{}; the commands before it ran (see results); pass keepGoing: true to run the rest anyway", e.next_step),
+                                if rolled {
+                                    format!("{}; nothing of the batch was kept (the document is as it was before it): fix that command and send the batch again, or pass keepGoing: true to run the rest past a failure", e.next_step)
+                                } else {
+                                    format!("{}; the commands before it ran (see results); pass keepGoing: true to run the rest anyway", e.next_step)
+                                },
                             )
                             .with("results", json!(out))
+                            .with("rolled_back", json!(rolled))
                             .with("failed_at", json!(i)));
                         }
                     }

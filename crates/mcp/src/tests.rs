@@ -428,17 +428,26 @@ fn a_failed_save_takes_back_the_creator_it_stamped() {
     assert_eq!(text(&mut s), "Unsaved");
 }
 
-/// A batch keeps its rule: a failed command keeps the commands before it.
+/// Item 64.4 (owner 2026-12-10): a failed command undoes the whole batch, as GridCraft's does (it kept the commands before it); with
+/// keepGoing what worked is kept.
 #[test]
-fn a_failed_batch_command_keeps_the_ones_before_it() {
+fn a_failed_batch_command_undoes_the_batch() {
     let mut s = Faulty::server("text.insert", 2, false);
     let e = tool_err(
         &mut s,
         "batch",
-        json!({"commands": [{"command": "text.insert", "params": {"text": "kept"}}, {"command": "text.insert", "params": {"text": " lost"}}]}),
+        json!({"commands": [{"command": "text.insert", "params": {"text": "undone"}}, {"command": "text.insert", "params": {"text": " failed"}}]}),
     );
     assert_eq!(e["failed_at"], 1, "{e}");
-    assert!(e.get("rolled_back").is_none(), "{e}");
+    assert_eq!(e["rolled_back"], true, "{e}");
+    assert!(e["next_step"].as_str().unwrap().contains("nothing of the batch was kept"), "{e}");
+    assert_eq!(text(&mut s), "");
+    let mut s = Faulty::server("text.insert", 2, false);
+    tool(
+        &mut s,
+        "batch",
+        json!({"commands": [{"command": "text.insert", "params": {"text": "kept"}}, {"command": "text.insert", "params": {"text": " failed"}}], "keepGoing": true}),
+    );
     assert_eq!(text(&mut s), "kept");
 }
 
