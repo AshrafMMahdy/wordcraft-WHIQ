@@ -606,9 +606,9 @@ fn type_paragraphs(b: &mut dyn Backend, a: &Value, whole_call: bool) -> Result<V
     Ok(last)
 }
 
-/// The command select.text as the tool select_text selected (item 29.8): occurrence 0 refused, the same text in another case selected
-/// (and said), and the closest phrases when the text is not there.
-fn select_text(b: &mut dyn Backend, a: &Value, warnings: &mut Vec<String>) -> Result<Value, ToolError> {
+/// The command select.text as the tool select_text selected (item 29.8): occurrence 0 refused, and the closest phrases when the text is
+/// not there.
+fn select_text(b: &mut dyn Backend, a: &Value) -> Result<Value, ToolError> {
     let text = a.get("text").and_then(Value::as_str).unwrap_or("");
     // (item 26: occurrence 0 is refused; it was read as 1)
     let occ = match a.get("occurrence").and_then(Value::as_u64) {
@@ -632,25 +632,21 @@ fn select_text(b: &mut dyn Backend, a: &Value, warnings: &mut Vec<String>) -> Re
         Err(e) if e.contains("not found") => {
             let doc =
                 exec(b, "document.text", json!({})).ok().and_then(|v| v.get("text").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
-            // The same text in other case: select that, and say so.
-            if let Some(at) = contract::find_ci(&doc, text, occ) {
-                let len = doc.get(at..).map(|r| r.char_indices().nth(text.chars().count()).map_or(r.len(), |(i, _)| i)).unwrap_or(0);
-                let found = doc.get(at..at + len).unwrap_or(text).to_string();
-                let k = doc.get(..at).map_or(0, |before| before.matches(found.as_str()).count()) + 1;
-                if let Ok(v) = exec(b, "select.text", json!({"text": found, "occurrence": k})) {
-                    warnings.push(format!("`{text}` matched `{found}` ignoring case"));
-                    return Ok(v);
-                }
-            }
+            // (review of item 64: the same text in another case was selected here, its match said "exact"; a match ignoring case is
+            // the engine's own, asked for with matchCase: false, and its answer says how it matched)
             let near = contract::closest_phrases(&doc, text, 5);
             let list: Vec<String> = near.iter().map(|(p, _)| p.clone()).collect();
+            let what = e.strip_prefix("failed: ").unwrap_or(&e).to_string();
             Err(ToolError::new(
                 "not_found",
-                format!("`{text}` is not in the document"),
+                if what.contains("as occurrence") { what } else { format!("`{text}` is not in the document") },
                 if list.is_empty() {
-                    "check the text with export_markdown (markup: false) and select something that is there".to_string()
+                    "check the text with export_markdown (markup: false), or send matchCase: false (another case) or fuzzy: true (the closest phrase)".to_string()
                 } else {
-                    format!("select one of the closest matches: {}", list.iter().map(|p| format!("`{p}`")).collect::<Vec<_>>().join(", "))
+                    format!(
+                        "select one of the closest matches: {}; or send matchCase: false (another case) or fuzzy: true (the closest phrase)",
+                        list.iter().map(|p| format!("`{p}`")).collect::<Vec<_>>().join(", ")
+                    )
                 },
             )
             .with("closest", json!(list)))
@@ -700,6 +696,22 @@ fn command(b: &mut dyn Backend, id: &str, params: Value, whole_call: bool, warni
             ));
         }
     }
+    // (review of item 64) a comparison shown in a new document, or of another original, is a new document: the open one stays as it
+    // is under its handle (it was replaced by the comparison, unsaved work and all), and the result gets a handle of its own
+    if (id.eq_ignore_ascii_case("review.compare") || id.eq_ignore_ascii_case("review.combine"))
+        && (params.get("original").is_some_and(|x| !x.is_null()) || matches!(params.get("showIn").and_then(Value::as_str), Some("revised" | "new")))
+    {
+        if !b.copy_slot() {
+            return Err(ToolError::new(
+                "invalid_argument",
+                "a comparison shown in a new document needs a server that keeps several documents open; this one would replace the open document",
+                "compare with showIn \"original\" (the changes marked in the open document), or save the open document first",
+            ));
+        }
+        let r = exec_forgiving(b, id, params, warnings);
+        b.end_open(r.is_ok());
+        return r;
+    }
     if matches!(id.to_ascii_lowercase().as_str(), "text.insert" | "select.text") {
         if let Some(o) = params.get("occurrence").filter(|o| !o.is_u64()) {
             return Err(ToolError::new(
@@ -711,7 +723,7 @@ fn command(b: &mut dyn Backend, id: &str, params: Value, whole_call: bool, warni
     }
     match id.to_ascii_lowercase().as_str() {
         "text.insert" => insert_text(b, &params, whole_call, warnings),
-        "select.text" => select_text(b, &params, warnings),
+        "select.text" => select_text(b, &params),
         _ => exec_forgiving(b, id, params, warnings),
     }
 }

@@ -79,7 +79,7 @@ pub fn specs() -> Vec<CommandSpec> {
         .params(r#"{"text"?: string|null} (no text: switch the title on or off)"#)
         .when(has_chart),
         CommandSpec::new("chart.legend", "Legend", "Chart Design › Chart Layouts › Add Chart Element", |s, v| {
-            let pos = match p::str(v, "pos").or_else(|| p::str(v, "position")) {
+            let pos = match p::str(v, "pos") {
                 Some(id) if id.eq_ignore_ascii_case("none") => Some(None),
                 Some(id) => Some(Some(LegendPos::from_id(id).ok_or_else(|| CmdError::Params("`pos`: right|left|top|bottom|none".into()))?)),
                 None => None,
@@ -96,13 +96,13 @@ pub fn specs() -> Vec<CommandSpec> {
         .params(r#"{"pos"?: "right|left|top|bottom|none"} (no pos: switch the legend on or off)"#)
         .when(has_chart),
         CommandSpec::new("chart.dataLabels", "Data Labels", "Chart Design › Chart Layouts › Add Chart Element", |s, v| {
-            let on = p::bool(v, "on").or_else(|| p::bool(v, "value"));
+            let on = p::bool(v, "on");
             edit(s, move |c| {
                 c.data_labels = on.unwrap_or(!c.data_labels);
                 Ok(())
             })
         })
-        .params(r#"{"on"?: bool} (no value: switch the data labels on or off)"#)
+        .params(r#"{"on"?: bool} (no on: switch the data labels on or off)"#)
         .when(has_chart),
     ]
 }

@@ -48,9 +48,10 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("caret.pageUp", "Page Up", "Navigation", |s, v| page(s, v, -1)).key("PageUp").params(EXTEND).pure(),
         CommandSpec::new("caret.pageDown", "Page Down", "Navigation", |s, v| page(s, v, 1)).key("PageDown").params(EXTEND).pure(),
         CommandSpec::new("caret.set", "Set Caret", "Navigation", set)
-            .params(r#"{"pos": Pos, "extend"?: bool} | {"page": n, "x": pt, "y": pt}"#)
+            .params(r#"{"pos": Pos, "extend"?: bool} | {"page": n, "x": pt, "y": pt, "story"?: Story, "extend"?: bool}"#)
             .pure(),
-        CommandSpec::new("select.all", "Select All", "Home › Editing › Select", select_all).key("Mod+A").pure(),
+        CommandSpec::new("select.all", "Select All", "Home › Editing › Select", select_all)
+            .params(r#"{"whole"?: bool (in a table: the whole story at once, not the cell, row and table first)}"#).key("Mod+A").pure(),
         CommandSpec::new("select.range", "Select Range", "Navigation", select_range).params(r#"{"anchor": Pos, "focus": Pos}"#).pure(),
         CommandSpec::new("select.word", "Select Word", "Navigation", select_word).pure(),
         CommandSpec::new("select.sentence", "Select Sentence", "Navigation", select_sentence).pure(),
@@ -60,7 +61,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .pure(),
         CommandSpec::new("select.line", "Select Line", "Navigation", select_line).params(r#"{"pos"?: Pos}"#).pure(),
         CommandSpec::new("select.text", "Select Text", "Navigation", select_text)
-            .params(r#"{"text": string, "occurrence"?: n, "matchCase"?: bool (default true), "fuzzy"?: bool (in the main text: also a match ignoring case, quote, dash and space differences, then the closest phrase; the answer's `match` says how it matched), "minScore"?: 0.3–1 (fuzzy; default 0.8)}"#)
+            .params(r#"{"text": string, "occurrence"?: n, "matchCase"?: bool (default true), "fuzzy"?: bool (in the main text: also a match ignoring case, quote, dash and space differences, then the closest phrase; the answer's `match` says how it matched), "minScore"?: 0.3–1 (fuzzy; default 0.8), "story"?: Story (default: the caret's story, then the main text; not with fuzzy or matchCase: false)}"#)
             .pure(),
         CommandSpec::new("select.collapse", "Collapse Selection", "Navigation", |s, v| {
             let to_end = p::bool(v, "end").unwrap_or(false);
@@ -68,6 +69,7 @@ pub fn specs() -> Vec<CommandSpec> {
             s.sel = Selection::caret(if to_end { b } else { a });
             sel_result(s)
         })
+            .params(r#"{"end"?: bool (to the end; default the start)}"#)
         .key("Escape")
         .pure(),
     ]
@@ -316,12 +318,19 @@ fn select_range(s: &mut Session, v: &Value) -> CmdResult {
 fn sel_result_with_text(s: &Session) -> CmdResult {
     let mut r = sel_result(s)?;
     let (a, b) = s.sel.ordered();
+    // (review of item 64) the text as a reader reads it (tracked deletions and objects left out); a paragraph selected whole ends at
+    // the start of the next one, and its text is the paragraph's
+    let next_start = b.off == 0 && {
+        let paths = s.doc.para_paths(a.story);
+        paths.iter().position(|x| *x == a.path).and_then(|i| paths.get(i + 1)) == Some(&b.path)
+    };
     if a != b
         && a.story == b.story
-        && a.path == b.path
-        && let Some(t) = s.doc.para(a.story, &a.path).and_then(|p| p.text.get(a.off..b.off))
+        && (a.path == b.path || next_start)
+        && let Some(p) = s.doc.para(a.story, &a.path)
     {
-        r["text"] = Value::String(t.to_string());
+        let to = if a.path == b.path { b.off } else { p.len() };
+        r["text"] = Value::String(super::whiq_review::visible_text(p, a.off, to));
     }
     Ok(r)
 }
@@ -446,6 +455,10 @@ fn select_text(s: &mut Session, v: &Value) -> CmdResult {
     // WHIQ (item 64): the near match of the removed review.edit / review.find, as options of selecting the text
     let fuzzy = p::bool(v, "fuzzy").unwrap_or(false);
     let match_case = p::bool(v, "matchCase").unwrap_or(true);
+    // (review of item 64, rule A: minScore is the near match's; without fuzzy it was taken and not used)
+    if !fuzzy && v.get("minScore").is_some_and(|x| !x.is_null()) {
+        return Err(CmdError::Params("`minScore` goes with `fuzzy: true` (the closest phrase scoring at least it): send fuzzy: true, or leave minScore out".into()));
+    }
     if fuzzy || !match_case {
         if v.get("story").is_some_and(|x| !x.is_null()) {
             return Err(CmdError::Params("`fuzzy` and `matchCase: false` read the main text: leave out `story`".into()));
@@ -459,27 +472,22 @@ fn select_text(s: &mut Session, v: &Value) -> CmdResult {
         return super::whiq_review::select_near(s, needle, n, match_case, fuzzy, min_score);
     }
     // WHIQ (item 64): with no `story`, the caret's story and then the main text, as Word's Find goes on into the main document
-    // (from a footnote or a header the text of the body was "not found": agents select text this way since review.edit went)
+    // (from a footnote or a header the text of the body was "not found": agents select text this way since review.edit went).
+    // The text is read as a reader reads it, tracked deletions and objects left out, and its occurrences counted so (review of
+    // item 64: a deleted word was selected, and counted)
     let given = v.get("story").is_some_and(|x| !x.is_null());
     let here = super::story_param(s, v);
     let stories: Vec<StoryRef> = if given || here == StoryRef::Body { vec![here] } else { vec![here, StoryRef::Body] };
-    let mut count = 0;
-    for story in stories {
-        for path in s.doc.para_paths(story) {
-            let Some(p) = s.doc.para(story, &path) else { continue };
-            for (i, _) in p.text.match_indices(needle) {
-                count += 1;
-                if count == n {
-                    s.sel =
-                        Selection { anchor: Pos { story, path: path.clone(), off: i }, focus: Pos { story, path: path.clone(), off: i + needle.len() } };
-                    // WHIQ (item 64, found by its before / after test): the answer says what was selected, as a near match's does —
-                    // an agent checked each selection with a second call before typing over it
-                    let mut r = sel_result(s)?;
-                    r["match"] = serde_json::json!({"found": needle, "kind": "exact", "score": 1, "occurrence": n});
-                    return Ok(r);
-                }
-            }
+    match super::whiq_review::exact_range(s, &stories, needle, n) {
+        Ok((anchor, focus)) => {
+            s.sel = Selection { anchor, focus };
+            // WHIQ (item 64, found by its before / after test): the answer says what was selected, as a near match's does —
+            // an agent checked each selection with a second call before typing over it
+            let mut r = sel_result(s)?;
+            r["match"] = serde_json::json!({"found": needle, "kind": "exact", "score": 1, "occurrence": n});
+            Ok(r)
         }
+        Err(0) => Err(CmdError::Failed(format!("`{needle}` not found"))),
+        Err(k) => Err(CmdError::Failed(format!("`{needle}` not found as occurrence {n} (found {k} time{})", if k == 1 { "" } else { "s" }))),
     }
-    Err(CmdError::Failed(format!("`{needle}` not found")))
 }

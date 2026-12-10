@@ -31,6 +31,7 @@ pub fn specs() -> Vec<CommandSpec> {
 /// A paragraph's text as a reader sees it (tracked deletions and objects left out), and where
 /// each of its characters is.
 struct Vis {
+    story: StoryRef,
     path: Path,
     chars: std::sync::Arc<Vec<char>>,
     /// Byte offset and length in the paragraph's text of each visible character.
@@ -60,13 +61,41 @@ fn vis_data(p: &wordcraft_doc::Paragraph) -> VisData {
 }
 
 fn visible(s: &Session) -> Vec<Vis> {
+    visible_in(s, StoryRef::Body)
+}
+
+fn visible_in(s: &Session, story: StoryRef) -> Vec<Vis> {
     let mut out = Vec::new();
-    for path in s.doc.para_paths(StoryRef::Body) {
-        let Some(p) = s.doc.para(StoryRef::Body, &path) else { continue };
+    for path in s.doc.para_paths(story) {
+        let Some(p) = s.doc.para(story, &path) else { continue };
         let (chars, at) = vis_data(p);
-        out.push(Vis { path, chars, at, len: p.len() });
+        out.push(Vis { story, path, chars, at, len: p.len() });
     }
     out
+}
+
+/// The text of a paragraph from byte `from` to `to` as a reader sees it: tracked deletions and objects left out (item 64).
+pub(crate) fn visible_text(p: &wordcraft_doc::Paragraph, from: usize, to: usize) -> String {
+    let (chars, at) = vis_data(p);
+    chars.iter().zip(at.iter()).filter(|(_, (off, _))| *off >= from && *off < to).map(|(c, _)| *c).collect()
+}
+
+/// WHIQ (item 64): `select.text`'s exact match, in `stories` in turn, read as a reader reads (tracked deletions and objects left
+/// out, as Word's Find reads them): the range of the `occurrence`-th match, or how many there are.
+pub(crate) fn exact_range(s: &Session, stories: &[StoryRef], needle: &str, occurrence: usize) -> Result<(Pos, Pos), usize> {
+    let needle: Vec<char> = needle.chars().collect();
+    let mut count = 0;
+    for story in stories {
+        let vis = visible_in(s, *story);
+        let hits = exact_hits(&vis, &needle, false);
+        if let Some(h) = hits.get(occurrence.saturating_sub(1 + count)).filter(|_| count < occurrence)
+            && let Some(r) = h.range(&vis)
+        {
+            return Ok(r);
+        }
+        count += hits.len();
+    }
+    Err(count)
 }
 
 /// A located anchor: paragraph (index in `visible`), visible character range, how it matched.
@@ -91,7 +120,7 @@ impl Hit {
             Some((off, l)) if self.end > self.start => off + l,
             _ => a,
         };
-        let pos = |off| Pos { story: StoryRef::Body, path: v.path.clone(), off };
+        let pos = |off| Pos { story: v.story, path: v.path.clone(), off };
         Some((pos(a), pos(b)))
     }
     fn json(&self, vis: &[Vis]) -> Value {

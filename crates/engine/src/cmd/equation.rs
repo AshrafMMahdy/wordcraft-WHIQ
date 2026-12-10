@@ -24,7 +24,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("insert.equation", "Equation", "Insert › Symbols", insert)
             .key("Alt+=")
-            .params(r#"{"linear"?: string, "latex"?: string, "builtin"?: "pythagoras|area|quadratic|binomial|expansion|euler|derivative|taylor|gaussian|fourier|trig1|trig2|normal|bayes", "display"?: bool, "edit"?: bool (default true)}"#),
+            .params(r#"{"linear"?: string, "latex"?: string, "builtin"?: "pythagoras|area|quadratic|binomial|expansion|euler|derivative|taylor|gaussian|fourier|trig1|trig2|normal|bayes", "id"?: string (see equation.gallery), "display"?: bool, "edit"?: bool (default true)}"#),
         CommandSpec::new("equation.edit", "Edit Equation", "Equation", edit)
             .pure()
             .when(near_equation)
@@ -32,7 +32,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("equation.exit", "Leave Equation", "Equation", exit).pure().when(editing).params(r#"{"before"?: bool}"#),
         CommandSpec::new("equation.type", "Type in Equation", "Equation", type_text).when(editing).params(r#"{"text": string}"#),
         CommandSpec::new("equation.insertStructure", "Insert Structure", "Equation › Structures", insert_structure)
-            .params(r#"{"id"?: string (see equation.gallery), "linear"?: string, "latex"?: string}"#),
+            .params(r#"{"id"?: string (see equation.gallery), "builtin"?: string (as insert.equation), "linear"?: string, "latex"?: string}"#),
         CommandSpec::new("equation.insertSymbol", "Insert Symbol", "Equation › Symbols", insert_symbol).params(r#"{"char": string}"#),
         CommandSpec::new("equation.move", "Move in Equation", "Equation", move_caret)
             .pure()
@@ -63,7 +63,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .when(near_equation)
             .params(r#"{"jc": "centerGroup|center|left|right"}"#),
         CommandSpec::new("equation.number", "Equation Number", "Equation", number).when(near_equation).params(r#"{"value"?: bool}"#),
-        CommandSpec::new("equation.set", "Set Equation", "Equation", set).when(near_equation).params(r#"{"linear"?: string, "latex"?: string}"#),
+        CommandSpec::new("equation.set", "Set Equation", "Equation", set).when(near_equation).params(r#"{"id"?: string (see equation.gallery), "builtin"?: string (as insert.equation), "linear"?: string, "latex"?: string}"#),
         CommandSpec::new("equation.get", "Equation Info", "Equation", get).pure().when(near_equation),
         CommandSpec::new("equation.gallery", "Equation Gallery", "Equation › Structures", gallery).pure(),
         CommandSpec::new("equation.structureActions", "Structure Actions", "Equation", structure_actions).pure().when(editing),
@@ -139,7 +139,17 @@ fn result(s: &Session) -> CmdResult {
 }
 
 /// Nodes from `linear`, `latex` or a gallery `id` / `builtin` parameter.
-fn nodes_from(v: &Value) -> Option<Arg> {
+/// The equation one of `id`, `builtin`, `latex` or `linear` gives; more than one is refused, naming them (item 64, rule A: the first
+/// in that order was taken and the others dropped without a word).
+fn nodes_from(v: &Value) -> Result<Option<Arg>, CmdError> {
+    let given: Vec<&str> = ["id", "builtin", "latex", "linear"].into_iter().filter(|k| v.get(*k).is_some_and(|x| !x.is_null())).collect();
+    if given.len() > 1 {
+        return Err(CmdError::Params(format!("give one of id, builtin, latex or linear (got {})", given.join(", "))));
+    }
+    Ok(given_nodes(v))
+}
+
+fn given_nodes(v: &Value) -> Option<Arg> {
     if let Some(id) = p::str(v, "id") {
         return crate::math_gallery::template(id).map(|t| t.nodes());
     }
@@ -154,7 +164,7 @@ fn nodes_from(v: &Value) -> Option<Arg> {
 
 fn insert(s: &mut Session, v: &Value) -> CmdResult {
     let selected = if s.sel.is_collapsed() { String::new() } else { s.selected_text() };
-    let nodes = match nodes_from(v) {
+    let nodes = match nodes_from(v)? {
         Some(n) => n,
         None if p::str(v, "id").is_some() || p::str(v, "builtin").is_some() => return Err(CmdError::Params("unknown equation".into())),
         // Selected text becomes the equation (Word converts it).
@@ -266,7 +276,7 @@ fn set_literal(nodes: &mut Arg) {
 }
 
 fn insert_structure(s: &mut Session, v: &Value) -> CmdResult {
-    let nodes = nodes_from(v).ok_or_else(|| CmdError::Params("give an id, linear or latex".into()))?;
+    let nodes = nodes_from(v)?.ok_or_else(|| CmdError::Params("give an id, builtin, linear or latex".into()))?;
     let Some(m) = s.math.clone() else {
         // Outside an equation: a new equation holding the structure.
         return insert_nodes_as_equation(s, nodes, &json!({}));
@@ -564,7 +574,7 @@ fn without_number(row: Arg) -> Arg {
 
 fn set(s: &mut Session, v: &Value) -> CmdResult {
     let at = equation_at_caret(s).ok_or_else(|| CmdError::Disabled("no equation at the caret".into()))?;
-    let nodes = nodes_from(v).ok_or_else(|| CmdError::Params("give linear or latex".into()))?;
+    let nodes = nodes_from(v)?.ok_or_else(|| CmdError::Params("give an id, builtin, linear or latex".into()))?;
     let end = me::units(&nodes);
     with_eq(s, &at, |math, _| {
         math.nodes = nodes;

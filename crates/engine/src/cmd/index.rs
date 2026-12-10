@@ -20,7 +20,7 @@ const ENTRY_STYLE: &str = "ListEntry";
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("references.markEntry", "Mark Entry", "References › Index", mark_entry).params(
-            r#"{"entry"?: string (the selection), "subentry"?: string, "crossReference"?: "See …", "bookmark"?: page-range bookmark, "bold"?: bool, "italic"?: bool, "all"?: bool (Mark All: every paragraph's first match of "text" or the selection)}"#,
+            r#"{"entry"?: string (the selection), "subentry"?: string, "crossReference"?: "See …", "bookmark"?: page-range bookmark, "bold"?: bool, "italic"?: bool, "all"?: bool (Mark All: every paragraph's first match of "text" or the selection), "text"?: string (Mark All: what to look for)}"#,
         )
         .key(super::non_mac("Alt+Shift+X")),
         CommandSpec::new("references.index", "Insert Index", "References › Index", insert_index).params(

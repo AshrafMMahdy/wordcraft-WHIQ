@@ -65,6 +65,12 @@ pub trait Backend: Send {
     /// WHIQ: before a call that opens or starts a document: the active document stays open
     /// beside the new one (unless it is blank and untouched), under its own handle.
     fn open_slot(&mut self) {}
+    /// WHIQ (review of item 64): before a command whose result is a new document made from the active one (review.compare shown in
+    /// a new document): the active document stays open as it is, under its handle, and the command runs on a copy of it under a new
+    /// handle. `false` when the backend cannot (no handles): the command is refused rather than replace the open document.
+    fn copy_slot(&mut self) -> bool {
+        false
+    }
     /// WHIQ: after it: `opened: false` drops the new document and brings the one set aside back.
     fn end_open(&mut self, _opened: bool) {}
     /// WHIQ: close the active document (refused with unsaved changes unless `discard`); another

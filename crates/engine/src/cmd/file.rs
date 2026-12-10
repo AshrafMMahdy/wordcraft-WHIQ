@@ -164,6 +164,7 @@ pub fn specs() -> Vec<CommandSpec> {
             let story = super::story_param(s, v);
             Ok(json!({"text": s.doc.final_text(story)}))
         })
+            .params(r#"{"story"?: Story}"#)
         .pure(),
         CommandSpec::new("document.textToFile", "Document Text to File", "Agents", |s, v| {
             // WHIQ: the bulk read: the whole text (tracked deletions omitted) as a UTF-8 file.

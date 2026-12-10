@@ -62,7 +62,8 @@ pub fn specs() -> Vec<CommandSpec> {
         .params(r#"{"value"?: bool}"#),
         CommandSpec::new("format.doubleStrikethrough", "Double Strikethrough", "Home › Font › Font", |s, v| {
             toggle(s, v, |r| r.double_strike, |c, on| c.double_strike = Some(on))
-        }),
+        })
+            .params(r#"{"value"?: bool}"#),
         CommandSpec::new("format.subscript", "Subscript", "Home › Font", |s, v| {
             toggle(
                 s,
@@ -71,6 +72,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 |c, on| c.vert_align = Some(if on { VertAlign::Subscript } else { VertAlign::Baseline }),
             )
         })
+            .params(r#"{"value"?: bool}"#)
         .key("Mod+="),
         CommandSpec::new("format.superscript", "Superscript", "Home › Font", |s, v| {
             toggle(
@@ -80,21 +82,29 @@ pub fn specs() -> Vec<CommandSpec> {
                 |c, on| c.vert_align = Some(if on { VertAlign::Superscript } else { VertAlign::Baseline }),
             )
         })
+            .params(r#"{"value"?: bool}"#)
         .key("Mod+Shift+="),
         CommandSpec::new("format.allCaps", "All Caps", "Home › Font › Font", |s, v| toggle(s, v, |r| r.caps, |c, on| c.caps = Some(on)))
+            .params(r#"{"value"?: bool}"#)
             .key("Mod+Shift+A"),
         CommandSpec::new("format.smallCaps", "Small Caps", "Home › Font › Font", |s, v| {
             toggle(s, v, |r| r.small_caps, |c, on| c.small_caps = Some(on))
         })
+            .params(r#"{"value"?: bool}"#)
         .key("Mod+Shift+K"),
         CommandSpec::new("format.hidden", "Hidden", "Home › Font › Font", |s, v| toggle(s, v, |r| r.hidden, |c, on| c.hidden = Some(on)))
+            .params(r#"{"value"?: bool}"#)
             .key("Mod+Shift+H"),
         CommandSpec::new("format.outline", "Outline", "Home › Font › Text Effects", |s, v| {
             toggle(s, v, |r| r.outline, |c, on| c.outline = Some(on))
-        }),
-        CommandSpec::new("format.shadow", "Shadow", "Home › Font › Text Effects", |s, v| toggle(s, v, |r| r.shadow, |c, on| c.shadow = Some(on))),
-        CommandSpec::new("format.emboss", "Emboss", "Home › Font › Font", |s, v| toggle(s, v, |r| r.emboss, |c, on| c.emboss = Some(on))),
-        CommandSpec::new("format.engrave", "Engrave", "Home › Font › Font", |s, v| toggle(s, v, |r| r.engrave, |c, on| c.engrave = Some(on))),
+        })
+            .params(r#"{"value"?: bool}"#),
+        CommandSpec::new("format.shadow", "Shadow", "Home › Font › Text Effects", |s, v| toggle(s, v, |r| r.shadow, |c, on| c.shadow = Some(on)))
+            .params(r#"{"value"?: bool}"#),
+        CommandSpec::new("format.emboss", "Emboss", "Home › Font › Font", |s, v| toggle(s, v, |r| r.emboss, |c, on| c.emboss = Some(on)))
+            .params(r#"{"value"?: bool}"#),
+        CommandSpec::new("format.engrave", "Engrave", "Home › Font › Font", |s, v| toggle(s, v, |r| r.engrave, |c, on| c.engrave = Some(on)))
+            .params(r#"{"value"?: bool}"#),
         CommandSpec::new("format.font", "Font", "Home › Font", font).key("Mod+Shift+F").params(r#"{"name"?: string, "eastAsia"?: string}"#),
         CommandSpec::new("format.size", "Font Size", "Home › Font", size).key("Mod+Shift+P").params(r#"{"size": number}"#),
         CommandSpec::new("format.growFont", "Increase Font Size", "Home › Font", |s, _| step_size(s, 1)).key("Mod+Shift+. / Mod+Shift+>"),
@@ -116,7 +126,8 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("format.changeCase", "Change Case", "Home › Font", change_case)
             .key("Shift+F3")
             .params(r#"{"mode"?: "sentence|lower|upper|title|toggle"}"#),
-        CommandSpec::new("format.clear", "Clear All Formatting", "Home › Font", clear),
+        CommandSpec::new("format.clear", "Clear All Formatting", "Home › Font", clear)
+            .params(r#"{"level": "paragraphStyle|paragraphFormatting|characterStyle|characterFormatting"}"#),
         // Word's Ctrl+Space; ⌘Space is Spotlight, so Word for Mac uses ⌃Space.
         CommandSpec::new("format.resetChar", "Reset Character Formatting", "Home › Font", reset_char).key(super::mac_or("Ctrl+Space", "Mod+Space")),
         CommandSpec::new("format.spacing", "Character Spacing", "Home › Font › Font › Advanced", |s, v| {

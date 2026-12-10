@@ -151,13 +151,15 @@ impl Registry {
                 }
                 if j < b.len() && b[j] == b'"' && j > start && (b[start].is_ascii_alphabetic() || b[start] == b'_') {
                     let mut k = j + 1;
-                    if k < b.len() && b[k] == b'?' {
+                    let optional = k < b.len() && b[k] == b'?';
+                    if optional {
                         k += 1;
                     }
                     while k < b.len() && b[k] == b' ' {
                         k += 1;
                     }
-                    if k < b.len() && matches!(b[k], b':' | b',' | b'}') {
+                    // (`"k"?: …`, `"k", …`, `"k"}` and an optional `"k"? (what it is)`: review of item 64, the last was not read)
+                    if k < b.len() && (matches!(b[k], b':' | b',' | b'}') || (optional && b[k] == b'(')) {
                         keys.push(doc[start..j].to_string());
                     }
                     i = j + 1;

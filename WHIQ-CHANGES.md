@@ -731,3 +731,25 @@ desktop app only, as before.
     `tracked_changes_are_marked_with_author_and_date` (one revision over two stretches counts two).
   - A selection inside one paragraph (select.range, select.word / sentence / paragraph) answers its `text` too, so a selection is
     checked without document.selection. Test: `select_text_says_what_it_selected`.
+- **Item 64's blind review, fixed.**
+  - About 70 commands read parameters their description did not name, so the strict check refused them (`view.ruler {value}`, the
+    `format.*` toggles, `select.collapse {end}`, `review.resolveComment {id, value}`, `table.borderPainter {kind, width, color}`…).
+    Each description now names what its command reads; the description parser also reads `"k"? (what it is)`.
+  - Synonyms went (rule A, exact names): `readAloud.speed` `rate` (it is `value`), `chart.legend` `position` (`pos`),
+    `chart.dataLabels` `value` (`on`), `wordArt.textFill` `color` (`fill`), SmartArt's `colors` / `variant` read each other's name.
+    `styles.applyTheme` reads `theme` by its own names only (the flat, snake and camel spellings and a theme at the top level were
+    import_markdown's); a name the theme does not have or a colour it cannot read is refused, named.
+  - `insert.equation`, `equation.insertStructure` and `equation.set` take one of `id`, `builtin`, `latex`, `linear` (each now
+    listed); more than one is refused (the first was taken). `para.outlineLevel` above 9 is refused (it was taken as 9).
+  - `select.text` reads the text as Word's Find does: tracked deletions and objects left out, in every story, occurrences counted so
+    (a deleted word was selected); `minScore` without `fuzzy` is refused. A selection's `text` leaves deleted text out, and a whole
+    paragraph (which ends where the next starts) answers its text.
+  - The MCP no longer selects the same text in another case unasked (it did, its match saying "exact"): the refusal names
+    `matchCase: false` (the engine's own case-blind match, which says `kind: "case"`) and `fuzzy: true`.
+  - `review.compare` / `review.combine` carry both documents' comment anchors through a changed paragraph and keep the original's on
+    a paragraph the same (they were lost); with `comments: false` no revised anchor comes. No depth of 16 of its own (the file's 256
+    levels of XML bound a table's nesting). Shown in a new document (`showIn` revised / new, or an `original` given), the comparison
+    is a new document with its own handle and the open one stays as it was (it was replaced, unsaved work and all).
+  - Tests: `select_text_reads_the_text_as_shown`, `compare_keeps_the_comment_anchors_of_both_documents`,
+    `a_theme_sets_the_fonts_and_colours_as_one_style_batch` (refusals), MCP
+    `parameters_by_their_names_and_a_comparison_beside_the_open_document`; contract tests updated.

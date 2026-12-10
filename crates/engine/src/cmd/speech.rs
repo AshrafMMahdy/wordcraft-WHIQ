@@ -17,7 +17,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .key("Mod+Alt+Space")
             .params(r#"{"skipCitations"?: bool}"#)
             .pure(),
-        CommandSpec::new("readAloud.playPause", "Play/Pause", "Review › Speech", play_pause).pure(),
+        CommandSpec::new("readAloud.playPause", "Play/Pause", "Review › Speech", play_pause).params(r#"{"skipCitations"?: bool (when it starts reading)}"#).pure(),
         CommandSpec::new("readAloud.next", "Next Sentence", "Review › Speech", next).pure(),
         CommandSpec::new("readAloud.previous", "Previous Sentence", "Review › Speech", previous).pure(),
         CommandSpec::new("readAloud.stop", "Stop Reading", "Review › Speech", stop).pure(),
@@ -82,7 +82,7 @@ fn stop(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 fn speed(s: &mut Session, v: &Value) -> CmdResult {
-    let r = p::f32(v, "value").or_else(|| p::f32(v, "rate")).ok_or_else(|| CmdError::Params("`value` (number, 0.5…3) is required".into()))?;
+    let r = p::f32(v, "value").ok_or_else(|| CmdError::Params("`value` (number, 0.5…3) is required".into()))?;
     s.read_aloud.set_rate(r);
     status(s, v)
 }

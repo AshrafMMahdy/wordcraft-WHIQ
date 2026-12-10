@@ -567,9 +567,12 @@ fn names_and_arguments_are_taken_as_listed_and_others_refused_in_words() {
     assert!(e["reason"].as_str().unwrap().contains("`occurrence` takes"), "{e}");
     let e = m.err("execute", json!({"command": "select.text", "params": {"text": "hello", "occurence": 1}}), "invalid_argument");
     assert!(e.to_string().contains("`occurence` is not read by `select.text`"), "{e}");
-    let r = m.ok("execute", json!({"command": "select.text", "params": {"text": "hello", "occurrence": 1}}));
-    assert!(r.get("anchor").is_some(), "{r}");
-    assert!(r["warnings"].to_string().contains("ignoring case"), "{r}");
+    // (review of item 64: text in another case is not selected unasked — the case-blind match is the engine's matchCase: false, and its
+    // answer says how it matched)
+    let e = m.err("execute", json!({"command": "select.text", "params": {"text": "hello", "occurrence": 1}}), "not_found");
+    assert!(e["next_step"].as_str().unwrap().contains("matchCase: false"), "{e}");
+    let r = m.ok("execute", json!({"command": "select.text", "params": {"text": "hello", "occurrence": 1, "matchCase": false}}));
+    assert!(r.get("anchor").is_some() && r["match"]["kind"] == "case", "{r}");
     let e = m.err("execute", json!({"command": "FORMAT_BOLD"}), "not_found");
     assert!(e["closest"].to_string().contains("format.bold"), "{e}");
     let e = m.err("batch", json!({"commands": [{"command": "caret.docEnd"}], "keep_going": true}), "invalid_argument");
@@ -902,7 +905,7 @@ fn a_theme_restyles_the_open_document() {
     let mut m = Mcp::start(&d.0, &[]);
     m.ok("new", json!({}));
     m.ok("execute", json!({"command": "text.insert", "params": {"text": "Hello"}}));
-    let t = m.ok("execute", json!({"command": "styles.applyTheme", "params": {"theme": {"font": "Inter", "primary": "#880000"}}}));
+    let t = m.ok("execute", json!({"command": "styles.applyTheme", "params": {"theme": {"fonts": {"body": "Inter"}, "colors": {"primary": "#880000"}}}}));
     assert!(t["applied"].as_array().unwrap().iter().any(|x| x == "body font"), "{t}");
 }
 

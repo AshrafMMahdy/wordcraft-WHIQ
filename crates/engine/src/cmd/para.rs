@@ -137,7 +137,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("para.bullets", "Bullets", "Home › Paragraph", |s, v| list(s, v, ListKind::Bullet)).params(r#"{"kind"?: "bullet" | single char, "off"?: bool}"#).key("Mod+Shift+L"),
         CommandSpec::new("para.numbering", "Numbering", "Home › Paragraph", |s, v| list(s, v, ListKind::Numbered))
             .params(r#"{"kind"?: "numbered|numberedParen|upperLetter|lowerLetter|lowerRoman|outline", "off"?: bool}"#),
-        CommandSpec::new("para.multilevel", "Multilevel List", "Home › Paragraph", |s, v| list(s, v, ListKind::Legal)).params(r#"{"kind"?: "legal|outline"}"#),
+        CommandSpec::new("para.multilevel", "Multilevel List", "Home › Paragraph", |s, v| list(s, v, ListKind::Legal)).params(r#"{"kind"?: "legal|outline", "off"?: bool}"#),
         CommandSpec::new("para.listLevel", "Change List Level", "Home › Paragraph › Bullets", |s, v| {
             let lvl = p::u64(v, "level").unwrap_or(0).min(8) as u8;
             fmt(s, &|p| {
@@ -184,9 +184,14 @@ pub fn specs() -> Vec<CommandSpec> {
             r#"{"tabs"?: [TabStop] (replace the direct stops), "set"?: [TabStop], "clear"?: [pt], "clearAll"?: bool, "default"?: pt} where TabStop = {"pos": pt, "align"?: "left|center|right|decimal|bar", "leader"?: "none|dot|hyphen|underscore|middleDot"}"#,
         ),
         CommandSpec::new("para.outlineLevel", "Outline Level", "Home › Paragraph › Paragraph", |s, v| {
-            let l = p::u64(v, "level").map(|x| x.min(9) as u8);
+            // (item 64, rule A: a level above 9 is refused; it was taken as 9, Body Text, without a word)
+            let l = match p::u64(v, "level") {
+                Some(x) if x > 9 => return Err(CmdError::Params(format!("level is from 0 (Level 1) to 9 (Body Text) (got {x})"))),
+                x => x.map(|x| x as u8),
+            };
             fmt(s, &|p| p.outline_level = l)
-        }),
+        })
+            .params(r#"{"level"?: 0–9 (as Word stores it: 0 is Level 1, 8 Level 9, 9 Body Text; none: the style's)}"#),
         CommandSpec::new("para.set", "Set Paragraph Formatting", "Home › Paragraph › Paragraph", set_props).params(
             r#"{"props": ParaProps, "onPage"?: {"align"?: "left|center|right|justify|distribute", "left"?: pt, "right"?: pt} (alignment and indents as seen on the page: each paragraph's own direction, after `props`, says which edge is its start)}"#,
         ),
@@ -236,7 +241,8 @@ pub fn specs() -> Vec<CommandSpec> {
                 st.quick = on;
             }
             sel_result(s)
-        }),
+        })
+            .params(r#"{"style": string, "value"?: bool (default true)}"#),
     ]
 }
 

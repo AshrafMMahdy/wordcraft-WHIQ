@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use wordcraft_doc::props::{Align, Rgb, TextColor};
 use wordcraft_doc::{Block, Paragraph, PartKind, Pos, StoryRef, para_block};
 
@@ -13,8 +13,10 @@ use crate::{CmdError, CommandSpec, Selection, Session};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("styles.applyTheme", "Apply Theme", "Agents", |s, v| {
-            check_theme(v.get("theme").unwrap_or(v))?;
-            let theme = Theme::from_json(v.get("theme").unwrap_or(v));
+            // (item 64, rule A: the theme is `theme`, by its own names; a theme at the top level and the flat, snake and camel
+            // spellings were import_markdown's and went with it)
+            let t = v.get("theme").ok_or_else(|| CmdError::Params(r#"`theme` is required: {"fonts"?: {"body"?, "heading"?}, "colors"?: {…}, "logo"?, "size"?}"#.into()))?;
+            let theme = Theme::from_json(t)?;
             let applied = apply_theme(s, &theme)?;
             Ok(json!({"applied": applied}))
         })
@@ -36,40 +38,55 @@ pub struct Theme {
     pub logo: Option<String>,
 }
 
-/// A theme's text size outside 4–96 pt is refused, naming it (item 26: it was dropped without a word).
-// AGREED LIMIT (owner, 2026-11-28): 4 to 96 pt — a theme's body text size — why: item 26 rule 1, "Wrong input - Agreed" — arbitrary by agreement (a body size outside it is no document's).
-fn check_theme(v: &Value) -> Result<(), CmdError> {
-    match v.get("size").or_else(|| v.get("font_size")) {
-        Some(x) if !x.as_f64().is_some_and(|n| (4.0..=96.0).contains(&n)) => Err(CmdError::Params(format!("theme size is from 4 to 96 pt (got {x})"))),
-        _ => Ok(()),
-    }
-}
-
 impl Theme {
-    /// From `{"fonts": {"body", "heading"}, "colors": {…}, "logo", "size"}`, with flat and
-    /// snake/camel spellings accepted.
-    pub fn from_json(v: &Value) -> Theme {
-        let get = |paths: &[&[&str]]| -> Option<String> {
-            paths.iter().find_map(|path| {
-                let mut cur = v;
-                for k in *path {
-                    cur = cur.get(*k)?;
-                }
-                cur.as_str().map(str::to_string)
-            })
+    /// From `{"fonts": {"body", "heading"}, "colors": {"text", "primary", "accent", "tableHeader", "tableHeaderText"}, "logo", "size"}`.
+    /// A name the theme does not have, or a value it cannot read, is refused naming it (item 64, rule A: it was dropped without a word).
+    pub fn from_json(v: &Value) -> Result<Theme, CmdError> {
+        let bad = |m: String| CmdError::Params(m);
+        let obj = |x: &Value, path: &str, keys: &[&str]| -> Result<Option<Map<String, Value>>, CmdError> {
+            match x {
+                Value::Null => Ok(None),
+                Value::Object(m) => match m.keys().find(|k| !keys.contains(&k.as_str())) {
+                    Some(k) => Err(bad(format!("{path} has no `{k}`; it takes {}", keys.join(", ")))),
+                    None => Ok(Some(m.clone())),
+                },
+                _ => Err(bad(format!("{path} is an object: {{{}}}", keys.join(", ")))),
+            }
         };
-        let color = |paths: &[&[&str]]| get(paths).and_then(|c| Rgb::parse(c.trim().trim_start_matches('#')));
-        Theme {
-            body_font: get(&[&["fonts", "body"], &["font"], &["body_font"], &["bodyFont"]]),
-            heading_font: get(&[&["fonts", "heading"], &["fonts", "headings"], &["heading_font"], &["headingFont"]]),
-            size: v.get("size").or_else(|| v.get("font_size")).and_then(Value::as_f64).map(|x| x as f32).filter(|x| (4.0..=96.0).contains(x)),
-            text: color(&[&["colors", "text"], &["text_color"], &["textColor"]]),
-            primary: color(&[&["colors", "primary"], &["primary_color"], &["primaryColor"], &["primary"]]),
-            accent: color(&[&["colors", "accent"], &["accent_color"], &["accentColor"], &["accent"]]),
-            table_header: color(&[&["colors", "tableHeader"], &["colors", "table_header"], &["table_header"]]),
-            table_header_text: color(&[&["colors", "tableHeaderText"], &["colors", "table_header_text"], &["table_header_text"]]),
-            logo: get(&[&["logo"], &["logo_path"], &["logoPath"]]),
-        }
+        let o = obj(v, "theme", &["fonts", "colors", "logo", "size"])?.unwrap_or_default();
+        let fonts = obj(o.get("fonts").unwrap_or(&Value::Null), "theme.fonts", &["body", "heading"])?.unwrap_or_default();
+        let colors = obj(o.get("colors").unwrap_or(&Value::Null), "theme.colors", &["text", "primary", "accent", "tableHeader", "tableHeaderText"])?.unwrap_or_default();
+        let text = |m: &Map<String, Value>, k: &str, path: &str| -> Result<Option<String>, CmdError> {
+            match m.get(k) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(t)) => Ok(Some(t.clone())),
+                Some(x) => Err(bad(format!("{path}.{k} is a text (got {x})"))),
+            }
+        };
+        let color = |k: &str| -> Result<Option<Rgb>, CmdError> {
+            text(&colors, k, "theme.colors")?
+                .map(|c| Rgb::parse(c.trim().trim_start_matches('#')).ok_or_else(|| bad(format!("theme.colors.{k} is RRGGBB (got {c})"))))
+                .transpose()
+        };
+        // AGREED LIMIT (owner, 2026-11-28): 4 to 96 pt — a theme's body text size — why: item 26 rule 1, "Wrong input - Agreed" — arbitrary by agreement (a body size outside it is no document's).
+        let size = match o.get("size") {
+            None | Some(Value::Null) => None,
+            Some(x) => match x.as_f64() {
+                Some(n) if (4.0..=96.0).contains(&n) => Some(n as f32),
+                _ => return Err(bad(format!("theme size is from 4 to 96 pt (got {x})"))),
+            },
+        };
+        Ok(Theme {
+            body_font: text(&fonts, "body", "theme.fonts")?,
+            heading_font: text(&fonts, "heading", "theme.fonts")?,
+            size,
+            text: color("text")?,
+            primary: color("primary")?,
+            accent: color("accent")?,
+            table_header: color("tableHeader")?,
+            table_header_text: color("tableHeaderText")?,
+            logo: text(&o, "logo", "theme")?,
+        })
     }
 
     fn header_fill(&self) -> Rgb {
@@ -199,5 +216,12 @@ mod tests {
         assert_eq!(s.doc.styles.get("Heading1").unwrap().chr.color, Some(TextColor::Rgb(Rgb(0x1F, 0x38, 0x64))));
         let e = s.run("styles.applyTheme", &json!({"theme": {"size": 200}})).unwrap_err();
         assert!(e.to_string().contains("from 4 to 96 pt"), "{e}");
+        // (item 64, rule A) a name the theme does not have, a colour it cannot read and a theme outside `theme` are refused, named
+        let e = s.run("styles.applyTheme", &json!({"theme": {"fonts": {"bdy": "Arial"}}})).unwrap_err().to_string();
+        assert!(e.contains("theme.fonts has no `bdy`; it takes body, heading"), "{e}");
+        let e = s.run("styles.applyTheme", &json!({"theme": {"colors": {"accent": "teal"}}})).unwrap_err().to_string();
+        assert!(e.contains("theme.colors.accent is RRGGBB (got teal)"), "{e}");
+        let e = s.run("styles.applyTheme", &json!({"fonts": {"body": "Arial"}})).unwrap_err().to_string();
+        assert!(e.contains("`theme` is required"), "{e}");
     }
 }

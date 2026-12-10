@@ -234,6 +234,18 @@ impl Backend for Headless {
         self.set_aside = Some(n);
         self.before_call = None;
     }
+    fn copy_slot(&mut self) -> bool {
+        let mut copy = self.fresh_session();
+        copy.set_document(self.session.doc.clone());
+        let old = std::mem::replace(&mut self.session, copy);
+        let n = std::mem::replace(&mut self.handle, self.next_handle);
+        self.next_handle += 1;
+        self.parked.push((n, old));
+        self.set_aside = Some(n);
+        self.reused_blank = false;
+        self.before_call = None;
+        true
+    }
     fn end_open(&mut self, opened: bool) {
         let reused_blank = std::mem::take(&mut self.reused_blank);
         if let Some(n) = self.set_aside.take()

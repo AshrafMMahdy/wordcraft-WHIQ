@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
-use wordcraft_doc::para::InlineObject;
+use wordcraft_doc::para::{InlineObject, OBJ};
 use wordcraft_doc::props::{CharProps, NumRef};
 
 use wordcraft_doc::{Block, Document, Paragraph, Pos, RevisionKind, StoryRef, para_block};
@@ -66,7 +66,7 @@ fn is_english_entry(from: &str) -> bool {
 }
 
 /// Compare and Combine take the same settings.
-const COMPARE_PARAMS: &str = r#"{"path"?: string (revised document), "text"?: string (revised text), "original"?: string (original document; default: this one), "author"?: string (label changes with), "caseChanges"?: bool, "whiteSpace"?: bool, "formatting"?: bool (default true: differences count), "level"?: "word|character", "showIn"?: "original|revised|new" (revised/new: an untitled document), "comments"?: bool (default true: the revised document's comments come with it, as Word's Compare brings them); tables are compared cell by cell when their rows and cells match}"#;
+const COMPARE_PARAMS: &str = r#"{"path"?: string (revised document), "text"?: string (revised text), "original"?: string (original document; default: this one), "author"?: string (label changes with), "caseChanges"?: bool, "whiteSpace"?: bool, "formatting"?: bool (default true: differences count), "level"?: "word|character", "showIn"?: "original|revised|new" (revised or new, or an original given: the comparison is a new untitled document beside the open one, which stays as it is), "comments"?: bool (default true: the revised document's comments come with it, as Word's Compare brings them); tables are compared cell by cell when their rows and cells match}"#;
 
 /// AutoCorrect Options (Word keeps them per user; the front end saves them with its preferences).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -437,6 +437,7 @@ pub fn specs() -> Vec<CommandSpec> {
             s.autosave = p::bool(v, "value").unwrap_or(!s.autosave);
             Ok(json!({"value": s.autosave}))
         })
+            .params(r#"{"value"?: bool}"#)
         .pure(),
         CommandSpec::new("file.compatibility", "Check Compatibility", "File › Info", |s, _| {
             let mut issues = Vec::new();
@@ -459,7 +460,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .params(r#"{"save"?: name (from the selection), "insert"?: name, "delete"?: name} → list"#),
         CommandSpec::new("insert.autoText", "AutoText", "Insert › Text › Quick Parts", quick_parts)
             .key(super::non_mac("Alt+F3"))
-            .params(r#"{"save"?: name, "insert"?: name}"#),
+            .params(r#"{"save"?: name, "insert"?: name, "delete"?: name}"#),
         CommandSpec::new("insert.docProperty", "Document Property", "Insert › Text › Quick Parts", |s, v| {
             let name = p::str(v, "name").unwrap_or("Title").to_string();
             let c = &s.doc.core;
@@ -576,7 +577,8 @@ pub fn specs() -> Vec<CommandSpec> {
                 "table.borders",
                 &json!({"kind": p::str(v, "kind").unwrap_or("all"), "width": p::f32(v, "width").unwrap_or(0.5), "color": p::str(v, "color")}),
             )
-        }),
+        })
+            .params(r#"{"kind"?: "all|outside|inside|none|top|bottom|left|right" (default all), "width"?: pt (default 0.5), "color"?: "RRGGBB"}"#),
         CommandSpec::new("para.setNumberingValue", "Set Numbering Value", "Home › Paragraph › Numbering", |s, v| {
             let value = p::u64(v, "value").unwrap_or(1).clamp(0, 100_000) as u32;
             let f = s.sel.focus.clone();
@@ -633,6 +635,7 @@ pub fn specs() -> Vec<CommandSpec> {
             s.relayout();
             Ok(json!({"value": s.view.show_markup}))
         })
+            .params(r#"{"value"?: bool}"#)
         .pure(),
         CommandSpec::new("review.editor", "Editor", "Home › Editor", |s, v| s.run("review.spelling", v)).pure(),
         CommandSpec::new("select.similar", "Select Text with Similar Formatting", "Home › Editing › Select", select_similar).pure(),
@@ -656,7 +659,8 @@ pub fn specs() -> Vec<CommandSpec> {
             s.doc.settings.theme_name =
                 format!("{} ({})", s.doc.settings.theme_name.split(" (").next().unwrap_or("Craft"), p::str(v, "name").unwrap_or("Subtle"));
             sel_result(s)
-        }),
+        })
+            .params(r#"{"name"?: string (default "Subtle")}"#),
         CommandSpec::new("view.immersive", "Immersive Reader", "View › Immersive", |s, _| {
             s.view.read_mode = !s.view.read_mode;
             Ok(json!({"value": s.view.read_mode}))
@@ -1070,16 +1074,18 @@ fn compare(s: &mut Session, v: &Value) -> CmdResult {
                 }
             }
         }
-        revised.body.iter().map(|b| Arc::new(renumber_comments(b, &map, 0))).collect()
+        revised.body.iter().map(|b| Arc::new(map_comments(b, &|id| map.get(&id).copied()))).collect()
     } else {
-        revised.body.clone()
+        // (review of item 64: with comments: false, or none to bring, the revised anchors are not brought either — they named
+        // comments the compared document does not have)
+        revised.body.iter().map(|b| Arc::new(map_comments(b, &|_| None))).collect()
     };
     s.doc.revisions.push(wordcraft_doc::Revision { kind: RevisionKind::Insert, author: author.clone(), date: date.clone(), move_name: None });
     let ins = (s.doc.revisions.len() - 1) as u32;
     s.doc.revisions.push(wordcraft_doc::Revision { kind: RevisionKind::Delete, author: author.clone(), date: date.clone(), move_name: None });
     let del = (s.doc.revisions.len() - 1) as u32;
     let mut cx = DiffCx { ins, del, opts: &opts, revisions: &mut s.doc.revisions, author: &author, date: &date };
-    let (out, changes) = diff_blocks(&old, &new, &mut cx, 0);
+    let (out, changes) = diff_blocks(&old, &new, &mut cx);
     s.doc.body = out;
     s.doc.ensure_nonempty();
     if show_in != "original" || p::str(v, "original").is_some() {
@@ -1117,12 +1123,14 @@ struct DiffCx<'a> {
 /// a changed paragraph paired with one is diffed word by word (or by character). WHIQ (item 64, found by its before / after test):
 /// a changed table paired with a table of the same rows and cells is compared cell by cell, as Word's Compare does — it was
 /// deleted and inserted whole, so one changed word in a clause table marked the whole table twice.
-fn diff_blocks(old: &[Arc<Block>], new: &[Arc<Block>], cx: &mut DiffCx, depth: usize) -> (Vec<Arc<Block>>, usize) {
+/// (Review of item 64: no depth of its own — a table nests at most as deep as the 256 levels of XML a file may hold, the agreed
+/// limit of docx/src/xml.rs, so these walks end; a depth of 16 here left deeper tables unmarked and their anchors unrenumbered.)
+fn diff_blocks(old: &[Arc<Block>], new: &[Arc<Block>], cx: &mut DiffCx) -> (Vec<Arc<Block>>, usize) {
     let opts = cx.opts;
     let key = |b: &Arc<Block>| match &**b {
         Block::Para(p) => opts.key(&p.plain_text()),
         // Tables match as a whole, by their text; a changed one is compared cell by cell when it pairs with one of its shape.
-        Block::Table(_) => format!("\u{0}table\u{0}{}", opts.key(&block_text(b, 0))),
+        Block::Table(_) => format!("\u{0}table\u{0}{}", opts.key(&block_text(b))),
     };
     let ops = lcs_ops(&old.iter().map(key).collect::<Vec<_>>(), &new.iter().map(key).collect::<Vec<_>>());
     let mut out: Vec<Arc<Block>> = Vec::new();
@@ -1136,6 +1144,10 @@ fn diff_blocks(old: &[Arc<Block>], new: &[Arc<Block>], cx: &mut DiffCx, depth: u
                 // The revised block, with its formatting changes tracked.
                 if let (Some(Block::Para(pa)), Some(Block::Para(pb))) = (a.map(|x| &**x), b.map(|x| &**x)) {
                     let mut p = pb.clone();
+                    // (review of item 64) the original's comments keep their anchors: the revised paragraph came in their place
+                    let mine = comment_anchors(pa);
+                    let at: Vec<usize> = mine.iter().map(|(k, ..)| offset_of_plain(&p, *k)).collect();
+                    put_anchors(&mut p, mine.into_iter().zip(at).map(|((_, o, c), off)| (off, o, c)).collect());
                     if opts.formatting && pa.text == pb.text {
                         let before = cx.revisions.len();
                         super::fmt_revisions::compare_formatting(pa, &mut p, cx.revisions, cx.author, cx.date);
@@ -1164,12 +1176,12 @@ fn diff_blocks(old: &[Arc<Block>], new: &[Arc<Block>], cx: &mut DiffCx, depth: u
                             out.push(para_block(word_diff(pa, pb, cx.ins, cx.del, opts)));
                             changes += 1;
                         }
-                        (Some(Block::Table(ta)), Some(Block::Table(tb))) if depth < 16 && same_shape(ta, tb) => {
+                        (Some(Block::Table(ta)), Some(Block::Table(tb))) if same_shape(ta, tb) => {
                             let mut t = tb.clone();
                             for (row, ra) in t.rows.iter_mut().zip(&ta.rows) {
                                 for (cell, ca) in row.cells.iter_mut().zip(&ra.cells) {
                                     let revised = cell.blocks.clone();
-                                    let (blocks, n) = diff_blocks(&ca.blocks, &revised, cx, depth + 1);
+                                    let (blocks, n) = diff_blocks(&ca.blocks, &revised, cx);
                                     cell.blocks = blocks;
                                     changes += n;
                                 }
@@ -1178,10 +1190,10 @@ fn diff_blocks(old: &[Arc<Block>], new: &[Arc<Block>], cx: &mut DiffCx, depth: u
                         }
                         _ => {
                             if let Some(x) = a {
-                                out.push(Arc::new(mark_block(x, &|c| c.del = Some(cx.del), 0)));
+                                out.push(Arc::new(mark_block(x, &|c| c.del = Some(cx.del))));
                             }
                             if let Some(x) = b {
-                                out.push(Arc::new(mark_block(x, &|c| c.ins = Some(cx.ins), 0)));
+                                out.push(Arc::new(mark_block(x, &|c| c.ins = Some(cx.ins))));
                             }
                             changes += 1;
                         }
@@ -1197,29 +1209,74 @@ fn diff_blocks(old: &[Arc<Block>], new: &[Arc<Block>], cx: &mut DiffCx, depth: u
     (out, changes)
 }
 
-/// A copy of the block with its comment anchors' ids changed as `map` says (in tables, every cell's).
-fn renumber_comments(b: &Block, map: &std::collections::BTreeMap<u32, u32>, depth: usize) -> Block {
+/// A copy of the block with its comment anchors' ids changed as `f` says, an anchor `f` gives no id for left out (in tables, every
+/// cell's).
+fn map_comments(b: &Block, f: &dyn Fn(u32) -> Option<u32>) -> Block {
     match b {
         Block::Para(p) => {
             let mut p = p.clone();
-            for o in &mut p.objects {
-                if let InlineObject::CommentStart { id } | InlineObject::CommentEnd { id } = o
-                    && let Some(n) = map.get(id)
-                {
-                    *id = *n;
+            for off in p.object_offsets().into_iter().rev() {
+                let id = match p.object_at(off) {
+                    Some(InlineObject::CommentStart { id } | InlineObject::CommentEnd { id }) => *id,
+                    _ => continue,
+                };
+                match (f(id), p.object_at_mut(off)) {
+                    (Some(n), Some(InlineObject::CommentStart { id } | InlineObject::CommentEnd { id })) => *id = n,
+                    (None, _) => {
+                        let _ = p.delete(off, off + OBJ.len_utf8());
+                    }
+                    _ => {}
                 }
             }
             Block::Para(p)
         }
         Block::Table(t) => {
             let mut t = t.clone();
-            if depth < 16 {
-                for c in t.rows.iter_mut().flat_map(|r| r.cells.iter_mut()) {
-                    c.blocks = c.blocks.iter().map(|x| Arc::new(renumber_comments(x, map, depth + 1))).collect();
-                }
+            for c in t.rows.iter_mut().flat_map(|r| r.cells.iter_mut()) {
+                c.blocks = c.blocks.iter().map(|x| Arc::new(map_comments(x, f))).collect();
             }
             Block::Table(t)
         }
+    }
+}
+
+/// A paragraph's comment anchors: where each is in its plain text (a character index), the anchor and its formatting.
+fn comment_anchors(p: &Paragraph) -> Vec<(usize, InlineObject, CharProps)> {
+    let mut out = Vec::new();
+    let mut k = 0;
+    let mut objects = p.objects.iter();
+    for (off, c) in p.text.char_indices() {
+        if c != OBJ {
+            k += 1;
+            continue;
+        }
+        let Some(o) = objects.next() else { break };
+        if matches!(o, InlineObject::CommentStart { .. } | InlineObject::CommentEnd { .. }) {
+            out.push((k, o.clone(), p.props_at(off).clone()));
+        }
+        k += o.plain_text().chars().count();
+    }
+    out
+}
+
+/// The byte offset in `p` where its plain text's character `k` is (its end past the last).
+fn offset_of_plain(p: &Paragraph, k: usize) -> usize {
+    let mut n = 0;
+    let mut objects = p.objects.iter();
+    for (off, c) in p.text.char_indices() {
+        if n >= k {
+            return off;
+        }
+        n += if c == OBJ { objects.next().map_or(0, |o| o.plain_text().chars().count()) } else { 1 };
+    }
+    p.len()
+}
+
+/// The anchors put in `p` at their byte offsets (offsets of `p` before any of them goes in), in their order.
+fn put_anchors(p: &mut Paragraph, mut anchors: Vec<(usize, InlineObject, CharProps)>) {
+    anchors.sort_by_key(|(off, ..)| *off);
+    for (off, o, c) in anchors.into_iter().rev() {
+        let _ = p.insert_object(off.min(p.len()), o, &c);
     }
 }
 
@@ -1229,18 +1286,15 @@ fn same_shape(a: &wordcraft_doc::table::Table, b: &wordcraft_doc::table::Table) 
 }
 
 /// A block's text (a table's cells in order), for matching blocks.
-fn block_text(b: &Block, depth: usize) -> String {
+fn block_text(b: &Block) -> String {
     match b {
         Block::Para(p) => p.plain_text(),
-        Block::Table(t) if depth < 16 => {
-            t.rows.iter().flat_map(|r| r.cells.iter()).flat_map(|c| c.blocks.iter()).map(|x| block_text(x, depth + 1)).collect::<Vec<_>>().join("\t")
-        }
-        Block::Table(_) => String::new(),
+        Block::Table(t) => t.rows.iter().flat_map(|r| r.cells.iter()).flat_map(|c| c.blocks.iter()).map(|x| block_text(x)).collect::<Vec<_>>().join("\t"),
     }
 }
 
 /// A copy of the block with every run (in tables, every cell's) changed by `f`.
-fn mark_block(b: &Block, f: &dyn Fn(&mut CharProps), depth: usize) -> Block {
+fn mark_block(b: &Block, f: &dyn Fn(&mut CharProps)) -> Block {
     match b {
         Block::Para(p) => {
             let mut p = p.clone();
@@ -1250,10 +1304,8 @@ fn mark_block(b: &Block, f: &dyn Fn(&mut CharProps), depth: usize) -> Block {
         }
         Block::Table(t) => {
             let mut t = t.clone();
-            if depth < 16 {
-                for c in t.rows.iter_mut().flat_map(|r| r.cells.iter_mut()) {
-                    c.blocks = c.blocks.iter().map(|x| Arc::new(mark_block(x, f, depth + 1))).collect();
-                }
+            for c in t.rows.iter_mut().flat_map(|r| r.cells.iter_mut()) {
+                c.blocks = c.blocks.iter().map(|x| Arc::new(mark_block(x, f))).collect();
             }
             Block::Table(t)
         }
@@ -1348,25 +1400,49 @@ fn word_diff(a: &Paragraph, b: &Paragraph, ins: u32, del: u32, opts: &CompareOpt
     p.props = b.props.clone();
     let base = a.runs.first().map(|r| r.props.clone()).unwrap_or_default();
     let (mut i, mut j) = (0, 0);
+    // Where each character of the original's and the revised plain text went in `p` (a byte offset), for their comment anchors
+    // (review of item 64: an anchor in a changed paragraph was lost, its comment left without one)
+    let (mut amap, mut bmap): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
+    let place = |map: &mut Vec<usize>, at: usize, token: &str, shown: &str| {
+        let offs: Vec<usize> = shown.char_indices().map(|(o, _)| at + o).collect();
+        for x in 0..token.chars().count() {
+            map.push(offs.get(x).copied().unwrap_or(at + shown.len()));
+        }
+    };
     for op in ops {
         let at = p.len();
         match op {
             Op::Same => {
                 // Equal as compared (perhaps up to case or spacing): the revised text.
-                let _ = p.insert_text(at, tb.get(j).map(String::as_str).unwrap_or(""), &base);
+                let t = tb.get(j).map(String::as_str).unwrap_or("");
+                let _ = p.insert_text(at, t, &base);
+                place(&mut amap, at, ta.get(i).map(String::as_str).unwrap_or(""), t);
+                place(&mut bmap, at, t, t);
                 i += 1;
                 j += 1;
             }
             Op::Del => {
-                let _ = p.insert_text(at, ta.get(i).map(String::as_str).unwrap_or(""), &CharProps { del: Some(del), ..base.clone() });
+                let t = ta.get(i).map(String::as_str).unwrap_or("");
+                let _ = p.insert_text(at, t, &CharProps { del: Some(del), ..base.clone() });
+                place(&mut amap, at, t, t);
                 i += 1;
             }
             Op::Ins => {
-                let _ = p.insert_text(at, tb.get(j).map(String::as_str).unwrap_or(""), &CharProps { ins: Some(ins), ..base.clone() });
+                let t = tb.get(j).map(String::as_str).unwrap_or("");
+                let _ = p.insert_text(at, t, &CharProps { ins: Some(ins), ..base.clone() });
+                place(&mut bmap, at, t, t);
                 j += 1;
             }
         }
     }
+    let end = p.len();
+    let mut anchors = Vec::new();
+    for (map, from) in [(&amap, a), (&bmap, b)] {
+        for (k, o, c) in comment_anchors(from) {
+            anchors.push((map.get(k).copied().unwrap_or(end), o, c));
+        }
+    }
+    put_anchors(&mut p, anchors);
     p
 }
 
@@ -1947,6 +2023,92 @@ mod tests {
         assert_eq!(r["text"], "45", "{r}");
         let r = s.run("select.paragraph", &json!({})).unwrap();
         assert_eq!(r["text"], "Pay within 45 calendar days again.", "{r}");
+    }
+
+    /// WHIQ (review of item 64): select.text reads the text as Word's Find does — a tracked deletion is neither found nor counted; a
+    /// paragraph's text leaves deleted text out (a whole paragraph ends where the next starts); minScore without fuzzy is refused.
+    #[test]
+    fn select_text_reads_the_text_as_shown() {
+        let mut s = Session::new(Document::from_text("Pay within 45 days.\nPay within 45 days again."));
+        s.run("review.trackChanges", &json!({"value": true})).unwrap();
+        s.run("select.text", &json!({"text": "45"})).unwrap();
+        s.run("text.insert", &json!({"text": "30"})).unwrap();
+        assert!(s.doc.para(StoryRef::Body, &wordcraft_doc::Path::top(0)).unwrap().text.contains("45"), "the deletion is tracked");
+        let r = s.run("select.text", &json!({"text": "45"})).unwrap();
+        assert_eq!(r["anchor"]["path"], json!([1]), "the deleted 45 is not found: {r}");
+        let e = s.run("select.text", &json!({"text": "45", "occurrence": 2})).unwrap_err().to_string();
+        assert!(e.contains("not found as occurrence 2 (found 1 time)"), "{e}");
+        s.run("select.text", &json!({"text": "Pay within 30"})).unwrap();
+        let r = s.run("select.paragraph", &json!({})).unwrap();
+        assert_eq!(r["text"], "Pay within 30 days.", "{r}");
+        let e = s.run("select.text", &json!({"text": "Pay", "minScore": 0.5})).unwrap_err().to_string();
+        assert!(e.contains("`minScore` goes with `fuzzy: true`"), "{e}");
+    }
+
+    /// WHIQ (review of item 64): a comment on a changed paragraph keeps its anchor, the original's and the revised one's (they were
+    /// lost, the comments left with none); a paragraph the same keeps the original's; with comments: false no revised anchor comes.
+    #[test]
+    fn compare_keeps_the_comment_anchors_of_both_documents() {
+        let note = |s: &mut Session, text: &str, note: &str| {
+            s.run("select.text", &json!({"text": text})).unwrap();
+            s.run("review.newComment", &json!({"text": note})).unwrap();
+        };
+        let mut o = Session::new(Document::from_text("Pay within 45 calendar days.\nThe law is English."));
+        note(&mut o, "calendar days", "Original's note.");
+        note(&mut o, "English", "On a paragraph the same.");
+        let mut rev = Session::new(Document::from_text("Pay within 30 calendar days.\nThe law is English."));
+        note(&mut rev, "30", "Revised note.");
+        let dir = std::env::temp_dir().join(format!("wc-cmp-anchors-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("revised.docx");
+        std::fs::write(&path, crate::io::save_bytes("revised.docx", &rev.doc).unwrap()).unwrap();
+        // each comment's text between its two anchors, as shown
+        let anchored = |s: &Session| -> std::collections::BTreeMap<String, String> {
+            let mut out = std::collections::BTreeMap::new();
+            for (id, c) in &s.doc.comments {
+                for path in s.doc.para_paths(StoryRef::Body) {
+                    let p = s.doc.para(StoryRef::Body, &path).unwrap();
+                    let at = |end: bool| {
+                        p.object_offsets().into_iter().find(|o| {
+                            matches!(p.object_at(*o), Some(InlineObject::CommentStart { id: x }) if !end && x == id)
+                                || matches!(p.object_at(*o), Some(InlineObject::CommentEnd { id: x }) if end && x == id)
+                        })
+                    };
+                    if let (Some(a), Some(b)) = (at(false), at(true)) {
+                        out.insert(s.doc.plain_text(StoryRef::Part(c.part)), super::super::whiq_review::visible_text(p, a, b));
+                    }
+                }
+            }
+            out
+        };
+        let mut s = Session::new(o.doc.clone());
+        s.run("review.compare", &json!({"path": path.to_str().unwrap()})).unwrap();
+        let got = anchored(&s);
+        assert_eq!(s.doc.comments.len(), 3);
+        assert_eq!(got.get("Original's note.").map(String::as_str), Some("calendar days"), "{got:?}");
+        assert_eq!(got.get("On a paragraph the same.").map(String::as_str), Some("English"), "{got:?}");
+        assert_eq!(got.get("Revised note.").map(String::as_str), Some("30"), "{got:?}");
+        let mut s = Session::new(o.doc.clone());
+        s.run("review.compare", &json!({"path": path.to_str().unwrap(), "comments": false})).unwrap();
+        assert_eq!(s.doc.comments.len(), 2);
+        let ids: Vec<u32> = s
+            .doc
+            .para_paths(StoryRef::Body)
+            .iter()
+            .flat_map(|path| {
+                let p = s.doc.para(StoryRef::Body, path).unwrap();
+                p.object_offsets()
+                    .into_iter()
+                    .filter_map(|o| match p.object_at(o) {
+                        Some(InlineObject::CommentStart { id } | InlineObject::CommentEnd { id }) => Some(*id),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(ids.len(), 4, "the original's two comments, two anchors each: {ids:?}");
+        assert!(ids.iter().all(|id| s.doc.comments.contains_key(id)), "no anchor names a comment the document does not have: {ids:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

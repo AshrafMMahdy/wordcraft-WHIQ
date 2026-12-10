@@ -256,7 +256,7 @@ fn content_base(s: &Session, r: &ControlRange) -> CharProps {
 
 // WHIQ: a batch that knows a story holds no content controls (checked once before it, and its
 // text edits cannot add one) skips the per-edit scans of the whole story: a Replace All of
-// 20,000 matches in `review.edit` scanned the body twice per match.
+// 20,000 matches scanned the body twice per match.
 /// Before text goes in at the selection: refuse what a locked or list-only control doesn't
 /// take; a control showing its placeholder gets the placeholder selected (so it is replaced)
 /// and stops showing it. Returns the formatting the text should get, when it changes.

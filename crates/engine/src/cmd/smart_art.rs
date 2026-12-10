@@ -121,7 +121,7 @@ pub fn specs() -> Vec<CommandSpec> {
         .params(r#"{"layout": "basicList|process|cycle|hierarchy|pyramid|radial|matrix|venn"}"#)
         .when(has_smart_art),
         CommandSpec::new("smartArt.colors", "Change Colors", "SmartArt Design › SmartArt Styles", |s, v| {
-            let colors = colors_of(v)?.ok_or_else(|| CmdError::Params(format!("`variant` is required: {COLORS}")))?;
+            let colors = colors_of(v, "variant")?.ok_or_else(|| CmdError::Params(format!("`variant` is required: {COLORS}")))?;
             edit(s, move |g| {
                 g.colors = colors;
                 Ok(())
@@ -186,13 +186,14 @@ fn layout_of(v: &Value) -> Result<Option<SmartArtLayout>, CmdError> {
 }
 
 /// `variant` (or `colors`) of the params, if given.
-fn colors_of(v: &Value) -> Result<Option<SmartArtColors>, CmdError> {
-    match v.get("variant").or_else(|| v.get("colors")) {
+/// The colours under `key` (insert.smartArt: colors; smartArt.colors: variant): each command reads its own name, not the other's (item 64).
+fn colors_of(v: &Value, key: &str) -> Result<Option<SmartArtColors>, CmdError> {
+    match v.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(id)) => {
             SmartArtColors::from_id(id).map(Some).ok_or_else(|| CmdError::Params(format!("unknown colours `{}`: {COLORS}", clean_text(id))))
         }
-        Some(_) => Err(CmdError::Params(format!("`variant`: {COLORS}"))),
+        Some(_) => Err(CmdError::Params(format!("`{key}`: {COLORS}"))),
     }
 }
 
@@ -252,7 +253,7 @@ fn insert(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(items) = v.get("items").filter(|i| !i.is_null()) {
         spec.items = items_of(items)?;
     }
-    if let Some(c) = colors_of(v)? {
+    if let Some(c) = colors_of(v, "colors")? {
         spec.colors = c;
     }
     // Fitted to the text width, as a new graphic is.

@@ -301,6 +301,9 @@ impl crate::backend::Backend for Faulty {
     fn open_slot(&mut self) {
         self.inner.open_slot()
     }
+    fn copy_slot(&mut self) -> bool {
+        self.inner.copy_slot()
+    }
     fn end_open(&mut self, opened: bool) {
         self.inner.end_open(opened)
     }
@@ -588,4 +591,29 @@ fn save_template_is_the_save_tool() {
     let r = call(&mut s, 9, "tools/call", json!({"name": "execute", "arguments": {"command": "file.saveTemplate", "params": {"path": "x.dotx"}}}));
     assert_eq!(r["result"]["isError"], true, "{r}");
     assert!(r["result"]["structuredContent"]["error"]["reason"].as_str().unwrap().contains("`save`"), "{r}");
+}
+
+/// WHIQ (review of item 64): a command's parameters are the ones it reads, by their own names — view.ruler takes `value`, chart.legend
+/// `pos` (its synonym `position` went); select.text with text in another case is refused with the way to ask for it (it was selected,
+/// its match said "exact"); a comparison shown in a new document leaves the open one as it was, under its handle.
+#[test]
+fn parameters_by_their_names_and_a_comparison_beside_the_open_document() {
+    let mut s = Server::new(Box::new(Headless::default()));
+    let doc = tool(&mut s, "new", json!({}));
+    let h = doc["document"].as_str().unwrap().to_string();
+    tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "Hello world"}}));
+    tool(&mut s, "execute", json!({"command": "view.ruler", "params": {"value": false}}));
+    let e = tool_err(&mut s, "execute", json!({"command": "readAloud.speed", "params": {"rate": 2}}));
+    assert!(e["reason"].as_str().unwrap_or("").contains("`rate` is not read by `readAloud.speed`"), "{e}");
+    let e = tool_err(&mut s, "execute", json!({"command": "select.text", "params": {"text": "WORLD"}}));
+    assert_eq!(e["code"], "not_found", "{e}");
+    assert!(e["next_step"].as_str().unwrap_or("").contains("matchCase: false"), "{e}");
+    let v = tool(&mut s, "execute", json!({"command": "select.text", "params": {"text": "WORLD", "matchCase": false}}));
+    assert_eq!(v["match"]["kind"], "case", "{v}");
+    // the comparison is a new document; the open one keeps its text and its handle
+    let v = tool(&mut s, "execute", json!({"command": "review.compare", "params": {"text": "Hello there world", "showIn": "new"}}));
+    let new = v["documents_touched"]["opened"][0]["document"].as_str().unwrap_or_default().to_string();
+    assert!(!new.is_empty() && new != h, "the comparison has a handle of its own: {v}");
+    let md = tool(&mut s, "export_markdown", json!({"document": h, "markup": false}));
+    assert!(md.to_string().contains("Hello world") && !md.to_string().contains("there"), "the open document is as it was: {md}");
 }

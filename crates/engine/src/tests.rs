@@ -1882,7 +1882,8 @@ fn tracked_delete_keeps_another_authors_deletion() {
     run(&mut s, "text.delete", json!({}));
     // A second author deletes the whole line, including the text Ana already deleted.
     s.author = "Ben".into();
-    run(&mut s, "select.text", json!({"text": "alpha beta gamma"}));
+    // (the line as stored, Ana's deletion inside it: select.text reads the text as shown, "alpha  gamma", since item 64's review)
+    run(&mut s, "select.range", json!({"anchor": {"story": "body", "path": [0], "off": 0}, "focus": {"story": "body", "path": [0], "off": 16}}));
     run(&mut s, "text.delete", json!({}));
     let p = s.doc.para_at(&Pos::body(0, 0)).unwrap();
     let by: Vec<(String, Option<String>)> = p.run_ranges().map(|(r, c)| (p.text[r].to_string(), author_of(&s, c.del))).collect();
