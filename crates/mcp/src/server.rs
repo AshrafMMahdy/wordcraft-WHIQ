@@ -21,9 +21,9 @@ const INSTRUCTIONS: &str = "WordCraft is a word processor (a Microsoft Word clon
 open a document and answer with its `document` handle (pass it as `document` to act on that document while others are open; \
 default: the active one); save writes it (.docx and the other Word formats save it, any other — PDF with `pages` and `markup`, PNG, \
 HTML, Markdown, text — writes a copy); close frees one. inspect gives the structure, export_markdown reads any size as Markdown \
-(markup: false the text as accepted; `out` writes it to a file), render draws pages to look at. review_edit edits as a reviewer \
-(tracked changes located by anchor text; check: true finds the anchors and changes nothing); changes lists, accepts or rejects \
-tracked changes; compare_documents compares two versions. Every other action is a command: find ids and parameters with \
+(markup: false the text as accepted; `out` writes it to a file), render draws pages to look at. Every other action is a command — a review too, as in Word: review.trackChanges, the words \
+selected (select.text, with fuzzy: true for a near match) and typed over or commented on (review.newComment), review.changeReport \
+lists the tracked changes, review.resolve accepts or rejects them, review.compare compares two versions: find ids and parameters with \
 list_commands and run them with execute (or several with batch). Common commands: text.insert {text, paragraphs?: true (each line a \
 paragraph)}, text.newParagraph, select.text {text, occurrence?}, para.style {style}, format.bold, styles.applyTheme {theme}. \
 Positions are {story:\"body\", path:[block,(row,cell,block)...], off:byteOffset}. Typical flow: new → execute text.insert \

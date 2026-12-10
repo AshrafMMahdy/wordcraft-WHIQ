@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::contract::{ToolError, code, unique_match};
+use crate::contract::{ToolError, code};
 use crate::recover::{self, Snapshot};
 use crate::server::Server;
 
@@ -599,12 +599,8 @@ fn announce(reply: &mut Value, shared: &SharedState) {
 
 /// The name a tool call asks for, if it is one the main thread answers.
 fn main_tool(name: &str) -> Option<&'static str> {
-    match crate::contract::norm(name).as_str() {
-        "status" => Some("server_status"),
-        "job" => Some("job_status"),
-        "cancel" | "stop" | "abort" | "canceljob" | "cancelcall" => Some("cancel"),
-        _ => unique_match(name, ["server_status", "job_status"]),
-    }
+    // (item 64: the exact names only; "status", "stop" and the like were read as these)
+    ["server_status", "job_status", "cancel"].into_iter().find(|t| *t == name)
 }
 
 /// Is this call an `open` of a file at least `bytes` big (a job from the start)?
@@ -751,7 +747,7 @@ pub fn serve(
             let args = msg.pointer("/params/arguments").cloned().unwrap_or(Value::Null);
             // (item 26: `async` is true or false; text is refused by the tool's argument check, not read here as a third way)
             let flag = |k: &str| matches!(args.get(k), Some(Value::Bool(true)));
-            let as_job = flag("async") || flag("background") || is_big_open(&name, &args, options.open_job_bytes);
+            let as_job = flag("async") || is_big_open(&name, &args, options.open_job_bytes);
             let now = Instant::now();
             let token = msg.pointer("/params/_meta/progressToken").cloned().filter(|t| t.is_string() || t.is_number());
             let mut f = Inflight::new(id.clone(), name.clone(), Some(now + options.job_after), token);

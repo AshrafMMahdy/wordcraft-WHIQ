@@ -22,10 +22,12 @@ use crate::Session;
 
 /// Commands whose formatting edits aren't the author's own changes: accepting or rejecting
 /// changes, comparing documents, undo and redo, and opening or replacing the document.
+/// (WHIQ item 64: `review.resolve`, the agents' accept or reject by id, too — a style change it
+/// rejected with Track Changes on was recorded again as a new change.)
 fn records(id: &str) -> bool {
     !(id.starts_with("review.accept")
         || id.starts_with("review.reject")
-        || matches!(id, "review.compare" | "review.combine" | "edit.undo" | "edit.redo")
+        || matches!(id, "review.resolve" | "review.compare" | "review.combine" | "edit.undo" | "edit.redo")
         || id.starts_with("file."))
 }
 

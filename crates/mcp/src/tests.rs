@@ -101,7 +101,9 @@ fn render_and_screenshot_through_the_app_use_no_temp_file() {
     let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut s = Server::new(Box::new(FakeApp { calls: calls.clone() }));
     for (tool, method) in [("render", "ui.render"), ("screenshot", "ui.screenshot")] {
-        let r = call(&mut s, 10, "tools/call", json!({"name": tool, "arguments": {"page": 1}}));
+        // (item 64: screenshot takes no page — the argument was ignored; an unknown argument is now refused)
+        let args = if tool == "render" { json!({"page": 1}) } else { json!({}) };
+        let r = call(&mut s, 10, "tools/call", json!({"name": tool, "arguments": args}));
         let content = &r["result"]["content"];
         assert_eq!(r["result"]["isError"], false, "{tool}: {r}");
         assert_eq!(content[0]["type"], "image", "{tool}");
@@ -389,21 +391,23 @@ fn an_open_into_the_blank_document_that_panics_leaves_it_blank() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// "Undo the call": compare_documents whose change report fails takes the comparison back.
+/// A refused comparison leaves the document as it was (item 64: the command review.compare; the tool compare_documents, whose own
+/// change report could fail after the comparison, was removed).
 #[test]
-fn a_comparison_without_its_report_is_taken_back() {
+fn a_refused_comparison_leaves_the_document_as_it_was() {
     let dir = std::env::temp_dir().join(format!("wordcraft-mcp-undo-compare-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let revised = dir.join("revised.docx");
     let mut w = Server::new(Box::new(Headless::default()));
     tool(&mut w, "execute", json!({"command": "text.insert", "params": {"text": "The revised text"}}));
     tool(&mut w, "save", json!({"path": revised.to_string_lossy(), "overwrite": true}));
-    let mut s = Faulty::server("review.changeReport", 1, false);
+    // (item 64: Review > Compare is the command review.compare; compare_documents, the tool, was removed) a compare that stops
+    // half way leaves the document as it was
+    let mut s = Faulty::server("review.compare", 1, false);
     tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "The original text"}}));
     let before = tool(&mut s, "inspect", json!({}));
-    let e = tool_err(&mut s, "compare_documents", json!({"revised": revised.to_string_lossy()}));
-    assert_eq!(e["rolled_back"], true, "{e}");
-    assert!(e["next_step"].as_str().unwrap().contains("nothing of this call was applied"), "{e}");
+    let e = tool_err(&mut s, "execute", json!({"command": "review.compare", "params": {"path": revised.to_string_lossy()}}));
+    assert!(e.to_string().contains("refused"), "{e}");
     assert_eq!(tool(&mut s, "inspect", json!({})), before);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -454,9 +458,6 @@ fn sixteen_tools_and_what_each_answer_says() {
         "inspect",
         "export_markdown",
         "render",
-        "review_edit",
-        "changes",
-        "compare_documents",
         "server_status",
         "job_status",
         "cancel",
@@ -551,14 +552,15 @@ fn sixteen_tools_and_what_each_answer_says() {
     tool(&mut s, "new", json!({}));
     let lines: Vec<String> = (0..40).map(|i| format!("Line {i}")).collect();
     tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": lines.join("\n"), "paragraphs": true}}));
-    let ops: Vec<Value> = (0..40).map(|i| json!({"op": "replace", "anchor": format!("Line {i}"), "with": format!("Row {i}")})).collect();
-    tool(&mut s, "review_edit", json!({"ops": ops}));
-    let ch = tool(&mut s, "changes", json!({}));
+    // (item 64: tracked edits made as in Word — Track Changes on, the words selected and typed over — and listed by the command)
+    let mut ops = vec![json!({"command": "review.trackChanges", "params": {"value": true}})];
+    for i in 0..40 {
+        ops.push(json!({"command": "select.text", "params": {"text": format!("Line {i}")}}));
+        ops.push(json!({"command": "text.insert", "params": {"text": format!("Row {i}")}}));
+    }
+    tool(&mut s, "batch", json!({"commands": ops}));
+    let ch = tool(&mut s, "execute", json!({"command": "review.changeReport", "params": {}}));
     assert_eq!(ch["changes"].as_array().unwrap().len(), 80, "{}", &ch.to_string()[..300]);
-    let check =
-        tool(&mut s, "review_edit", json!({"check": true, "ops": (0..40).map(|i| json!({"anchor": format!("Row {i}")})).collect::<Vec<_>>()}));
-    assert_eq!(check["checked"].as_array().unwrap().len(), 40);
-    assert_eq!(check["changed"], false);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -569,10 +571,8 @@ fn the_calls_that_only_read_are_declared() {
     let mut s = Server::new(Box::new(Headless::default()));
     let tools = call(&mut s, 1, "tools/list", json!({}));
     let def = |n: &str| tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == n).cloned().unwrap();
-    assert_eq!(def("execute")["_meta"]["whiq/reads_when"], json!({"command": ["document.text"]}));
-    assert_eq!(def("batch")["_meta"]["whiq/reads_when"], json!({"commands[].command": ["document.text"]}));
-    assert_eq!(def("changes")["_meta"]["whiq/reads_when"], json!({"action": [null, "list"]}));
-    assert_eq!(def("review_edit")["_meta"]["whiq/reads_when"], json!({"check": [true]}));
+    assert_eq!(def("execute")["_meta"]["whiq/reads_when"], json!({"command": ["document.text", "review.changeReport"]}));
+    assert_eq!(def("batch")["_meta"]["whiq/reads_when"], json!({"commands[].command": ["document.text", "review.changeReport"]}));
     assert!(def("save")["_meta"].get("whiq/reads_when").is_none());
     tool(&mut s, "new", json!({}));
     tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "Alpha"}}));

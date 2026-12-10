@@ -10,7 +10,7 @@
 //!   tools that can delete or overwrite, `idempotentHint` where true);
 //! - new tools: `server_status`, `job_status` (answered by the runtime while a call runs),
 //!   `render` with a DPI, a page range and markup, `close`, `changes`;
-//! - (item 29.8) seventeen tools for the agent (sixteen since item 63.3, import_markdown removed); every other action is a command (`execute`, `batch`); each answer says which
+//! - (item 29.8) seventeen tools for the agent (sixteen since item 63.3, import_markdown removed; thirteen since item 64, review_edit, changes and compare_documents removed — the review is the commands, as in Word); every other action is a command (`execute`, `batch`); each answer says which
 //!   documents the call opened, closed, saved or changed (`documents_touched`); `open` of a Word file says what a save would drop.
 
 use serde_json::{Map, Value, json};
@@ -18,7 +18,7 @@ use std::path::Path;
 use wordcraft_engine::file_access::{Overwrite, with_overwrite};
 
 use crate::backend::Backend;
-use crate::contract::{self, ToolError, closest, code, normalise_args, trim, unique_match};
+use crate::contract::{self, ToolError, closest, code, normalise_args, trim};
 use crate::tools::{self, ToolResult};
 
 /// Limits a call works within (set from `wordcraft-cli mcp` flags).
@@ -68,9 +68,6 @@ fn ann(name: &str) -> Ann {
         "new" | "open" | "close" => REPLACES,
         // Writing files: never silently over another one, but `overwrite: true` can.
         "save" => CHANGES,
-        // Review edits are tracked (reversible), but a batch can delete text and paragraphs;
-        // accepting or rejecting a change is final (`changes` also lists them); a comparison rewrites the open document.
-        "review_edit" | "changes" | "compare_documents" => CHANGES,
         // Anything else edits the document and can delete or replace content.
         _ => CHANGES,
     }
@@ -94,7 +91,6 @@ fn files_meta(name: &str) -> Option<Value> {
     let (read, opens): (&[&str], bool) = match name {
         "open" | "new" => (&["path"], true),
         "render_preview" | "export_markdown" => (&["path"], false),
-        "compare_documents" => (&["revised", "original"], false),
         _ => return None,
     };
     Some(json!({"read": read, "opens": opens}))
@@ -121,14 +117,14 @@ const NO_DOCUMENT: &[&str] = &["server_status", "job_status", "cancel", "evict",
 fn common_props(name: &str) -> Vec<(&'static str, Value)> {
     let mut v = vec![
         ("caller", s("Who is calling: the author of tracked changes and comments made by this call (default: --author)")),
-        ("async", b("Run as a job: answer at once with a job_id; job_status gives progress and the result (also read as `background`)")),
+        ("async", b("Run as a job: answer at once with a job_id; job_status gives progress and the result")),
     ];
     // WHIQ (item 26): a read-only tool pages a long answer by size (continue_from; calling it again changes nothing). Any other
     // tool's long answer is cut by structure and saved whole to a file (answer_cap): it takes no continue_from, as calling it
     // again would repeat its changes.
     if ann(name).read_only {
         v.push(("continue_from", n("Where to resume an answer cut by size (its continue_from)")));
-    } else if matches!(name, "execute" | "changes" | "review_edit") {
+    } else if name == "execute" {
         // (item 29.8) a command that only reads, the change list and a check run page the same way
         v.push(("continue_from", n("Where to resume an answer cut by size (its continue_from), for a call that only reads (a command that changes nothing, action list, check: true)")));
     }
@@ -243,7 +239,6 @@ pub fn tool_definitions() -> Value {
         out.push(t);
     }
     out.extend(own);
-    out.extend(crate::whiq_review::tool_definitions());
     for t in out.iter_mut() {
         let name = t["name"].as_str().unwrap_or("").to_string();
         let title = t["title"].as_str().unwrap_or(&name).to_string();
@@ -358,31 +353,13 @@ pub fn listed_tools(has_ui: bool) -> Value {
     }
 }
 
-/// Short names agents use for tools.
-const ALIASES: &[(&str, &str)] = &[
-    ("status", "server_status"),
-    ("job", "job_status"),
-    ("stop", "cancel"),
-    ("commands", "list_commands"),
-    ("run", "execute"),
-    ("load", "open"),
-    ("openfile", "open"),
-    ("saveas", "save"),
-    ("savefile", "save"),
-];
-
-/// The tool `name` means: exact, or in another spelling or case, or an alias (with a warning).
+/// The tool `name` names, exactly; any other name is refused with the closest tools.
 pub fn resolve_tool(name: &str, defs: &Value) -> Result<(String, Option<String>), ToolError> {
     let names: Vec<&str> = defs.as_array().map(|v| v.iter().filter_map(|t| t["name"].as_str()).collect()).unwrap_or_default();
     if names.contains(&name) {
         return Ok((name.to_string(), None));
     }
-    if let Some(m) = unique_match(name, names.iter().copied()) {
-        return Ok((m.to_string(), Some(format!("tool `{name}` read as `{m}`"))));
-    }
-    if let Some((_, to)) = ALIASES.iter().find(|(a, _)| contract::norm(a) == contract::norm(name)) {
-        return Ok(((*to).to_string(), Some(format!("tool `{name}` read as `{to}`"))));
-    }
+    // (item 64: exact names only — another spelling or an alias was read as a tool, which made a removed tool's name run another)
     let near = closest(name, names.iter().copied(), 5);
     Err(ToolError::new(
         "not_found",
@@ -471,14 +448,12 @@ fn command_ids(b: &mut dyn Backend) -> Vec<String> {
 }
 
 /// Run command `id`, matching a misspelt id (case, `_`/`-`) to the one it means.
-fn exec_forgiving(b: &mut dyn Backend, id: &str, params: Value, warnings: &mut Vec<String>) -> Result<Value, ToolError> {
+fn exec_forgiving(b: &mut dyn Backend, id: &str, params: Value, _warnings: &mut Vec<String>) -> Result<Value, ToolError> {
     match exec(b, id, params.clone()) {
+        // WHIQ (item 64): an id the engine does not have is refused with the closest ids; it was read as the one it most looked like
+        // and THAT command ran ("command `x` read as `y`") — a removed command's name could run another command
         Err(e) if e.starts_with("unknown command") => {
             let ids = command_ids(b);
-            if let Some(m) = unique_match(id, ids.iter().map(String::as_str)).map(str::to_string) {
-                warnings.push(format!("command `{id}` read as `{m}`"));
-                return exec(b, &m, params).map_err(|e| contract::classify(&e, "execute", &json!({"command": m}), &ids));
-            }
             Err(contract::classify(&e, "execute", &json!({"command": id}), &ids))
         }
         Err(e) => Err(contract::classify(&e, "execute", &json!({"command": id, "path": params.get("path")}), &[])),
@@ -646,6 +621,12 @@ fn select_text(b: &mut dyn Backend, a: &Value, warnings: &mut Vec<String>) -> Re
         }
         n => n.unwrap_or(1) as usize,
     };
+    // WHIQ (item 64): the near match (fuzzy, matchCase, minScore) and `story` are the engine's own: passed as they are
+    if ["fuzzy", "matchCase", "minScore", "story"].iter().any(|k| a.get(*k).is_some_and(|v| !v.is_null())) {
+        let mut p = a.clone();
+        p["occurrence"] = json!(occ);
+        return exec(b, "select.text", p).map_err(|e| contract::classify(&e, "execute", a, &[]));
+    }
     match exec(b, "select.text", json!({"text": text, "occurrence": occ})) {
         Ok(v) => Ok(v),
         Err(e) if e.contains("not found") => {
@@ -701,17 +682,25 @@ fn command(b: &mut dyn Backend, id: &str, params: Value, whole_call: bool, warni
         };
         return Err(ToolError::new("invalid_argument", format!("`{id}` is the tool `{tool}`"), format!("call {tool}: {why}")));
     }
-    // the parameters the tools these two were read, checked as the tools checked them: a misspelt one is said, a count sent as text
-    // refused
-    let routed: Option<&[&str]> = match id.to_ascii_lowercase().as_str() {
-        "text.insert" => Some(&["text", "raw", "paragraphs"]),
-        "select.text" => Some(&["text", "occurrence"]),
-        _ => None,
+    // WHIQ (item 64, rule A): a parameter the command does not read is refused in words, naming it and what the command takes (it
+    // was dropped without a word, or with a note on the two commands below). What it takes: its description's names, with what this
+    // layer reads on top (text.insert's `raw` and `paragraphs`).
+    let extra: &[&str] = match id.to_ascii_lowercase().as_str() {
+        "text.insert" => &["raw", "paragraphs"],
+        _ => &[],
     };
-    if let Some(known) = routed {
-        for k in params.as_object().into_iter().flat_map(|o| o.keys()).filter(|k| !known.contains(&k.as_str())) {
-            warnings.push(format!("`{k}` is not read by `{id}` (it reads {}): ignored", known.join(", ")));
+    if let (Some(obj), Some(mut keys)) = (params.as_object(), registry().param_keys(id)) {
+        keys.extend(extra.iter().map(|k| k.to_string()));
+        if let Some(k) = obj.keys().find(|k| !keys.iter().any(|x| x == *k)) {
+            let takes = if keys.is_empty() { "no parameters".to_string() } else { keys.join(", ") };
+            return Err(ToolError::new(
+                "invalid_argument",
+                format!("`{k}` is not read by `{id}` (it takes {takes}); nothing was done"),
+                format!("list_commands with query \"{id}\" gives its parameters; fix them and call again"),
+            ));
         }
+    }
+    if matches!(id.to_ascii_lowercase().as_str(), "text.insert" | "select.text") {
         if let Some(o) = params.get("occurrence").filter(|o| !o.is_u64()) {
             return Err(ToolError::new(
                 "invalid_argument",
@@ -727,6 +716,12 @@ fn command(b: &mut dyn Backend, id: &str, params: Value, whole_call: bool, warni
     }
 }
 
+/// The engine's commands, read once (their parameter descriptions check an agent's parameters, item 64).
+fn registry() -> &'static wordcraft_engine::Registry {
+    static R: std::sync::OnceLock<wordcraft_engine::Registry> = std::sync::OnceLock::new();
+    R.get_or_init(wordcraft_engine::cmd::registry)
+}
+
 /// Whether command `id` changes nothing (the engine's `mutates` flag), from the command list read once.
 fn reads_only(id: &str) -> bool {
     READ_COMMANDS.iter().any(|c| c.eq_ignore_ascii_case(id))
@@ -735,7 +730,7 @@ fn reads_only(id: &str) -> bool {
 /// (item 29.8) The commands that only read: the one the read-only tool it replaced ran (get_text). The engine's own flag
 /// (`mutates: false`) is not this: it is also set on undo, styles.apply, file.saveAs and other commands that change the document
 /// or write a file.
-pub const READ_COMMANDS: &[&str] = &["document.text"];
+pub const READ_COMMANDS: &[&str] = &["document.text", "review.changeReport"];   // (item 64: the change list, as the `changes` tool's was)
 
 /// (item 29.8) `_meta["whiq/reads_when"]`: the values of an argument with which a call only reads (every value at the path one of
 /// them; `null`: the argument left out). The platform lets a planning chat and its read-only advisor make such a call.
@@ -743,8 +738,6 @@ fn reads_when(name: &str) -> Option<Value> {
     match name {
         "execute" => Some(json!({"command": READ_COMMANDS})),
         "batch" => Some(json!({"commands[].command": READ_COMMANDS})),
-        "changes" => Some(json!({"action": [null, "list"]})),
-        "review_edit" => Some(json!({"check": [true]})),
         _ => None,
     }
 }
@@ -1004,7 +997,6 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
             }
             test_panic()
         }
-        n if crate::whiq_review::handles(n) => crate::whiq_review::run(b, n, a, limits, warnings),
         _ => {
             // The upstream tool, its result mapped into the contract's shape.
             let r = tools::call_tool(b, name, a);
@@ -1288,8 +1280,6 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     // (item 29.8) a call that only reads pages a long answer by size, as the read tools the commands replaced did (get_text,
     // list_changes, find_anchor): a command that changes nothing, the change list, a check run
     let read_only = ann(&name).read_only
-        || (name == "changes" && args.get("action").and_then(Value::as_str).is_none_or(|a| a == "list"))
-        || (name == "review_edit" && args.get("check").and_then(Value::as_bool) == Some(true))
         || (name == "execute" && args.get("command").and_then(Value::as_str).is_some_and(reads_only));
     let from = if read_only { args.get("continue_from").and_then(Value::as_u64).unwrap_or(0) as usize } else { 0 };
     let dir = wordcraft_engine::file_access::current().and_then(|r| r.write_root().map(Path::to_path_buf));

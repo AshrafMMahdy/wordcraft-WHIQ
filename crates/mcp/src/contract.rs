@@ -2,10 +2,10 @@
 //!
 //! - Every error is a [`ToolError`]: a `code`, a one-line `reason` and a `next_step` the agent can
 //!   act on (plus details such as `retry_after_ms`, `closest`, `recovered`).
-//! - Inputs are forgiving: tool names, command ids and argument names match case-insensitively
-//!   and in either spelling (`saveDocument`, `save-document`, `Save_Document`); arguments outside
-//!   the schema come back as warnings on a successful call; numbers and booleans given as strings
-//!   are read as such.
+//! - Inputs by their exact names (item 64, rule A): a tool, command or argument name in another
+//!   spelling, an alias or one the tool does not take is refused with the closest names; a value
+//!   of another type is refused saying what was sent (item 26); an enumerated value in another
+//!   case is read, and said.
 //! - Oversized results are trimmed with `truncated: true` and a `continue_from` to ask for the
 //!   rest ([`trim`]).
 
@@ -147,20 +147,6 @@ pub fn closest<'a>(want: &str, candidates: impl IntoIterator<Item = &'a str>, n:
     scored.into_iter().filter(|(d, _)| *d <= limit).take(n).map(|(_, c)| c.to_string()).collect()
 }
 
-/// The one candidate equal to `want` once normalised, if exactly one is.
-pub fn unique_match<'a>(want: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
-    let w = norm(want);
-    let mut found = None;
-    for c in candidates {
-        if norm(c) == w {
-            if found.is_some_and(|f| f != c) {
-                return None;
-            }
-            found = Some(c);
-        }
-    }
-    found
-}
 
 /// Phrases of `haystack` (runs of as many words as `needle` has) closest to `needle`, best
 /// first, for a `not_found` answer: (phrase, edit distance).
@@ -210,69 +196,38 @@ pub fn find_ci(hay: &str, needle: &str, occurrence: usize) -> Option<usize> {
 }
 
 /// Arguments every tool takes besides its own (see [`crate::tools::tool_definitions`]): the same
-/// in every craft app (`background` is WordCraft's older name for `async`, still read).
-pub const COMMON_ARGS: &[&str] = &["caller", "async", "background", "overwrite"];
+/// in every craft app.
+pub const COMMON_ARGS: &[&str] = &["caller", "async", "overwrite"];
 
-/// Other names agents give arguments: (alias, the argument it means when the tool takes it).
-const ARG_SYNONYMS: &[(&str, &str)] = &[
-    ("file", "path"),
-    ("filename", "path"),
-    ("filepath", "path"),
-    ("file_path", "path"),
-    // WHIQ: a tool that reads `path` and writes `out` (export_markdown) takes these as `out`.
-    ("output", "out"),
-    ("destination", "out"),
-    ("output", "path"),
-    ("out", "path"),
-    ("destination", "path"),
-    ("job", "job_id"),
-    ("jobid", "job_id"),
-    ("id", "job_id"),
-    ("offset", "continue_from"),
-    ("cmd", "command"),
-    ("args", "params"),
-    ("arguments", "params"),
-    ("parameters", "params"),
-    ("query", "anchor"),
-];
-
-/// Arguments after matching names to the schema's `properties` (case and spelling), reading
-/// numbers and booleans given as strings, with a warning for each argument outside the schema
-/// (dropped) and each name read as another. `Err` when a required argument is missing.
+/// Arguments checked against the schema's `properties` by their exact names (another name is refused, item 64) and types (item
+/// 26). `Err` when a required argument is missing.
 pub fn normalise_args(args: &Value, schema: &Value) -> Result<(Value, Vec<String>), ToolError> {
     let props = schema.get("properties").and_then(Value::as_object).cloned().unwrap_or_default();
     let mut names: Vec<String> = props.keys().cloned().collect();
     names.extend(COMMON_ARGS.iter().map(|s| s.to_string()));
+    names.sort();
+    names.dedup();
     let mut out = Map::new();
     let mut warnings = Vec::new();
     match args {
         Value::Null => {}
         Value::Object(m) => {
             for (k, v) in m {
-                // The first meaning of the alias that the tool takes (`output` is `out` where a
-                // tool has both `path` and `out`, else `path`).
-                let synonym = ARG_SYNONYMS
-                    .iter()
-                    .filter(|(a, _)| norm(a) == norm(k))
-                    .map(|(_, to)| (*to).to_string())
-                    .find(|to| names.iter().any(|n| n == to) && !m.contains_key(to));
-                let key = if k == "background" {
-                    // WordCraft's older name for the common `async`.
-                    "async".to_string()
-                } else if names.iter().any(|n| n == k) {
-                    k.clone()
-                } else if let Some(n) = unique_match(k, names.iter().map(String::as_str)) {
-                    warnings.push(format!("argument `{k}` read as `{n}`"));
-                    n.to_string()
-                } else if let Some(to) = synonym {
-                    warnings.push(format!("argument `{k}` read as `{to}`"));
-                    to
-                } else {
+                // WHIQ (item 64, rule A): an argument by its exact name; another spelling, an alias or a name the tool does not take is
+                // refused with the closest names (it was read as another argument, or dropped with a note)
+                if !names.iter().any(|n| n == k) {
                     let near = closest(k, names.iter().map(String::as_str), 3);
-                    let hint = if near.is_empty() { String::new() } else { format!(" (did you mean {}?)", near.join(", ")) };
-                    warnings.push(format!("argument `{k}` is not one this tool takes and was ignored{hint}"));
-                    continue;
-                };
+                    return Err(ToolError::new(
+                        "invalid_argument",
+                        format!("`{k}` is not an argument of this tool; nothing was done"),
+                        if near.is_empty() {
+                            format!("the tool takes: {}", names.join(", "))
+                        } else {
+                            format!("send it as {} (the tool takes: {})", near.join(" or "), names.join(", "))
+                        },
+                    ));
+                }
+                let key = k.clone();
                 let ty = props.get(&key).and_then(|p| p.get("type")).cloned().unwrap_or(Value::Null);
                 let mut v = coerce(v, ty.as_str().unwrap_or(""));
                 // (item 26, rule 1: a value of another type is refused, saying what was sent; null is a value left out)
@@ -605,21 +560,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_match_in_any_spelling() {
+    fn a_misspelt_name_finds_its_closest() {
         let tools = ["save_document", "open_document", "server_status"];
-        assert_eq!(unique_match("SaveDocument", tools), Some("save_document"));
-        assert_eq!(unique_match("save-document", tools), Some("save_document"));
-        assert_eq!(unique_match("Server Status", tools), Some("server_status"));
-        assert_eq!(unique_match("save", tools), None);
         assert_eq!(closest("save_documnet", tools, 2).first().map(String::as_str), Some("save_document"));
     }
 
     #[test]
     fn arguments_are_forgiving() {
         let schema = json!({"type": "object", "properties": {"keepGoing": {"type": "boolean"}, "page": {"type": "number"}, "path": {"type": "string"}}, "required": ["path"]});
-        let (a, w) = normalise_args(&json!({"keep_going": true, "PAGE": 3, "path": "x", "bogus": 1}), &schema).unwrap();
-        assert_eq!(a, json!({"keepGoing": true, "page": 3, "path": "x"}));
-        assert_eq!(w.len(), 3, "{w:?}");
+        let (a, w) = normalise_args(&json!({"keepGoing": true, "page": 3, "path": "x"}), &schema).unwrap();
+        assert_eq!((a, w.len()), (json!({"keepGoing": true, "page": 3, "path": "x"}), 0));
+        // (item 64, rule A) another spelling, an alias or an unknown argument is refused with the closest names; it was read as
+        // another argument or dropped with a note
+        for bad in [json!({"keep_going": true, "path": "x"}), json!({"PAGE": 3, "path": "x"}), json!({"bogus": 1, "path": "x"})] {
+            let e = normalise_args(&bad, &schema).unwrap_err();
+            assert!(e.code == "invalid_argument" && e.reason.contains("is not an argument of this tool"), "{bad}: {e:?}");
+        }
         let e = normalise_args(&json!({}), &schema).unwrap_err();
         assert_eq!(e.code, "invalid_argument");
         assert!(e.next_step.contains("`path`"), "{e:?}");
@@ -634,10 +590,11 @@ mod tests {
             assert!(e.reason.contains(says), "{}", e.reason);
         }
         assert!(normalise_args(&json!({"keepGoing": "true", "path": "x"}), &schema).unwrap_err().next_step.contains("without quotes"));
-        // Synonyms, enumerations in any case, `background` as `async`; a list is a list (text is refused)
+        // Enumerations in any case (said); a list is a list (text is refused); `file` is not `path`, `background` not `async`
         let schema = json!({"properties": {"path": {"type": "string"}, "kind": {"type": "string", "enum": ["bar", "line"]}, "ids": {"type": "array", "items": {"type": "string"}}, "n": {"type": "integer"}, "async": {"type": "boolean"}}});
-        let (a, _) = normalise_args(&json!({"file": "a.docx", "kind": "BAR", "ids": ["x", "y"], "background": true, "n": 2.0}), &schema).unwrap();
+        let (a, _) = normalise_args(&json!({"path": "a.docx", "kind": "BAR", "ids": ["x", "y"], "async": true, "n": 2.0}), &schema).unwrap();
         assert_eq!(a, json!({"path": "a.docx", "kind": "bar", "ids": ["x", "y"], "async": true, "n": 2}));
+        assert!(normalise_args(&json!({"file": "a.docx"}), &schema).is_err() && normalise_args(&json!({"background": true}), &schema).is_err());
         assert!(normalise_args(&json!({"ids": "x, y"}), &schema).unwrap_err().reason.contains("`ids` takes array"));
         assert!(normalise_args(&json!({"n": 2.5}), &schema).unwrap_err().reason.contains("`n` takes integer"));
     }

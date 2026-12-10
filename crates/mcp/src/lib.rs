@@ -13,7 +13,6 @@ pub mod runtime;
 pub mod server;
 pub mod tools;
 pub mod whiq;
-pub mod whiq_review;
 
 pub use backend::{Backend, Remote};
 pub use server::Server;

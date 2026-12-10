@@ -131,6 +131,55 @@ impl Registry {
                 .collect(),
         )
     }
+    /// WHIQ (item 64): the parameter names a command's description names (`"text"`, `"occurrence"?` …, with the options of the
+    /// command it refers to, "…options of edit.find"), or None when the description cannot say (a name pattern like "<part>", or
+    /// none written): what an agent's call is checked against.
+    pub fn param_keys(&self, id: &str) -> Option<Vec<String>> {
+        let doc = self.get(id)?.params;
+        if doc.trim().is_empty() || doc.contains("\"<") {
+            return None;
+        }
+        let mut keys = Vec::new();
+        let b = doc.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'"' {
+                let start = i + 1;
+                let mut j = start;
+                while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_' || b[j] == b'.') {
+                    j += 1;
+                }
+                if j < b.len() && b[j] == b'"' && j > start && (b[start].is_ascii_alphabetic() || b[start] == b'_') {
+                    let mut k = j + 1;
+                    if k < b.len() && b[k] == b'?' {
+                        k += 1;
+                    }
+                    while k < b.len() && b[k] == b' ' {
+                        k += 1;
+                    }
+                    if k < b.len() && matches!(b[k], b':' | b',' | b'}') {
+                        keys.push(doc[start..j].to_string());
+                    }
+                    i = j + 1;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        let mut rest = doc;
+        while let Some(at) = rest.find("options of ") {
+            let tail = &rest[at + "options of ".len()..];
+            let name: String = tail.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '.').collect();
+            let name = name.trim_end_matches('.');
+            if name != id {
+                keys.extend(self.param_keys(name)?);
+            }
+            rest = tail;
+        }
+        keys.sort();
+        keys.dedup();
+        Some(keys)
+    }
     /// The command bound to a shortcut, if any.
     pub fn by_shortcut(&self, key: &str) -> Option<&CommandSpec> {
         self.specs.iter().find(|s| !s.shortcut.is_empty() && s.shortcut.split(" / ").any(|k| k.eq_ignore_ascii_case(key)))

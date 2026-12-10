@@ -59,7 +59,9 @@ pub fn specs() -> Vec<CommandSpec> {
             .params(r#"{"unit": "word|sentence|line|paragraph|document", "start": Pos, "end": Pos, "pos": Pos}"#)
             .pure(),
         CommandSpec::new("select.line", "Select Line", "Navigation", select_line).params(r#"{"pos"?: Pos}"#).pure(),
-        CommandSpec::new("select.text", "Select Text", "Navigation", select_text).params(r#"{"text": string, "occurrence"?: n}"#).pure(),
+        CommandSpec::new("select.text", "Select Text", "Navigation", select_text)
+            .params(r#"{"text": string, "occurrence"?: n, "matchCase"?: bool (default true), "fuzzy"?: bool (in the main text: also a match ignoring case, quote, dash and space differences, then the closest phrase; the answer's `match` says how it matched), "minScore"?: 0.3–1 (fuzzy; default 0.8)}"#)
+            .pure(),
         CommandSpec::new("select.collapse", "Collapse Selection", "Navigation", |s, v| {
             let to_end = p::bool(v, "end").unwrap_or(false);
             let (a, b) = s.sel.ordered();
@@ -426,19 +428,39 @@ fn select_text(s: &mut Session, v: &Value) -> CmdResult {
     if needle.is_empty() {
         return Err(CmdError::Params("`text` is empty".into()));
     }
+    // WHIQ (item 64): the near match of the removed review.edit / review.find, as options of selecting the text
+    let fuzzy = p::bool(v, "fuzzy").unwrap_or(false);
+    let match_case = p::bool(v, "matchCase").unwrap_or(true);
+    if fuzzy || !match_case {
+        if v.get("story").is_some_and(|x| !x.is_null()) {
+            return Err(CmdError::Params("`fuzzy` and `matchCase: false` read the main text: leave out `story`".into()));
+        }
+        // (item 26: a minScore outside 0.3 to 1 is refused; moved unchanged from review.find, its default 0.8)
+        let min_score = match p::f32(v, "minScore").map(f64::from) {
+            None => 0.8,
+            Some(x) if (0.3..=1.0).contains(&x) => x,
+            Some(x) => return Err(CmdError::Params(format!("minScore is from 0.3 to 1 (got {x})"))),
+        };
+        return super::whiq_review::select_near(s, needle, n, match_case, fuzzy, min_score);
+    }
+    // WHIQ (item 64): with no `story`, the caret's story and then the main text, as Word's Find goes on into the main document
+    // (from a footnote or a header the text of the body was "not found": agents select text this way since review.edit went)
+    let given = v.get("story").is_some_and(|x| !x.is_null());
+    let here = super::story_param(s, v);
+    let stories: Vec<StoryRef> = if given || here == StoryRef::Body { vec![here] } else { vec![here, StoryRef::Body] };
     let mut count = 0;
-    let story = super::story_param(s, v);
-    for path in s.doc.para_paths(story) {
-        let Some(p) = s.doc.para(story, &path) else { continue };
-        for (i, _) in p.text.match_indices(needle) {
-            count += 1;
-            if count == n {
-                s.sel =
-                    Selection { anchor: Pos { story, path: path.clone(), off: i }, focus: Pos { story, path: path.clone(), off: i + needle.len() } };
-                return sel_result(s);
+    for story in stories {
+        for path in s.doc.para_paths(story) {
+            let Some(p) = s.doc.para(story, &path) else { continue };
+            for (i, _) in p.text.match_indices(needle) {
+                count += 1;
+                if count == n {
+                    s.sel =
+                        Selection { anchor: Pos { story, path: path.clone(), off: i }, focus: Pos { story, path: path.clone(), off: i + needle.len() } };
+                    return sel_result(s);
+                }
             }
         }
     }
-    let _ = StoryRef::Body;
     Err(CmdError::Failed(format!("`{needle}` not found")))
 }

@@ -125,11 +125,8 @@ mod tests {
         let mut s = Session::new(wordcraft_doc::Document::from_text("alpha beta gamma"));
         let before = s.doc.plain_text(wordcraft_doc::StoryRef::Body);
         cancel();
-        // A review edit batch.
-        let e = s.run("review.edit", &json!({"ops": [{"op": "replace", "anchor": "beta", "with": "BETA"}]})).unwrap_err();
-        assert!(e.to_string().starts_with("cancelled: stopped before operation 1 of 1"), "{e}");
-        assert_eq!(s.doc.plain_text(wordcraft_doc::StoryRef::Body), before);
-        assert!(s.doc.revisions.is_empty());
+        // (item 64: review.edit's safe points between its operations went with it; a batch of commands stops between them, the
+        // MCP's batch test)
         // A PDF export: no file.
         let dir = std::env::temp_dir().join(format!("wc-cancel-pdf-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
@@ -138,7 +135,8 @@ mod tests {
         assert!(e.to_string().starts_with("cancelled:"), "{e}");
         assert!(!out.exists());
         reset();
-        assert!(s.run("review.edit", &json!({"ops": [{"op": "replace", "anchor": "beta", "with": "BETA"}]})).is_ok());
+        assert!(s.run("file.printPdf", &json!({"path": out.to_string_lossy()})).is_ok(), "after the reset the command runs");
+        assert_eq!(s.doc.plain_text(wordcraft_doc::StoryRef::Body), before);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

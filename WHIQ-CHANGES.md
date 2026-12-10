@@ -683,3 +683,33 @@ desktop app only, as before.
   as Word does (it was put at the table's start); one that was inside the old table goes on after the new one. Test:
   `replacing_the_contents_leaves_the_insertion_point_where_it_was`.
 - The `cancel` tool's description no longer names a Markdown import; a stale comment fixed.
+
+## Item 64 (2026-12-10): review the Word way; names and params as listed, others refused in words
+
+- **`review_edit`, `changes` and `compare_documents` removed as tools; `review.edit` and `review.find` removed as commands**
+  (findings A1, B1, B2; owner 2026-12-10, on condition nothing is lost). A reviewer works as in Word: `review.trackChanges`,
+  `select.text` (or `edit.find`), then `text.insert` / `text.delete` / `review.newComment` / `para.style` / table commands, in one
+  `batch`; `review.changeReport` and `review.resolve` report and accept or reject by id, author, kind or all; `review.compare`
+  compares two files. What review.edit had that the commands lacked moved to them: **`select.text`** takes `fuzzy: true` (also a
+  match ignoring case, quote, dash and space differences, then the closest phrase scoring at least `minScore`, 0.3–1, default
+  0.8) and `matchCase: false`; the answer's `match` says how it matched (exact | case | normalized | fuzzy, score, found); not found
+  is refused with the closest phrases and nothing selected. With no `story`, `select.text` looks in the caret's story and then the
+  main text, as Word's Find goes on into the main document (from a footnote or a header, body text was "not found"). A batch stops
+  between commands when cancelled (review.edit's safe points between operations).
+- The owner's checklist (the table above, 2026-10-30) is done the Word way: `an_agent_works_a_word_document_like_a_person_in_word`
+  creates the heading above the list (`caret.home`, `text.newParagraph`, `para.numbering {off}`, `para.style`), comments, tracked
+  and untracked Replace All, " and dry" typed after the words, the table row added (`table.insertRowBelow`, `text.tab`) and a cell
+  typed over, accepts and rejects by id, deletes a paragraph (`select.paragraph`, `text.delete`), a row (`table.deleteRow`), a
+  picture (`select.range` on it, `text.delete`), a comment (`review.deleteComment {id}`) and a section break (Backspace at the
+  start of the next section); `hundreds_of_edits_go_in_one_call` does review_edit's 300 operations as one batch of commands (rows
+  added by Tab in the last cell).
+- **Faults found and fixed**: joining two paragraphs across a section break kept the break (`Paragraph::append` takes the joined
+  paragraph's section: the break goes, tracked or not — `joining_across_a_section_break_deletes_the_break_tracked_or_not`);
+  rejecting a style's change with `review.resolve` while Track Changes was on recorded the rejection as a new change (resolve is
+  not the author's formatting: `fmt_revisions::records`). A row inserted with Track Changes on is not tracked as an inserted row
+  (its typed text is) — the same before and after; a gap against Word (a row's own `w:ins` is not modelled), the platform's ledger item 66.
+- **64.1, a param a command's doc does not name is refused** (it was a warning and the command ran without it), naming the params
+  the command takes. **Rule A (owner, 2026-11-28), names as listed**: tool aliases, command ids in another spelling (the server
+  guessed them), argument synonyms and `background` (an older name of `async`) are refused with the closest names.
+- Readers: `crates/mcp` and `tests/mcp-contract` rewritten on the commands; `smoke.sh` expects `FORMAT_BOLD` refused with
+  `format.bold` closest (its fonts check needs `CRAFT_FONTS_DIR`, as before).

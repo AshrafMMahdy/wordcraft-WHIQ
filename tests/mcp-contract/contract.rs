@@ -103,8 +103,9 @@ fn a_long_call_becomes_a_job_and_others_get_busy() {
     let again = m.ok("job_status", json!({"job_id": jid}));
     assert_eq!(again["result"]["slept_ms"], 2000, "the result survives being read");
     assert_eq!(text_of(&mut m), "Before the job.");
-    // async: true makes any call a job at once (`background`, the older name, too).
-    for flag in ["async", "background"] {
+    // async: true makes any call a job at once (item 64: `background`, an older name, is refused, not read as it).
+    assert!(m.call("execute", json!({"command": "document.text", "params": {}, "background": true})).to_string().contains("is not an argument of this tool"));
+    for flag in ["async"] {
         let j = m.ok("execute", json!({"command": "document.text", "params": {}, flag: true}));
         let jid2 = j["job_id"].as_str().unwrap().to_string();
         let r = loop {
@@ -118,7 +119,7 @@ fn a_long_call_becomes_a_job_and_others_get_busy() {
     }
     // Every job, through list_jobs and job_status without an id.
     let all = m.ok("job_status", json!({}));
-    assert_eq!(all["jobs"].as_array().unwrap().len(), 3, "{all}");
+    assert_eq!(all["jobs"].as_array().unwrap().len(), 2, "the sleep and the async call (the refused one made none): {all}");
     assert_eq!(m.ok("job_status", json!({}))["jobs"], all["jobs"]);
     let e = m.err("job_status", json!({"job_id": "job-999"}), "not_found");
     assert!(e["closest"].is_array(), "{e}");
@@ -227,7 +228,7 @@ fn long_calls_report_progress_and_cancel_stops_them_cleanly() {
     let lines: Vec<String> = (0..40_000).map(|i| format!("Line {i}")).collect();
     let id = m.send(
         "tools/call",
-        json!({"name": "execute", "arguments": {"command": "text.insert", "params": {"text": lines.join("\n"), "paragraphs": true}, "background": true}, "_meta": {"progressToken": 7}}),
+        json!({"name": "execute", "arguments": {"command": "text.insert", "params": {"text": lines.join("\n"), "paragraphs": true}, "async": true}, "_meta": {"progressToken": 7}}),
     );
     let started = m.reply(id);
     let jid = started["result"]["structuredContent"]["job_id"].as_str().unwrap().to_string();
@@ -261,17 +262,22 @@ fn long_calls_report_progress_and_cancel_stops_them_cleanly() {
     assert_eq!(text_of(&mut m), "kept");
     m.ok("new", json!({}));
 
-    // A review edit batch stopped part way changes nothing (all or nothing).
+    // A batch of review comments stopped part way changes nothing (all or nothing). (item 64: comments made as in Word, the words
+    // selected and commented on; review_edit was removed)
     m.ok("new", json!({}));
     m.ok("execute", json!({"command": "text.insert", "params": {"text": "alpha beta gamma delta"}}));
-    let ops: Vec<Value> = (0..4000).map(|i| json!({"op": "comment", "anchor": "gamma", "text": format!("note {i}")})).collect();
-    let id = m.send("tools/call", json!({"name": "review_edit", "arguments": {"ops": ops, "background": true}}));
+    let mut ops: Vec<Value> = Vec::new();
+    for i in 0..2000 {
+        ops.push(json!({"command": "select.text", "params": {"text": "gamma"}}));
+        ops.push(json!({"command": "review.newComment", "params": {"text": format!("note {i}")}}));
+    }
+    let id = m.send("tools/call", json!({"name": "batch", "arguments": {"commands": ops, "async": true}}));
     let jid = m.reply(id)["result"]["structuredContent"]["job_id"].as_str().unwrap().to_string();
     m.ok("cancel", json!({}));
     let done = job_result(&mut m, &jid);
     assert_eq!(done["structuredContent"]["error"]["code"], "cancelled", "{done}");
     assert_eq!(text_of(&mut m), "alpha beta gamma delta");
-    assert_eq!(m.ok("changes", json!({}))["comments"].as_array().map_or(0, Vec::len), 0, "nothing of the batch stayed");
+    assert_eq!(m.ok("execute", json!({"command": "review.changeReport", "params": {}}))["comments"].as_array().map_or(0, Vec::len), 0, "nothing of the batch stayed");
     // An unknown job.
     m.err("cancel", json!({"job_id": "job-99"}), "not_found");
 }
@@ -513,8 +519,9 @@ fn oversized_results_are_trimmed_with_continue_from() {
     let t = m.ok("execute", json!({"command": "document.text", "params": {}}));
     assert_eq!(t["truncated"], true);
     assert!(t["text"].as_str().unwrap().starts_with("Paragraph number 0"));
-    // max_bytes is no argument any more: it is said to be ignored
-    assert!(m.call("execute", json!({"command": "document.text", "params": {}, "max_bytes": 2000}))["structuredContent"]["warnings"].to_string().contains("`max_bytes` is not one this tool takes"));
+    // max_bytes is no argument any more: it is refused in words (item 64; it was said to be ignored)
+    let e = m.err("execute", json!({"command": "document.text", "params": {}, "max_bytes": 2000}), "invalid_argument");
+    assert!(e["reason"].as_str().unwrap().contains("`max_bytes` is not an argument of this tool"), "{e}");
     // server_status reports memory, the document, jobs, roots and version.
     let st = m.ok("server_status", json!({}));
     for k in [
@@ -542,31 +549,36 @@ fn oversized_results_are_trimmed_with_continue_from() {
     assert_eq!(st["roots"]["write"], d.0.to_string_lossy().as_ref());
 }
 
-// §5 Forgiving inputs: names in any case and spelling, unknown arguments as warnings.
+// §5 Names as the tools list them (item 64, rule A): another spelling of a tool, a command or an argument, an alias or a name a tool
+// or command does not take is refused in words with the closest names, and nothing is done.
 #[test]
-fn inputs_are_forgiving_with_warnings() {
-    let d = Dir::new("forgiving");
+fn names_and_arguments_are_taken_as_listed_and_others_refused_in_words() {
+    let d = Dir::new("exact-names");
     let mut m = Mcp::start(&d.0, &[]);
     m.ok("execute", json!({"command": "text.insert", "params": {"text": "Hello"}}));
-    let r = m.ok("ExportMarkdown", json!({"Markup": false, "colour": "red"}));
-    let w = r["warnings"].to_string();
-    assert!(w.contains("read as `export_markdown`") && w.contains("read as `markup`") && w.contains("`colour`"), "{w}");
+    let e = m.err("ExportMarkdown", json!({}), "not_found");
+    assert!(e["closest"].to_string().contains("export_markdown"), "{e}");
+    let e = m.err("export_markdown", json!({"Markup": false}), "invalid_argument");
+    assert!(e["reason"].as_str().unwrap().contains("`Markup` is not an argument") && e["next_step"].as_str().unwrap().contains("markup"), "{e}");
+    let e = m.err("export_markdown", json!({"colour": "red"}), "invalid_argument");
+    assert!(e["reason"].as_str().unwrap().contains("`colour`"), "{e}");
     // (item 26: a number sent as text is refused, saying so; item 29.8: the command select.text checks as the tool did)
     let e = m.err("execute", json!({"command": "select.text", "params": {"text": "hello", "occurrence": "1"}}), "invalid_argument");
     assert!(e["reason"].as_str().unwrap().contains("`occurrence` takes"), "{e}");
-    let r = m.ok("execute", json!({"command": "select.text", "params": {"text": "hello", "occurence": 1}}));
-    assert!(r["warnings"].to_string().contains("`occurence` is not read by `select.text`"), "{r}");
+    let e = m.err("execute", json!({"command": "select.text", "params": {"text": "hello", "occurence": 1}}), "invalid_argument");
+    assert!(e.to_string().contains("`occurence` is not read by `select.text`"), "{e}");
     let r = m.ok("execute", json!({"command": "select.text", "params": {"text": "hello", "occurrence": 1}}));
     assert!(r.get("anchor").is_some(), "{r}");
     assert!(r["warnings"].to_string().contains("ignoring case"), "{r}");
-    let r = m.ok("execute", json!({"command": "FORMAT_BOLD"}));
-    assert!(r["warnings"].to_string().contains("format.bold"), "{r}");
-    let r =
-        m.ok("batch", json!({"commands": [{"command": "caret.DocEnd"}, {"command": "text.insert", "params": {"text": "!"}}], "keep_going": true}));
+    let e = m.err("execute", json!({"command": "FORMAT_BOLD"}), "not_found");
+    assert!(e["closest"].to_string().contains("format.bold"), "{e}");
+    let e = m.err("batch", json!({"commands": [{"command": "caret.docEnd"}], "keep_going": true}), "invalid_argument");
+    assert!(e["next_step"].as_str().unwrap().contains("keepGoing"), "{e}");
+    let r = m.ok("batch", json!({"commands": [{"command": "caret.docEnd"}, {"command": "text.insert", "params": {"text": "!"}}], "keepGoing": true}));
     assert_eq!(r["ran"], 2, "{r}");
-    assert_eq!(text_of(&mut m), "Hello!");
-    let r = m.ok("status", json!({}));
-    assert!(r["version"].is_string(), "aliases resolve: {r}");
+    assert_eq!(text_of(&mut m), "Hello!", "nothing refused was done");
+    m.err("status", json!({}), "not_found");
+    assert!(m.ok("server_status", json!({}))["version"].is_string());
 }
 
 // §6 Paths: confined, relative paths inside the write root, atomic saves, OLD_ instead of a
@@ -684,7 +696,7 @@ fn annotations_say_what_each_tool_does() {
         assert!(t["inputSchema"]["properties"]["caller"].is_object(), "{name} takes caller");
     }
     let by = |n: &str| tools.iter().find(|t| t["name"] == n).unwrap()["annotations"].clone();
-    for n in ["save", "execute", "batch", "new", "open", "review_edit", "changes", "compare_documents"] {
+    for n in ["save", "execute", "batch", "new", "open"] {
         assert_eq!(by(n)["destructiveHint"], true, "{n}");
     }
     for n in ["cancel", "evict"] {
@@ -700,7 +712,6 @@ fn annotations_say_what_each_tool_does() {
     let files = |n: &str| tools.iter().find(|t| t["name"] == n).unwrap()["_meta"]["whiq/files"].clone();
     assert_eq!(files("open"), json!({"read": ["path"], "opens": true}));
     assert_eq!(files("new"), json!({"read": ["path"], "opens": true}), "a template file to start from");
-    assert_eq!(files("compare_documents"), json!({"read": ["revised", "original"], "opens": false}));
     assert!(files("save").is_null(), "a save's path is written, not read");
     // (item 29.8) the commands execute and batch run that read a file the call names, and the params naming it (a supervisor
     // stages those files); each is a command
@@ -818,8 +829,9 @@ fn garbage_lines_get_answers_and_the_server_stays_up() {
     let _: Value = m.ok("server_status", json!({}));
 }
 
-// Review tooling: a batch of anchored, tracked edits by the caller; a change report with
-// locations; accept/reject per change and per author.
+// Review as in Word (item 64: review_edit and changes were removed): Track Changes on, the words selected — a near match for a
+// misspelt anchor — and typed over, commented on or deleted, by the caller; the change report with locations; accept / reject per
+// change and per author.
 #[test]
 fn review_edits_by_anchor_are_tracked_reported_and_resolvable() {
     let d = Dir::new("review");
@@ -828,44 +840,47 @@ fn review_edits_by_anchor_are_tracked_reported_and_resolvable() {
     );
     m.ok("save", json!({"path": "contract.docx"}));
     let r = m.ok(
-        "review_edit",
-        json!({"caller": "Legal Reviewer", "ops": [
-            {"op": "replace", "anchor": "thirty days", "with": "forty-five days"},
-            {"op": "insert_paragraph", "anchor": "terminate on notice", "position": "after", "text": "Notice must be given in writing."},
-            {"op": "comment", "anchor": "Governing law", "text": "Confirm with the client."},
-            {"op": "delete", "anchor": "The suplier may"},
+        "batch",
+        json!({"caller": "Legal Reviewer", "commands": [
+            {"command": "review.trackChanges", "params": {"value": true}},
+            {"command": "select.text", "params": {"text": "thirty days"}},
+            {"command": "text.insert", "params": {"text": "forty-five days"}},
+            {"command": "select.text", "params": {"text": "terminate on notice."}},
+            {"command": "caret.end", "params": {}},
+            {"command": "text.newParagraph", "params": {}},
+            {"command": "text.insert", "params": {"text": "Notice must be given in writing."}},
+            {"command": "select.text", "params": {"text": "Governing law"}},
+            {"command": "review.newComment", "params": {"text": "Confirm with the client."}},
+            {"command": "select.text", "params": {"text": "The suplier may", "fuzzy": true}},
+            {"command": "text.delete", "params": {}},
         ]}),
     );
-    assert_eq!(r["applied"], 4, "{r}");
-    let changes = r["changes"].as_array().unwrap();
-    assert_eq!(changes[3]["match"]["kind"], "fuzzy", "a fuzzy anchor is reported as such: {}", changes[3]);
-    for c in changes {
-        assert_eq!(c["status"], "applied");
-        assert!(c["location"]["path"].is_array(), "every change has a location: {c}");
-    }
-    let replace_ids = changes[0]["changeIds"].as_array().unwrap().clone();
-    assert_eq!(replace_ids.len(), 2, "a deletion and an insertion");
+    let results = r["results"].as_array().unwrap();
+    assert!(results.iter().all(|x| x["ok"] == true), "{r}");
+    assert_eq!(results[9]["result"]["match"]["kind"], "fuzzy", "a near match is reported as such: {}", results[9]);
     // The report: every change by the caller, with location and context; the comment too.
-    let rep = m.ok("changes", json!({}));
-    assert!(rep["changes"].as_array().unwrap().iter().all(|c| c["author"] == "Legal Reviewer"), "{rep}");
-    assert!(rep["changes"].as_array().unwrap().iter().all(|c| c["location"]["start"]["path"].is_array() && c["context"].is_string()));
+    let rep = m.ok("execute", json!({"command": "review.changeReport", "params": {}}));
+    let list = rep["changes"].as_array().unwrap();
+    assert!(list.iter().all(|c| c["author"] == "Legal Reviewer"), "{rep}");
+    assert!(list.iter().all(|c| c["location"]["start"]["path"].is_array() && c["context"].is_string()));
     assert_eq!(rep["comments"][0]["author"], "Legal Reviewer");
+    let replace_ids: Vec<Value> = list.iter().filter(|c| matches!(c["text"].as_str(), Some("thirty days" | "forty-five days"))).map(|c| c["id"].clone()).collect();
+    assert_eq!(replace_ids.len(), 2, "a deletion and an insertion: {rep}");
     // A second reviewer's edit, then accept one change, reject by author.
-    m.ok("review_edit", json!({"caller": "Second Reviewer", "ops": [{"op": "replace", "anchor": "England", "with": "England and Wales"}]}));
-    let r = m.ok("changes", json!({"action": "accept", "ids": replace_ids}));
+    m.ok("batch", json!({"caller": "Second Reviewer", "commands": [{"command": "select.text", "params": {"text": "England"}}, {"command": "text.insert", "params": {"text": "England and Wales"}}]}));
+    let r = m.ok("execute", json!({"command": "review.resolve", "params": {"accept": true, "ids": replace_ids}}));
     assert_eq!(r["resolved"].as_array().unwrap().len(), 2, "{r}");
-    let r = m.ok("changes", json!({"action": "reject", "author": "second reviewer"}));
+    let r = m.ok("execute", json!({"command": "review.resolve", "params": {"accept": false, "author": "second reviewer"}}));
     assert!(!r["resolved"].as_array().unwrap().is_empty(), "{r}");
     let text = m.ok("execute", json!({"command": "document.text", "params": {}}))["text"].as_str().unwrap().to_string();
     assert!(text.contains("forty-five days") && text.contains("Governing law: England.") && !text.contains("Wales"), "{text}");
-    // A batch with an anchor that isn't there changes nothing and says what is close.
+    // Words that are not there: nothing is selected, the closest phrases are said.
     let before = m.ok("execute", json!({"command": "document.text", "params": {}}))["text"].clone();
-    let e = m.err("review_edit", json!({"ops": [{"op": "replace", "anchor": "forty-five", "with": "sixty"}, {"op": "replace", "anchor": "zebra crossing rules", "with": "x"}]}), "not_found");
-    assert_eq!(e["failed_at"], 1, "{e}");
-    assert_eq!(m.ok("execute", json!({"command": "document.text", "params": {}}))["text"], before, "all or nothing");
-    let f = m.ok("review_edit", json!({"check": true, "ops": [{"op": "replace", "anchor": "GOVERNING LAW", "with": "x"}]}));
-    assert_eq!(f["checked"][0]["matches"][0]["kind"], "case", "{f}");
-    assert_eq!(f["changed"], false);
+    let e = m.err("execute", json!({"command": "select.text", "params": {"text": "zebra crossing rules", "fuzzy": true}}), "not_found");
+    assert!(e.to_string().contains("nothing was selected"), "{e}");
+    assert_eq!(m.ok("execute", json!({"command": "document.text", "params": {}}))["text"], before);
+    let f = m.ok("execute", json!({"command": "select.text", "params": {"text": "GOVERNING LAW", "matchCase": false}}));
+    assert_eq!(f["match"]["kind"], "case", "{f}");
     // Saved, the changes are in the file with the reviewer's name.
     m.ok("save", json!({"path": "reviewed.docx"}));
     let bytes = std::fs::read(d.path("reviewed.docx")).unwrap();
@@ -874,7 +889,9 @@ fn review_edits_by_anchor_are_tracked_reported_and_resolvable() {
     std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
     assert!(xml.contains("w:author=\"Legal Reviewer\"") && xml.contains("<w:ins ") && xml.contains("<w:del "), "tracked in the file");
     // Comparing with the original lists the differences.
-    let cmp = m.ok("compare_documents", json!({"original": "contract.docx", "revised": "reviewed.docx", "author": "Comparer"}));
+    // (item 64: Review > Compare, the command review.compare; compare_documents, the tool, was removed)
+    m.ok("execute", json!({"command": "review.compare", "params": {"original": "contract.docx", "path": "reviewed.docx", "author": "Comparer"}}));
+    let cmp = m.ok("execute", json!({"command": "review.changeReport", "params": {}}));
     assert!(!cmp["changes"].as_array().unwrap().is_empty(), "{cmp}");
 }
 
@@ -1010,7 +1027,11 @@ fn pages_render_to_png_and_pdf_by_range_with_and_without_markup() {
     m.ok("execute", json!({"command": "text.insert", "params": {"text": "Two\nSecond page text.", "paragraphs": true}}));
     m.ok("execute", json!({"command": "insert.pageBreak"}));
     m.ok("execute", json!({"command": "text.insert", "params": {"text": "Three\nThird page text.", "paragraphs": true}}));
-    m.ok("review_edit", json!({"caller": "Reviewer", "ops": [{"op": "replace", "anchor": "Second page", "with": "Middle page"}, {"op": "comment", "anchor": "Third page", "text": "A remark for the margin."}]}));
+    m.ok("batch", json!({"caller": "Reviewer", "commands": [
+        {"command": "review.trackChanges", "params": {"value": true}},
+        {"command": "select.text", "params": {"text": "Second page"}}, {"command": "text.insert", "params": {"text": "Middle page"}},
+        {"command": "select.text", "params": {"text": "Third page"}}, {"command": "review.newComment", "params": {"text": "A remark for the margin."}},
+    ]}));
     // A range at a DPI: one image per page, sized by the DPI.
     let r = m.call("render", json!({"pages": "1-3", "dpi": 72}));
     let imgs: Vec<String> =
@@ -1167,29 +1188,43 @@ fn hundreds_of_edits_go_in_one_call() {
     }
     std::fs::write(d.path("clauses.md"), &md).unwrap();
     m.ok("open", json!({"path": "clauses.md"}));
-    let mut ops = vec![json!({"op": "replace", "anchor": "Contractor", "with": "Supplier", "occurrence": "all"})];
+    // As a reviewer in Word (item 64: what review_edit's 300 operations did): Track Changes on, Replace All, a note typed after
+    // each of 100 clauses, a comment on each of 100 more, a cell typed over, 98 rows added by Tab in the last cell — one batch.
+    let mut commands = vec![
+        json!({"command": "review.trackChanges", "params": {"value": true}}),
+        json!({"command": "edit.replaceAll", "params": {"text": "Contractor", "with": "Supplier"}}),
+    ];
     for i in 0..100 {
-        ops.push(json!({"op": "insert_paragraph", "anchor": format!("Clause {i}:"), "text": format!("Note {i} added.")}));
+        commands.push(json!({"command": "select.text", "params": {"text": format!("item {i}.")}}));
+        commands.push(json!({"command": "caret.right"}));
+        commands.push(json!({"command": "text.newParagraph"}));
+        commands.push(json!({"command": "text.insert", "params": {"text": format!("Note {i} added.")}}));
     }
     for i in 100..200 {
-        ops.push(json!({"op": "comment", "anchor": format!("item {i}."), "text": format!("Check {i}")}));
+        commands.push(json!({"command": "select.text", "params": {"text": format!("item {i}.")}}));
+        commands.push(json!({"command": "review.newComment", "params": {"text": format!("Check {i}")}}));
     }
+    commands.push(json!({"command": "select.text", "params": {"text": "nobody"}}));
+    commands.push(json!({"command": "text.insert", "params": {"text": "Alice"}}));
     for i in 0..98 {
-        ops.push(json!({"op": "insert_table_row", "table": 1, "cells": [format!("row {i}"), "owner"]}));
+        commands.push(json!({"command": "text.tab"}));
+        commands.push(json!({"command": "text.insert", "params": {"text": format!("row {i}")}}));
+        commands.push(json!({"command": "text.tab"}));
+        commands.push(json!({"command": "text.insert", "params": {"text": "owner"}}));
     }
-    ops.push(json!({"op": "set_cell", "table": 1, "row": 2, "col": 2, "text": "Alice"}));
-    assert_eq!(ops.len(), 300);
+    let n = commands.len();
     let t0 = Instant::now();
-    let r = m.ok("review_edit", json!({"ops": ops}));
+    let r = m.ok("batch", json!({"commands": commands}));
     let took = t0.elapsed();
-    assert_eq!((r["applied"].as_u64(), r["failed"].as_u64()), (Some(300), Some(0)), "{}", &r.to_string()[..500.min(r.to_string().len())]);
-    eprintln!("review_edit, 300 operations: {took:?}");
+    assert_eq!(r["ran"].as_u64(), Some(n as u64), "{}", &r.to_string()[..500.min(r.to_string().len())]);
+    assert_eq!(r["results"][1]["result"]["replaced"], 200, "Replace All, every place");
+    eprintln!("a reviewer's {n} commands in one batch: {took:?}");
     let text = m.ok("export_markdown", json!({"part_size": 114_688}))["markdown"].as_str().unwrap().to_string();
     assert_eq!(text.matches("{++Supplier++}{--Contractor--}").count(), 200, "replace all, tracked: {}", &text[..1500.min(text.len())]);
-    assert_eq!(text.matches("Note ").count(), 100);
+    assert_eq!(text.matches("{++Note ").count(), 100, "each note a tracked insertion");
     assert_eq!(text.matches("{>>C").count(), 100);
     assert!(text.contains("| {++row 97++} | {++owner++} |") && text.contains("| first | {++Alice++}{--nobody--} |"), "{}", &text[..600]);
-    let changes = m.ok("changes", json!({}));
+    let changes = m.ok("execute", json!({"command": "review.changeReport", "params": {}}));
     assert!(changes["changes"].as_array().unwrap().len() >= 300);
     // 300 commands in one batch.
     let mut commands = vec![json!({"command": "caret.docEnd"})];
@@ -1204,11 +1239,13 @@ fn hundreds_of_edits_go_in_one_call() {
     let b = m.ok("batch", json!({"commands": commands}));
     eprintln!("batch, 300 commands: {:?}", t0.elapsed());
     assert_eq!(b["ran"], 300);
-    assert!(m.ok("execute", json!({"command": "document.text", "params": {"max_bytes": 4_000_000}}))["text"].as_str().unwrap().contains("typed 298"));
-    // Not tracked: a plain replace-all of 200 places in one operation.
-    let r = m
-        .ok("review_edit", json!({"ops": [{"op": "replace", "anchor": "shall deliver", "with": "delivers", "occurrence": "all"}], "tracked": false}));
-    assert_eq!(r["applied"], 1);
+    assert!(text_of(&mut m).contains("typed 298"));
+    // Not tracked: a plain Replace All of 200 places.
+    let r = m.ok("batch", json!({"commands": [
+        {"command": "review.trackChanges", "params": {"value": false}},
+        {"command": "edit.replaceAll", "params": {"text": "shall deliver", "with": "delivers"}}
+    ]}));
+    assert_eq!(r["results"][1]["result"]["replaced"], 200, "{r}");
     let after = m.ok("export_markdown", json!({"part_size": 114_688}))["markdown"].as_str().unwrap().to_string();
     assert_eq!(after.matches("delivers ").count(), 200);
     assert!(!after.contains("shall deliver"));
@@ -1236,15 +1273,27 @@ fn an_agent_works_a_word_document_like_a_person_in_word() {
     m.ok("execute", json!({"command": "select.text", "params": {"text": "The roof is sound."}}));
     m.ok("execute", json!({"command": "caret.end"}));
     m.ok("execute", json!({"command": "references.footnote", "params": {"text": "Checked on 30 October."}}));
+    // (item 64: as in Word, where review_edit's operations did it) a heading above the list, a comment, a heading at the end
     let created = m.ok(
-        "review_edit",
-        json!({"tracked": false, "ops": [
-            {"op": "insert_paragraph", "anchor": "Inspect the stair", "position": "before", "text": "Actions", "style": "Heading 2"},
-            {"op": "comment", "anchor": "Fix the gutter", "text": "Before winter"},
-            {"op": "insert_paragraph", "anchor": "Obsolete paragraph", "text": "Appendix", "style": "Heading 1"},
+        "batch",
+        json!({"commands": [
+            {"command": "select.text", "params": {"text": "Inspect the stair"}},
+            {"command": "caret.home"},
+            {"command": "text.newParagraph"},
+            {"command": "caret.left"},
+            {"command": "text.insert", "params": {"text": "Actions"}},
+            {"command": "para.numbering", "params": {"off": true}},
+            {"command": "para.style", "params": {"style": "Heading 2"}},
+            {"command": "select.text", "params": {"text": "Fix the gutter"}},
+            {"command": "review.newComment", "params": {"text": "Before winter"}},
+            {"command": "select.text", "params": {"text": "Obsolete paragraph to remove."}},
+            {"command": "caret.right"},
+            {"command": "text.newParagraph"},
+            {"command": "text.insert", "params": {"text": "Appendix"}},
+            {"command": "para.style", "params": {"style": "Heading 1"}},
         ]}),
     );
-    assert_eq!(created["applied"], 3, "{created}");
+    assert_eq!(created["ran"], 14, "{created}");
     m.ok("execute", json!({"command": "select.text", "params": {"text": "Appendix"}}));
     m.ok("execute", json!({"command": "caret.home"}));
     m.ok("execute", json!({"command": "layout.break", "params": {"kind": "nextPage"}}));
@@ -1253,13 +1302,12 @@ fn an_agent_works_a_word_document_like_a_person_in_word() {
     m.ok("execute", json!({"command": "insert.picture", "params": {"path": "photo.png", "alt": "Site photo"}}));
     m.ok("execute", json!({"command": "text.newParagraph"}));
     m.ok("execute", json!({"command": "insert.table", "params": {"rows": 2, "cols": 2}}));
-    m.ok(
-        "review_edit",
-        json!({"tracked": false, "ops": [
-            {"op": "set_cell", "table": 2, "row": 1, "col": 1, "text": "Key"},
-            {"op": "set_cell", "table": 2, "row": 1, "col": 2, "text": "Value"},
-        ]}),
-    );
+    // the caret is in the new table's first cell: type, Tab, type
+    m.ok("batch", json!({"commands": [
+        {"command": "text.insert", "params": {"text": "Key"}},
+        {"command": "text.tab"},
+        {"command": "text.insert", "params": {"text": "Value"}},
+    ]}));
     m.ok("execute", json!({"command": "caret.docStart"}));
     m.ok("execute", json!({"command": "references.toc", "params": {}}));
     // A real Word file: saved, closed, opened again.
@@ -1292,25 +1340,39 @@ fn an_agent_works_a_word_document_like_a_person_in_word() {
     );
 
     // SEARCH — find text with its locations; find and replace, tracked and not.
-    let found = m.ok("review_edit", json!({"check": true, "ops": [{"anchor": "Office"}]}));
-    let found = &found["checked"][0];
-    assert!(found["matches"].as_array().is_some_and(|v| !v.is_empty() && v[0]["path"].is_array()), "{found}");
-    let r = m.ok("review_edit", json!({"ops": [{"op": "replace", "anchor": "m²", "with": "sq m", "occurrence": "all"}]}));
-    assert_eq!(r["changes"][0]["matches"].as_array().map(Vec::len), Some(3), "tracked replace of every match");
-    m.ok("review_edit", json!({"tracked": false, "ops": [{"op": "replace", "anchor": "gutter", "with": "downpipe", "occurrence": "all"}]}));
+    let found = m.ok("execute", json!({"command": "edit.find", "params": {"text": "Office"}}));
+    assert!(found["matches"].as_array().is_some_and(|v| !v.is_empty() && v[0]["start"]["path"].is_array()), "{found}");
+    let r = m.ok("batch", json!({"commands": [
+        {"command": "review.trackChanges", "params": {"value": true}},
+        {"command": "edit.replaceAll", "params": {"text": "m²", "with": "sq m"}},
+        {"command": "review.trackChanges", "params": {"value": false}},
+        {"command": "edit.replaceAll", "params": {"text": "gutter", "with": "downpipe"}},
+    ]}));
+    assert_eq!(r["results"][1]["result"]["replaced"], 3, "tracked replace of every match: {r}");
 
     // EDIT — text, styles, tables, accept / reject, in one batch where they can be.
     let e = m.ok(
-        "review_edit",
-        json!({"ops": [
-            {"op": "insert", "anchor": "The roof is sound", "text": " and dry"},
-            {"op": "set_style", "anchor": "Appendix", "style": "Heading 2"},
-            {"op": "insert_table_row", "table": 1, "cells": ["Lab", "9 sq m"]},
-            {"op": "set_cell", "anchor": "Store", "col": 2, "text": "7 sq m"},
+        "batch",
+        json!({"commands": [
+            {"command": "review.trackChanges", "params": {"value": true}},
+            {"command": "select.text", "params": {"text": "The roof is sound"}},
+            {"command": "caret.right"},
+            {"command": "text.insert", "params": {"text": " and dry"}},
+            // (the table of contents lists the heading first: the heading itself is the second "Appendix")
+            {"command": "select.text", "params": {"text": "Appendix", "occurrence": 2}},
+            {"command": "para.style", "params": {"style": "Heading 2"}},
+            {"command": "select.text", "params": {"text": "Store"}},
+            {"command": "table.insertRowBelow"},
+            {"command": "text.insert", "params": {"text": "Lab"}},
+            {"command": "text.tab"},
+            {"command": "text.insert", "params": {"text": "9 sq m"}},
+            {"command": "select.text", "params": {"text": "Store"}},
+            {"command": "text.tab"},
+            {"command": "text.insert", "params": {"text": "7 sq m"}},
         ]}),
     );
-    assert_eq!(e["applied"], 4, "{e}");
-    let ch = m.ok("changes", json!({}));
+    assert_eq!(e["ran"], 14, "{e}");
+    let ch = m.ok("execute", json!({"command": "review.changeReport", "params": {}}));
     let id_of = |want: &str| -> Vec<String> {
         ch["changes"]
             .as_array()
@@ -1322,27 +1384,44 @@ fn an_agent_works_a_word_document_like_a_person_in_word() {
     };
     let dry = id_of("and dry");
     assert_eq!(dry.len(), 1, "{ch}");
-    m.ok("changes", json!({"action": "reject", "ids": dry}));
+    m.ok("execute", json!({"command": "review.resolve", "params": {"accept": false, "ids": dry}}));
     let sq = id_of("sq m");
     assert!(!sq.is_empty());
-    let acc = m.ok("changes", json!({"action": "accept", "ids": sq}));
+    let acc = m.ok("execute", json!({"command": "review.resolve", "params": {"accept": true, "ids": sq}}));
     assert!(acc["resolved"].as_array().is_some_and(|v| !v.is_empty()), "{acc}");
     let b = m.ok("batch", json!({"commands": [{"command": "caret.docStart"}, {"command": "para.heading1"}]}));
     assert_eq!(b["ran"], 2);
 
     // DELETE — a paragraph, a table row, a picture, a comment, a section.
-    m.ok("changes", json!({"action": "accept", "all": true}));
+    m.ok("execute", json!({"command": "review.resolve", "params": {"accept": true, "all": true}}));
+    // As in Word: Track Changes off; the paragraph selected and deleted, the row deleted, the picture (found by its alt text in
+    // inspect) selected and deleted, the comment deleted by its id (review.comments), the section break joined away.
+    let blocks = m.ok("inspect", json!({}))["blocks"].as_array().unwrap().clone();
+    let photo = blocks
+        .iter()
+        .find(|b| b["objects"].as_array().is_some_and(|o| o.iter().any(|x| x["alt"] == "Site photo")))
+        .unwrap_or_else(|| panic!("no Site photo in {blocks:?}"));
+    let at = |off: u64| json!({"story": "body", "path": [photo["index"]], "off": off});
+    let comments = m.ok("execute", json!({"command": "review.comments", "params": {}}));
+    let winter = comments["result"].as_array().unwrap().iter().find(|c| c["text"] == "Before winter").unwrap()["id"].clone();
     let del = m.ok(
-        "review_edit",
-        json!({"tracked": false, "ops": [
-            {"op": "delete_paragraph", "anchor": "Obsolete paragraph"},
-            {"op": "delete_table_row", "anchor": "Office"},
-            {"op": "delete_picture", "alt": "Site photo"},
-            {"op": "delete_comment", "anchor": "downpipe"},
-            {"op": "delete_section_break", "section": 1},
+        "batch",
+        json!({"commands": [
+            {"command": "review.trackChanges", "params": {"value": false}},
+            {"command": "select.range", "params": {"anchor": at(0), "focus": at(photo["len"].as_u64().unwrap())}},
+            {"command": "text.delete"},
+            {"command": "select.text", "params": {"text": "Obsolete paragraph"}},
+            {"command": "select.paragraph"},
+            {"command": "text.delete"},
+            {"command": "select.text", "params": {"text": "Office"}},
+            {"command": "table.deleteRow"},
+            {"command": "review.deleteComment", "params": {"id": winter}},
+            {"command": "select.text", "params": {"text": "Appendix", "occurrence": 2}},
+            {"command": "caret.home"},
+            {"command": "text.backspace"},
         ]}),
     );
-    assert_eq!(del["applied"], 5, "{del}");
+    assert_eq!(del["ran"], 12, "{del}");
     m.ok("save", json!({"path": "report-2.docx"}));
     m.ok("close", json!({}));
     m.ok("open", json!({"path": "report-2.docx"}));
@@ -1374,12 +1453,13 @@ fn export_markdown_reads_path_and_never_writes_over_it() {
     assert_eq!(std::fs::read(d.path("contract.docx")).unwrap(), before, "the file is byte for byte as it was");
     assert!(!d.names().iter().any(|n| n.starts_with("OLD_")), "no OLD_ copy: nothing was written over: {:?}", d.names());
     assert_eq!(m.ok("execute", json!({"command": "document.text", "params": {}}))["text"], "Open one", "the open document is untouched");
-    // `out` writes the Markdown; `output` means `out` here.
+    // `out` writes the Markdown; `output` is refused with the name to use (item 64: it was read as `out`).
     let w = m.ok("export_markdown", json!({"path": "contract.docx", "out": "contract.md"}));
     assert_eq!(w["out"], "contract.md");
     assert!(std::fs::read_to_string(d.path("contract.md")).unwrap().starts_with("# Contract"));
-    m.ok("export_markdown", json!({"path": "contract.docx", "output": "copy.md"}));
-    assert!(d.path("copy.md").exists());
+    let e = m.err("export_markdown", json!({"path": "contract.docx", "output": "copy.md"}), "invalid_argument");
+    assert!(e["next_step"].as_str().unwrap().contains("out"), "{e}");
+    assert!(!d.path("copy.md").exists());
     // Never over a document, or over the file being read.
     for out in ["contract.docx", "other.docx", "t.dotx", "m.docm"] {
         let e = m.err("export_markdown", json!({"path": "contract.docx", "out": out}), "invalid_argument");
@@ -1396,16 +1476,8 @@ fn a_cut_answer_is_saved_whole_in_the_write_root() {
     let d = Dir::new("cut-root");
     let mut m = Mcp::start(&d.0, &[]);
     m.ok("execute", json!({"command": "text.insert", "params": {"text": "One paragraph."}}));
-    let mut many = serde_json::Map::new();
-    for i in 0..3000 {
-        many.insert(format!("unknown_{i}"), json!(i));
-    }
-    let r = m.call("inspect", Value::Object(many));
-    let sc = &r["structuredContent"];
-    assert_eq!(sc["warnings_total"], 3000, "{}", &sc.to_string()[..300.min(sc.to_string().len())]);
-    let note = sc["warnings_note"].as_str().unwrap_or("");
+    // (item 64: three thousand unknown arguments made a long warnings list; they are refused now, at the first one)
     let root = d.0.to_string_lossy().to_string();
-    assert!(note.contains(&root), "the list's file is in the write root: {note}");
     let r = m.call("open", json!({"path": format!("{}.docx", "x".repeat(300_000))}));
     let path = r["structuredContent"]["result_truncated"]["full_result_path"].as_str().unwrap_or("").to_string();
     assert!(path.starts_with(&root) && std::path::Path::new(&path).is_file(), "the cut error is saved whole in the write root: {}", &r.to_string()[..400.min(r.to_string().len())]);

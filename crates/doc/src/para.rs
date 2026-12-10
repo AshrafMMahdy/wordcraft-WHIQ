@@ -1219,15 +1219,15 @@ impl Paragraph {
         Ok(tail)
     }
 
-    /// Append `other`'s content (its paragraph properties are dropped; its section break kept).
+    /// Append `other`'s content (its paragraph properties are dropped). The joined paragraph ends where `other` ended, so it takes
+    /// `other`'s section break, or none: joining across a section break deletes the break, as Word's Delete does — the text before
+    /// it takes the layout of the section after (WHIQ, item 64: the break was kept, so a deleted break stayed in the document).
     pub fn append(&mut self, other: Paragraph) {
         let Paragraph { text, runs, objects, section, .. } = other;
         self.text.push_str(&text);
         self.runs.extend(runs);
         self.objects.extend(objects);
-        if section.is_some() {
-            self.section = section;
-        }
+        self.section = section;
         self.normalize();
         self.touch();
     }
