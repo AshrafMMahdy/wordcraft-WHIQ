@@ -267,6 +267,13 @@ pub fn insert(s: &mut Session, mut frag: Fragment) -> Result<(), CmdError> {
                 p.mark.ins = None;
                 p.mark.del = None;
             });
+            // WHIQ (item 66): a pasted table's rows are inserted rows, as Word marks them (the table's top level; a nested
+            // table's rows go in with the row that holds them)
+            if let wordcraft_doc::Block::Table(t) = b {
+                for row in &mut t.rows {
+                    (row.props.ins, row.props.del) = (Some(r), None);
+                }
+            }
         }
     }
     let end = s.doc.insert_fragment(&at, &frag)?;
@@ -326,6 +333,9 @@ fn remap_table_changes(b: &mut Block, depth: usize, rev: &dyn Fn(&mut Option<u32
         remap_change(&mut t.props.fmt_change, rev);
         for row in &mut t.rows {
             remap_change(&mut row.props.fmt_change, rev);
+            // WHIQ (item 66): a row's own insertion or deletion too
+            rev(&mut row.props.ins);
+            rev(&mut row.props.del);
             for cell in &mut row.cells {
                 remap_change(&mut cell.props.fmt_change, rev);
                 for cb in &mut cell.blocks {

@@ -966,7 +966,13 @@ fn flow_blocks(doc: &Document, bl: &Blocks, depth: usize, tracked: bool) -> Vec<
 
 fn flow_table(doc: &Document, t: &Table, depth: usize, tracked: bool) -> FTable {
     let mut rows = Vec::new();
+    // WHIQ (item 66): the final text has no row tracked as deleted (as Word's No Markup); a flow that keeps the changes keeps the
+    // row with its text marked deleted
+    let gone = |r: &wordcraft_doc::table::Row| !tracked && r.props.del.is_some();
     for (ri, r) in t.rows.iter().enumerate() {
+        if gone(r) {
+            continue;
+        }
         let header = r.props.header || (ri == 0 && t.props.look.header_row && t.rows.len() > 1);
         let mut cells = Vec::new();
         for (ci, c) in r.cells.iter().enumerate() {
@@ -978,7 +984,9 @@ fn flow_table(doc: &Document, t: &Table, depth: usize, tracked: bool) -> FTable 
                     if !cont {
                         break;
                     }
-                    rowspan += 1;
+                    if !gone(below) {
+                        rowspan += 1;
+                    }
                 }
             }
             cells.push(Cell {

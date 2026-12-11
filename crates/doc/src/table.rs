@@ -159,9 +159,13 @@ impl Table {
         let mut row =
             Row { props: src.props.clone(), cells: Vec::with_capacity(src.cells.len()), controls: ControlWrap::default(), wraps: Default::default() };
         row.props.header = false;
+        // WHIQ (item 66): a new row is no tracked change of the row it is made like (its insertion, deletion or formatting
+        // change); the editor marks it inserted when Track Changes is on.
+        (row.props.ins, row.props.del, row.props.fmt_change) = (None, None, None);
         for c in &src.cells {
             let mut nc = Cell::empty();
             nc.props = c.props.clone();
+            nc.props.fmt_change = None;
             if nc.props.vmerge == VMerge::Restart {
                 nc.props.vmerge = VMerge::None;
             }

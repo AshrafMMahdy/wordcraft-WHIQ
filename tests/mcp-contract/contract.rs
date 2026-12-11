@@ -1392,6 +1392,11 @@ fn an_agent_works_a_word_document_like_a_person_in_word() {
     };
     let dry = id_of("and dry");
     assert_eq!(dry.len(), 1, "{ch}");
+    // (item 66) the row added with Track Changes on is a tracked insertion of its own, as in Word
+    assert!(
+        ch["changes"].as_array().unwrap().iter().any(|c| c["row"] == json!(true) && c["kind"] == "insert" && c["text"].as_str().is_some_and(|t| t.contains("Lab"))),
+        "{ch}"
+    );
     m.ok("execute", json!({"command": "review.resolve", "params": {"accept": false, "ids": dry}}));
     let sq = id_of("sq m");
     assert!(!sq.is_empty());

@@ -343,10 +343,10 @@ pub fn resolve_table(t: &mut Table, accept: bool) {
     }
 }
 
-/// Accept or reject a row's change.
+/// Accept or reject a row's change. The row's tracked insertion or deletion is its own change, not formatting: it stays.
 pub fn resolve_row(r: &mut Row, accept: bool) {
     if let Some(ch) = r.props.fmt_change.take().filter(|_| !accept) {
-        r.props = RowProps { fmt_change: None, ..ch.old };
+        r.props = RowProps { fmt_change: None, ins: r.props.ins, del: r.props.del, ..ch.old };
     }
 }
 
@@ -383,7 +383,7 @@ pub fn table_diff(t: &TableProps) -> Vec<Value> {
 pub fn row_diff(r: &RowProps) -> Vec<Value> {
     r.fmt_change
         .as_ref()
-        .map(|ch| diff(&RowProps { fmt_change: None, ..ch.old.clone() }, &RowProps { fmt_change: None, ..r.clone() }))
+        .map(|ch| diff(&RowProps { fmt_change: None, ins: None, del: None, ..ch.old.clone() }, &RowProps { fmt_change: None, ins: None, del: None, ..r.clone() }))
         .unwrap_or_default()
 }
 pub fn cell_diff(c: &CellProps) -> Vec<Value> {

@@ -413,6 +413,128 @@ fn resolve_cell(s: &mut Session, story: StoryRef, path: &wordcraft_doc::Path, ac
     Ok(true)
 }
 
+/// WHIQ (item 66): whether a row with this insertion / deletion goes when its change is accepted (`accept`) or rejected: an
+/// accepted deletion and a rejected insertion take the row away, with its content (Word's Accept / Reject on a tracked row).
+fn row_goes(ins: Option<u32>, del: Option<u32>, accept: bool) -> bool {
+    (del.is_some() && accept) || (ins.is_some() && !accept)
+}
+
+/// WHIQ (item 66): the row around `path` (the table's path and the row) whose own insertion or deletion is `rev`: text that
+/// revision marks inside it was inserted or deleted with the row, and is the row's change, not one of its own.
+pub(crate) fn row_of(doc: &wordcraft_doc::Document, story: StoryRef, path: &wordcraft_doc::Path, rev: Option<u32>) -> Option<(wordcraft_doc::Path, usize)> {
+    let rev = rev?;
+    let mut p = path.clone();
+    while let Some((tp, r, _)) = p.cell() {
+        if doc.table(story, &tp).and_then(|t| t.rows.get(r)).is_some_and(|x| x.props.ins == Some(rev) || x.props.del == Some(rev)) {
+            return Some((tp, r));
+        }
+        p = tp;
+    }
+    None
+}
+
+/// WHIQ (item 66): a table's, row's or cell's own change accepted or rejected on its own (`review.resolve` by id).
+pub(crate) fn resolve_part(s: &mut Session, story: StoryRef, part: &Part, accept: bool) -> Result<bool, CmdError> {
+    let tp = match part {
+        Part::Row(tp, r) => return resolve_row(s, story, tp, *r, accept),
+        Part::TableFormat(tp) | Part::RowFormat(tp, _) | Part::CellFormat(tp, _, _) => tp,
+    };
+    let t = s.doc.table_mut(story, tp)?;
+    match part {
+        Part::TableFormat(_) => fmt_revisions::resolve_table(t, accept),
+        Part::RowFormat(_, r) => {
+            if let Some(row) = t.rows.get_mut(*r) {
+                fmt_revisions::resolve_row(row, accept);
+            }
+        }
+        Part::CellFormat(_, r, c) => {
+            if let Some(cell) = t.rows.get_mut(*r).and_then(|x| x.cells.get_mut(*c)) {
+                fmt_revisions::resolve_cell(cell, accept);
+            }
+        }
+        Part::Row(..) => {}
+    }
+    for p in s.doc.para_paths(story).into_iter().filter(|p| p.0.len() > tp.0.len() && p.0.starts_with(&tp.0)) {
+        if let Ok(para) = s.doc.para_mut(story, &p) {
+            para.touch();
+        }
+    }
+    Ok(true)
+}
+
+/// WHIQ (item 66): every row's own insertion or deletion in `blocks` accepted or rejected (Accept All / Reject All); a table left
+/// with no row goes, and a story left with no block keeps one empty paragraph.
+fn resolve_rows_in(blocks: &mut wordcraft_doc::Blocks, accept: bool, depth: usize) {
+    if depth > 16 {
+        return;
+    }
+    let has = |b: &wordcraft_doc::Block| matches!(b, wordcraft_doc::Block::Table(_));
+    for b in blocks.iter_mut().filter(|b| has(b)) {
+        let wordcraft_doc::Block::Table(t) = std::sync::Arc::make_mut(b) else { continue };
+        t.rows.retain(|r| !row_goes(r.props.ins, r.props.del, accept));
+        for r in &mut t.rows {
+            (r.props.ins, r.props.del) = (None, None);
+            for c in &mut r.cells {
+                resolve_rows_in(&mut c.blocks, accept, depth + 1);
+            }
+        }
+    }
+    blocks.retain(|b| !matches!(&**b, wordcraft_doc::Block::Table(t) if t.rows.is_empty()));
+    if blocks.is_empty() {
+        blocks.push(wordcraft_doc::para_block(Paragraph::new()));
+    }
+}
+
+/// WHIQ (item 66): accept or reject the own insertion or deletion of row `r` of the table at `tp`; returns whether it had one.
+/// The row goes (accepted deletion, rejected insertion) or stops being a change; a table left with no row goes.
+pub(crate) fn resolve_row(s: &mut Session, story: StoryRef, tp: &wordcraft_doc::Path, r: usize, accept: bool) -> Result<bool, CmdError> {
+    let Some((ins, del)) = s.doc.table(story, tp).and_then(|t| t.rows.get(r)).map(|x| (x.props.ins, x.props.del)) else { return Ok(false) };
+    if ins.is_none() && del.is_none() {
+        return Ok(false);
+    }
+    let goes = row_goes(ins, del, accept);
+    // The row's own text (marked by the row's revision) is accepted or rejected with it: when the row stays, it stays plain
+    let rev = ins.or(del);
+    let own: Vec<wordcraft_doc::Path> = s
+        .doc
+        .para_paths(story)
+        .into_iter()
+        .filter(|p| !goes && p.0.len() > tp.0.len() && p.0.starts_with(&tp.0) && p.0.get(tp.0.len()) == Some(&(r as u32)))
+        .collect();
+    for p in &own {
+        let para = s.doc.para_mut(story, p)?;
+        let ranges: Vec<(usize, usize)> =
+            para.run_ranges().filter(|(_, c)| c.ins == rev || c.del == rev).map(|(x, _)| (x.start, x.end)).collect();
+        let clear = |c: &mut wordcraft_doc::CharProps| {
+            if c.ins == rev {
+                c.ins = None;
+            }
+            if c.del == rev {
+                c.del = None;
+            }
+        };
+        for (a, b) in ranges.into_iter().rev() {
+            para.format(a, b, &clear)?;
+        }
+        clear(&mut para.mark);
+    }
+    let t = s.doc.table_mut(story, tp)?;
+    if goes {
+        t.delete_row(r);
+        if t.rows.is_empty() {
+            s.doc.remove_block(story, tp)?;
+        }
+    } else if let Some(row) = t.rows.get_mut(r) {
+        (row.props.ins, row.props.del) = (None, None);
+    }
+    for p in s.doc.para_paths(story).into_iter().filter(|p| p.0.len() > tp.0.len() && p.0.starts_with(&tp.0)) {
+        if let Ok(para) = s.doc.para_mut(story, &p) {
+            para.touch();
+        }
+    }
+    Ok(true)
+}
+
 /// Accept or reject the style-definition changes when the selection starts at the start of the
 /// document (where they sit, as in Word). Returns whether there were any.
 fn resolve_styles_sel(s: &mut Session, a: &Pos, accept: bool) -> Result<bool, CmdError> {
@@ -438,11 +560,26 @@ pub(crate) struct Change {
     pub(crate) props: Vec<Value>,
     /// For a style definition's change: the style's id (WHIQ item 30: resolved on its own by id).
     pub(crate) style: Option<String>,
+    /// WHIQ (item 66): a table's, row's or cell's own change, resolved on its own (not through the text where it sits).
+    pub(crate) part: Option<Part>,
+}
+
+/// WHIQ (item 66): what a table's own change belongs to — the table's path, and the row and cell.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Part {
+    /// The row's insertion or deletion.
+    Row(wordcraft_doc::Path, usize),
+    /// The table's formatting.
+    TableFormat(wordcraft_doc::Path),
+    /// The row's formatting.
+    RowFormat(wordcraft_doc::Path, usize),
+    /// The cell's formatting.
+    CellFormat(wordcraft_doc::Path, usize, usize),
 }
 
 impl Change {
     fn format(a: Pos, b: Pos, rev: u32, props: Vec<Value>) -> Change {
-        Change { a, b, kind: "format", rev: Some(rev), props, style: None }
+        Change { a, b, kind: "format", rev: Some(rev), props, style: None, part: None }
     }
 }
 
@@ -456,7 +593,7 @@ fn mark_change(s: &Session, story: StoryRef, path: &wordcraft_doc::Path) -> Opti
     }
     let a = Pos { story, path: path.clone(), off: p.len() };
     let b = if super::has_next_para(s, story, path) { Pos { story, path: path.with_last(path.last().saturating_add(1)), off: 0 } } else { a.clone() };
-    Some(Change { a, b, kind, rev: p.mark.ins.or(p.mark.del), props: Vec::new(), style: None })
+    Some(Change { a, b, kind, rev: p.mark.ins.or(p.mark.del), props: Vec::new(), style: None, part: None })
 }
 
 /// The kind of an insertion / deletion change: `insert`, `delete`, or for one end of a move
@@ -500,6 +637,11 @@ fn resolve_all(s: &mut Session, accept: bool) -> CmdResult {
             resolve_para(s, st, &path, 0, len, true, true, accept)?;
         }
     }
+    // WHIQ (item 66): rows inserted or deleted, kept or taken away; a table left with no row goes.
+    resolve_rows_in(&mut s.doc.body, accept, 0);
+    for part in s.doc.parts.values_mut() {
+        resolve_rows_in(&mut part.blocks, accept, 0);
+    }
     // Tables, rows, cells, sections and style definitions.
     fmt_revisions::resolve_containers(&mut s.doc.body, accept, 0);
     for part in s.doc.parts.values_mut() {
@@ -527,6 +669,21 @@ pub(crate) fn resolve_sel_with(s: &mut Session, accept: bool, styles: bool) -> C
     // A caret in a paragraph whose own formatting changed (and no tracked text around it).
     let mut caret_props = None;
     let ranged = a != b;
+    // WHIQ (item 66): the caret on text inserted or deleted with its row: that row's change
+    if !ranged {
+        let rev = s.doc.para_at(&a).and_then(|p| {
+            p.run_ranges()
+                .find(|(r, c)| r.start <= a.off && a.off <= r.end && (c.ins.is_some() || c.del.is_some()))
+                .map(|(_, c)| c.ins.or(c.del))
+                .or_else(|| (a.off == p.len()).then_some(p.mark.ins.or(p.mark.del)))
+                .flatten()
+        });
+        if let Some((tp, r)) = row_of(&s.doc, a.story, &a.path, rev) {
+            resolve_row(s, a.story, &tp, r, accept)?;
+            s.clamp_selection();
+            return sel_result(s);
+        }
+    }
     let (a, b) = if a == b {
         // The change at the caret: the run around it, else the paragraph mark right after it,
         // else the paragraph's formatting, else the table cell's.
@@ -587,6 +744,13 @@ pub(crate) fn resolve_sel_with(s: &mut Session, accept: bool, styles: bool) -> C
                 if resolve_cell(s, a.story, &a.path, accept)? {
                     return sel_result(s);
                 }
+                // WHIQ (item 66): the caret in a row inserted or deleted as a whole: that row's change
+                if let Some((tp, r, _)) = a.path.cell()
+                    && resolve_row(s, a.story, &tp, r, accept)?
+                {
+                    s.clamp_selection();
+                    return sel_result(s);
+                }
                 return nav_change(s, 1);
             }
         }
@@ -595,6 +759,18 @@ pub(crate) fn resolve_sel_with(s: &mut Session, accept: bool, styles: bool) -> C
     };
     // Moves with an end in the range: their other ends go with them.
     let moves = super::moves::names_in(s, &a, &b, caret_mark.as_ref());
+    // WHIQ (item 66): the rows the range touches, whose own insertion or deletion goes with it (resolved after their text, last
+    // row first, so the paths of the others stay right)
+    let mut rows: Vec<(wordcraft_doc::Path, usize)> = Vec::new();
+    if ranged {
+        for path in s.doc.paths_between(&a, &b) {
+            if let Some((tp, r, _)) = path.cell()
+                && !rows.contains(&(tp.clone(), r))
+            {
+                rows.push((tp, r));
+            }
+        }
+    }
     for path in s.doc.paths_between(&a, &b).into_iter().rev() {
         let len = s.doc.para(a.story, &path).map(|p| p.len()).unwrap_or(0);
         let from = if path == a.path { a.off } else { 0 };
@@ -608,6 +784,9 @@ pub(crate) fn resolve_sel_with(s: &mut Session, accept: bool, styles: bool) -> C
         }
     }
     super::moves::resolve(s, &moves, accept)?;
+    for (tp, r) in rows.iter().rev() {
+        resolve_row(s, a.story, tp, *r, accept)?;
+    }
     if styles {
         resolve_styles_sel(s, &a, accept)?;
     }
@@ -635,13 +814,33 @@ pub(crate) fn changes(s: &Session) -> Vec<Change> {
         {
             let row = t.rows.get(r);
             let cell = row.and_then(|x| x.cells.get(c));
+            // WHIQ (item 66): the row's own insertion or deletion, over the whole row (its first cell's start to its last's end)
+            if c == 0
+                && let Some(x) = row
+            {
+                for (rev, kind) in [(x.props.ins, "insert"), (x.props.del, "delete")] {
+                    let Some(rev) = rev else { continue };
+                    let end = s
+                        .doc
+                        .para_paths(StoryRef::Body)
+                        .into_iter()
+                        .rfind(|q| q.0.len() > tp.0.len() && q.0.starts_with(&tp.0) && q.0.get(tp.0.len()) == Some(&(r as u32)))
+                        .map(|q| mk(&q, s.doc.para(StoryRef::Body, &q).map_or(0, Paragraph::len)))
+                        .unwrap_or_else(|| mk(&path, 0));
+                    out.push(Change { a: mk(&path, 0), b: end, kind, rev: Some(rev), props: Vec::new(), style: None, part: Some(Part::Row(tp.clone(), r)) });
+                }
+            }
             let found = [
-                (r == 0 && c == 0).then(|| t.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::table_diff(&t.props)))).flatten(),
-                (c == 0).then(|| row.and_then(|x| x.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::row_diff(&x.props))))).flatten(),
-                cell.and_then(|x| x.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::cell_diff(&x.props)))),
+                (r == 0 && c == 0)
+                    .then(|| t.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::table_diff(&t.props), Part::TableFormat(tp.clone()))))
+                    .flatten(),
+                (c == 0)
+                    .then(|| row.and_then(|x| x.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::row_diff(&x.props), Part::RowFormat(tp.clone(), r)))))
+                    .flatten(),
+                cell.and_then(|x| x.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::cell_diff(&x.props), Part::CellFormat(tp.clone(), r, c)))),
             ];
-            for (rev, props) in found.into_iter().flatten() {
-                out.push(Change::format(mk(&path, 0), mk(&path, 0), rev, props));
+            for (rev, props, part) in found.into_iter().flatten() {
+                out.push(Change { part: Some(part), ..Change::format(mk(&path, 0), mk(&path, 0), rev, props) });
             }
         }
         if let Some(ch) = &p.props.fmt_change {
@@ -649,8 +848,9 @@ pub(crate) fn changes(s: &Session) -> Vec<Change> {
         }
         for (r, c) in p.run_ranges() {
             let kind = run_kind(&s.doc, c.ins, c.del);
-            if !kind.is_empty() {
-                out.push(Change { a: mk(&path, r.start), b: mk(&path, r.end), kind, rev: c.ins.or(c.del), props: Vec::new(), style: None });
+            // WHIQ (item 66): text inserted or deleted with its row is that row's change, not one of its own
+            if !kind.is_empty() && row_of(&s.doc, StoryRef::Body, &path, c.ins.or(c.del)).is_none() {
+                out.push(Change { a: mk(&path, r.start), b: mk(&path, r.end), kind, rev: c.ins.or(c.del), props: Vec::new(), style: None, part: None });
             }
             let Some(ch) = &c.fmt_change else { continue };
             let props = fmt_revisions::char_diff(c);
@@ -667,7 +867,7 @@ pub(crate) fn changes(s: &Session) -> Vec<Change> {
             let end = mk(&path, p.len());
             out.push(Change::format(end.clone(), end, ch.rev, fmt_revisions::char_diff(&p.mark)));
         }
-        out.extend(mark_change(s, StoryRef::Body, &path));
+        out.extend(mark_change(s, StoryRef::Body, &path).filter(|m| row_of(&s.doc, StoryRef::Body, &path, m.rev).is_none()));
         if let Some(ch) = p.section.as_ref().and_then(|x| x.fmt_change.as_ref().map(|ch| (ch.rev, x))) {
             let end = mk(&path, p.len());
             out.push(Change::format(end.clone(), end, ch.0, fmt_revisions::section_diff(ch.1)));

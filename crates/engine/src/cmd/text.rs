@@ -598,8 +598,13 @@ fn tab(s: &mut Session, _: &Value) -> CmdResult {
         let row_len = t.rows.get(r).map(|x| x.cells.len()).unwrap_or(0);
         let (nr, nc) = if c + 1 < row_len { (r, c + 1) } else { (r + 1, 0) };
         if nr >= t.rows.len() {
+            // WHIQ (item 66): with Track Changes on the new row is a tracked insertion, as Word marks it
+            let rid = s.doc.settings.track_changes.then(|| super::new_revision(s, wordcraft_doc::RevisionKind::Insert));
             let t = s.doc.table_mut(story, &tpath)?;
             t.insert_row(nr, r);
+            if let Some(row) = t.rows.get_mut(nr).filter(|_| rid.is_some()) {
+                row.props.ins = rid;
+            }
         }
         let mut path = tpath.0.clone();
         path.extend([nr as u32, nc as u32, 0]);

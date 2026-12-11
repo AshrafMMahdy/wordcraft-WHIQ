@@ -1137,6 +1137,14 @@ pub struct RowProps {
     /// Tracked formatting change (`w:trPrChange`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fmt_change: Option<Box<PropChange<RowProps>>>,
+    /// WHIQ (item 66): the row's tracked insertion (`w:trPr/w:ins`, ECMA-376 §17.13.5.19): index into `Document::revisions`.
+    /// Accepted, the row stays; rejected, it goes with its content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ins: Option<u32>,
+    /// WHIQ (item 66): the row's tracked deletion (`w:trPr/w:del`, ECMA-376 §17.13.5.12): index into `Document::revisions`.
+    /// Accepted, the row goes; rejected, it stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub del: Option<u32>,
     /// WHIQ: attributes read from a file that the model has no field for (`w:themeColor`,
     /// `w:asciiTheme`, attributes in an unknown namespace…), written back while the element
     /// they were on is written unchanged (see `wordcraft_docx` `keep.rs`).

@@ -342,6 +342,8 @@ body{margin:0;background:#e8e6e1;font-family:Calibri,Carlito,'Segoe UI',Arial,sa
 .pgbrk{display:block;border-top:1px dashed #b9b4aa;margin:6pt 0;height:0}
 .colbrk{display:block;border-top:1px dotted #d8d4cc;margin:4pt 0;height:0}
 ins.rv-ins{color:#1a5fb4;text-decoration:underline}
+tr.rv-row-ins>td{background:#cce5ff}
+tr.rv-row-del>td{background:#ffcce5}
 del.rv-del{color:#c01c28;text-decoration:line-through}
 ins.rv-mv{color:#26a269;text-decoration:underline double}
 del.rv-mv{color:#26a269;text-decoration:line-through double}
@@ -1457,7 +1459,8 @@ impl<'a> Walker<'a> {
         let nrows = t.rows.len();
         let (r0, r1) = window.map_or((0, nrows), |(a, b)| (a.min(nrows), b.min(nrows)));
         let heads = if r0 > 0 { header_rows(t).min(r0) } else { 0 };
-        let rows: Vec<usize> = (0..heads).chain(r0..r1).collect();
+        // WHIQ (item 66): without the markup a row tracked as deleted is not drawn (the final text, as Word's No Markup)
+        let rows: Vec<usize> = (0..heads).chain(r0..r1).filter(|ri| self.markup || t.rows.get(*ri).is_none_or(|r| r.props.del.is_none())).collect();
         // Table-level borders: the style's whole-table borders under the table's own.
         let mut tb = ts.as_ref().and_then(|s| s.parts.borders).unwrap_or_default();
         if let Some(own) = &t.props.borders {
@@ -1505,10 +1508,13 @@ impl<'a> Walker<'a> {
                     rcss.push_str("overflow:hidden;");
                 }
             }
+            // WHIQ (item 66): with the markup, a row tracked as inserted or deleted carries Word's cell highlight and who did it
+            let mark = if !self.markup { None } else { row.props.del.map(|r| (r, false)).or(row.props.ins.map(|r| (r, true))) };
+            let class = mark.map_or(String::new(), |(r, ins)| format!(" class=\"{}\" title=\"{}\"", if ins { "rv-row-ins" } else { "rv-row-del" }, esc(&format!("{} (table row)", self.rev_title(r, ins)))));
             if rcss.is_empty() {
-                out.push_str("<tr>");
+                let _ = write!(out, "<tr{class}>");
             } else {
-                let _ = write!(out, "<tr style=\"{rcss}\">");
+                let _ = write!(out, "<tr{class} style=\"{rcss}\">");
             }
             let mut g = row.props.grid_before as usize;
             if g > 0 {
@@ -1984,12 +1990,24 @@ impl<'a> Walker<'a> {
         let ncols = t.cols().max(1);
         let (r0, r1) = window.map_or((0, nrows), |(a, b)| (a.min(nrows), b.min(nrows)));
         let heads = if r0 > 0 { header_rows(t).min(r0) } else { 0 };
-        let rows: Vec<usize> = (0..heads).chain(r0..r1).collect();
+        // WHIQ (item 66): without the markup a row tracked as deleted is left out; with it, the rows inserted or deleted as a whole
+        // are noted under the table (Markdown has no mark for a row)
+        let rows: Vec<usize> = (0..heads).chain(r0..r1).filter(|ri| self.markup || t.rows.get(*ri).is_none_or(|r| r.props.del.is_none())).collect();
+        let mut tracked_rows = Vec::new();
         let mut grid: Vec<Vec<String>> = Vec::new();
         let mut merges = Vec::new();
         let mut nested = Vec::new();
         for (pos, &ri) in rows.iter().enumerate() {
             let Some(row) = t.rows.get(ri) else { continue };
+            if self.markup
+                && let Some((r, ins)) = row.props.del.map(|r| (r, false)).or(row.props.ins.map(|r| (r, true)))
+            {
+                // "Inserted by …" as "inserted by …" (the first word only: the author's name stays as written)
+                let title = self.rev_title(r, ins);
+                let mut cs = title.chars();
+                let first = cs.next().map(|c| c.to_lowercase().collect::<String>()).unwrap_or_default();
+                tracked_rows.push(format!("R{} {first}{}", pos + 1, cs.as_str()));
+            }
             let mut line = vec![String::new(); ncols];
             let mut g = row.props.grid_before as usize;
             for (ci, cell) in row.cells.iter().enumerate() {
@@ -2044,6 +2062,9 @@ impl<'a> Walker<'a> {
         }
         if !merges.is_empty() {
             let _ = writeln!(o, "\n_Merged cells: {}._", merges.join("; "));
+        }
+        if !tracked_rows.is_empty() {
+            let _ = writeln!(o, "\n_Tracked rows: {}._", tracked_rows.join("; "));
         }
         o.push('\n');
         for (r, c, nt) in nested {

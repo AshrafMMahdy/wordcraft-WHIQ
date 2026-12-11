@@ -227,6 +227,8 @@ mod tests_fonts;
 #[cfg(test)]
 mod tests_revision_checks;
 #[cfg(test)]
+mod tests_tracked_rows;
+#[cfg(test)]
 mod tests_typing;
 #[cfg(test)]
 mod tests_wordart;

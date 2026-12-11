@@ -159,6 +159,13 @@ fn table(s: &mut Session, v: &Value) -> CmdResult {
         let id = s.doc.styles.find(st).map(|x| x.id.clone()).ok_or_else(|| CmdError::Params(format!("no table style `{st}`")))?;
         t.props.style = Some(id);
     }
+    // WHIQ (item 66): with Track Changes on, a new table's rows are tracked insertions, as Word marks them
+    if s.doc.settings.track_changes {
+        let rid = super::new_revision(s, wordcraft_doc::RevisionKind::Insert);
+        for r in &mut t.rows {
+            r.props.ins = Some(rid);
+        }
+    }
     let story = s.sel.focus.story;
     let path = insert_block_at_caret(s, Block::Table(t))?;
     let mut first = path.0.clone();

@@ -19,6 +19,8 @@ pub mod outline;
 pub mod para;
 pub mod styleref;
 mod table;
+/// WHIQ (item 66): the highlight of tracked inserted and deleted table rows.
+pub use table::{DELETED_CELLS, INSERTED_CELLS};
 mod textbox;
 mod vertical;
 pub mod wordart;
@@ -148,6 +150,9 @@ pub struct LayoutOptions {
     pub read_line_spacing: Option<f32>,
     pub show_hidden: bool,
     /// Final text ("No Markup"): tracked deletions take no space and draw nothing.
+    /// WHIQ (item 66): the markup is shown with its insertions and deletions: a table row tracked as inserted or deleted gets
+    /// Word's highlight of inserted and deleted cells.
+    pub row_revisions: bool,
     pub hide_deleted: bool,
     /// Show revisions in balloons: tracked deletions in the body take no space and draw nothing
     /// (the editor shows them in balloons beside the page). Headers, footers, notes and text

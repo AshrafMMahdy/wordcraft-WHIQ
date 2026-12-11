@@ -1396,7 +1396,9 @@ impl Writer<'_> {
             w.open("w:tr", &[]);
             crate::keep::extend_last_tag(&mut w.s, crate::keep::tag_extra(r.props.ext_attrs.as_deref(), "^w"));
             let chg = r.props.fmt_change.as_ref().map(|c| self.change_attrs(c.rev));
-            trpr(w, &r.props, chg.as_ref());
+            let ins = r.props.ins.map(|i| self.change_attrs(i));
+            let del = r.props.del.map(|i| self.change_attrs(i));
+            trpr(w, &r.props, chg.as_ref(), [ins.as_ref(), del.as_ref()]);
             let mut around_cells = super::passthrough::Around::new();
             for c in &r.cells {
                 super::passthrough::open_around(w, &c.controls.open, &c.wraps.open, &mut around_cells);

@@ -104,7 +104,8 @@ impl Default for PdfOptions {
 /// markup area with the comment balloons.
 pub fn export(doc: &Document, opts: &PdfOptions) -> Result<Vec<u8>, PdfError> {
     write::guard(|| {
-        let lo = LayoutOptions { hide_deleted: !opts.include_markup, comment_balloons: opts.comments, ..Default::default() };
+        // WHIQ (item 66): with the markup, inserted and deleted table rows carry their highlight
+        let lo = LayoutOptions { hide_deleted: !opts.include_markup, comment_balloons: opts.comments, row_revisions: opts.include_markup, ..Default::default() };
         // WHIQ: laid out and written a page at a time when the document and the pages asked for allow.
         if let Some(done) = export_streaming(doc, &lo, opts) {
             return done;

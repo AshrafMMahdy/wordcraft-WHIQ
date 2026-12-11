@@ -149,6 +149,7 @@ impl Session {
         let lo = wordcraft_layout::LayoutOptions {
             view: wordcraft_layout::ViewMode::Print,
             comment_balloons: markup.markup && self.prefs.markup.comments,
+            row_revisions: markup.markup && self.prefs.markup.insertions_deletions,
             ..Default::default()
         };
         if !wordcraft_layout::can_stream(&self.doc, &lo) {

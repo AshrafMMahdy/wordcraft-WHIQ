@@ -500,9 +500,15 @@ pub(super) fn row(s: &mut Session, below: bool) -> CmdResult {
     let (tp, r, c) = cell(s)?;
     let cells = selected_cells(s);
     let n = cells.iter().map(|x| x.0).collect::<std::collections::BTreeSet<_>>().len().max(1);
+    // WHIQ (item 66): with Track Changes on the new rows are tracked insertions, as Word marks them
+    let rid = s.doc.settings.track_changes.then(|| super::new_revision(s, RevisionKind::Insert));
     let t = s.doc.table_mut(s.sel.focus.story, &tp)?;
+    let at = if below { r + 1 } else { r };
     for _ in 0..n {
-        t.insert_row(if below { r + 1 } else { r }, r);
+        t.insert_row(at, r);
+        if let Some(row) = t.rows.get_mut(at).filter(|_| rid.is_some()) {
+            row.props.ins = rid;
+        }
     }
     fix_caret(s, &tp, if below { r + 1 } else { r }, c)
 }
@@ -532,6 +538,9 @@ fn del_row(s: &mut Session, _: &Value) -> CmdResult {
         return del_table(s, &Value::Null);
     }
     let prefixes: Vec<Vec<u32>> = rows.iter().map(|rr| tp.0.iter().copied().chain([*rr as u32]).collect()).collect();
+    if s.doc.settings.track_changes {
+        return track_delete_rows(s, story, &tp, &rows);
+    }
     let spans = text_spans(s, story, &prefixes);
     if let Some(done) = guard_delete(s, &spans)? {
         return Ok(done);
@@ -594,6 +603,12 @@ fn del_col(s: &mut Session, _: &Value) -> CmdResult {
 fn del_table(s: &mut Session, _: &Value) -> CmdResult {
     let (tp, _, _) = cell(s)?;
     let story = s.sel.focus.story;
+    // WHIQ (item 66): with Track Changes on, deleting the table marks every row deleted, as Word does
+    if s.doc.settings.track_changes {
+        let n = s.doc.table(story, &tp).map_or(0, |t| t.rows.len());
+        let rows: std::collections::BTreeSet<usize> = (0..n).collect();
+        return track_delete_rows(s, story, &tp, &rows);
+    }
     let spans = text_spans(s, story, std::slice::from_ref(&tp.0));
     if let Some(done) = guard_delete(s, &spans)? {
         return Ok(done);
@@ -624,10 +639,10 @@ fn text_spans(s: &Session, story: StoryRef, prefixes: &[Vec<u32>]) -> Vec<(Pos, 
         .collect()
 }
 
-/// Before a table deletion removes the text `spans`: refuse when that deletes a content control
+/// Before a column deletion removes the text `spans`: refuse when that deletes a content control
 /// locked against deletion or edits content locked against editing (#1329). With Track Changes
-/// on, text not yet deleted is marked deleted instead and the structure stays (like Word deleting
-/// a table with tracking on; the model has no tracked row or column deletion), returning the
+/// on, text not yet deleted is marked deleted instead and the structure stays (the model has no
+/// tracked column deletion; rows and tables are tracked as rows, [`track_delete_rows`]), returning the
 /// result. With no text at all (an empty table, or one whose deletion was accepted) there is
 /// nothing for Reject All to restore and the structure goes as without tracking; with only text
 /// already marked deleted, nothing changes (removing it would lose what Reject All restores).
@@ -654,6 +669,55 @@ fn guard_delete(s: &mut Session, spans: &[(Pos, Pos)]) -> Result<Option<Value>, 
         s.sel = Selection::caret(s.doc.clamp(a));
     }
     sel_result(s).map(Some)
+}
+
+/// WHIQ (item 66): Delete Rows with Track Changes on, as in Word — each row a tracked deletion (`w:trPr/w:del`) with its text
+/// marked deleted, so Accept takes the row away and Reject keeps it. A row this author inserted under tracking was never there for
+/// the reader: it goes (as their own inserted text does); every row of the table gone, so does the table. Rows already marked
+/// deleted are refused in words (accept or reject that change first). Content controls locked against deletion refuse first.
+fn track_delete_rows(s: &mut Session, story: StoryRef, tp: &Path, rows: &std::collections::BTreeSet<usize>) -> CmdResult {
+    // Each row's text, from its first paragraph's start to its last one's end (a row with no paragraph has none)
+    let spans: Vec<(usize, Option<(Pos, Pos)>)> =
+        rows.iter().map(|rr| (*rr, text_spans(s, story, &[tp.0.iter().copied().chain([*rr as u32]).collect()]).into_iter().next())).collect();
+    for (a, b) in spans.iter().filter_map(|(_, x)| x.as_ref()) {
+        super::controls::check_delete(s, a, b)?;
+    }
+    let author = s.author.clone();
+    let (own, marked): (Vec<usize>, Vec<usize>) = {
+        let t = s.doc.table(story, tp).ok_or_else(|| CmdError::Failed("no table".into()))?;
+        let own_ins = |rr: usize| {
+            t.rows.get(rr).and_then(|x| x.props.ins).and_then(|i| s.doc.revisions.get(i as usize)).is_some_and(|rev| rev.author == author)
+        };
+        (rows.iter().copied().filter(|rr| own_ins(*rr)).collect(), rows.iter().copied().filter(|rr| t.rows.get(*rr).is_some_and(|x| x.props.del.is_some())).collect())
+    };
+    if marked.len() == rows.len() {
+        let msg = "The rows are already marked deleted; accept or reject that change first.";
+        s.status = msg.to_string();
+        return Err(CmdError::Failed(msg.to_string()));
+    }
+    // A revision only when a row stays as a tracked deletion (the author's own inserted rows just go)
+    let rid = rows.iter().any(|rr| !own.contains(rr) && !marked.contains(rr)).then(|| super::new_revision(s, RevisionKind::Delete));
+    // The text of the rows that stay as tracked deletions, from the end back
+    for (rr, span) in spans.iter().rev() {
+        if let Some(((a, b), rid)) = span.as_ref().filter(|_| !own.contains(rr) && !marked.contains(rr)).zip(rid) {
+            super::track_delete_as(s, a, b, rid)?;
+        }
+    }
+    let t = s.doc.table_mut(story, tp)?;
+    for rr in rows.iter().rev() {
+        if own.contains(rr) {
+            t.delete_row(*rr);
+        } else if let Some(row) = t.rows.get_mut(*rr).filter(|x| x.props.del.is_none()) {
+            row.props.del = rid;
+        }
+    }
+    if t.rows.is_empty() {
+        s.doc.remove_block(story, tp)?;
+        s.sel = Selection::caret(s.doc.clamp(&Pos { story, path: tp.clone(), off: 0 }));
+        return sel_result(s);
+    }
+    let first = rows.iter().next().copied().unwrap_or(0);
+    fix_caret(s, tp, first, 0)
 }
 
 /// Whether `a..b` holds text: any text, or (`live`) text that isn't a tracked deletion.

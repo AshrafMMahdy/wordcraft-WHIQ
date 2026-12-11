@@ -20,7 +20,7 @@ use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("review.changeReport", "Change Report", "Agents", report)
-            .params(r#"{"author"?: string, "kind"?: "insert|delete|format|moveFrom|moveTo"} → {changes: [{id, kind, author, date, text, paragraph, location, context}], comments: [{id, author, date, text, anchor, paragraph}], authors, counts}"#)
+            .params(r#"{"author"?: string, "kind"?: "insert|delete|format|moveFrom|moveTo"} → {changes: [{id, kind, author, date, text, paragraph, location, context, row?: true (a table row inserted or deleted as a whole)}], comments: [{id, author, date, text, anchor, paragraph}], authors, counts}"#)
             .pure(),
         CommandSpec::new("review.resolve", "Accept or Reject Changes", "Agents", resolve).params(
             r#"{"accept": bool, "ids"?: [change id from review.changeReport], "author"?: string, "kind"?: "insert|delete|format|moveFrom|moveTo", "all"?: bool} → {resolved: [ids], notFound: [ids], remaining}"#,
@@ -355,6 +355,8 @@ struct Entry {
     b: Pos,
     /// A style definition's change: the style (its id), resolved on its own.
     style: Option<String>,
+    /// WHIQ (item 66): a table's, row's or cell's own change, resolved on its own.
+    part: Option<super::review::Part>,
 }
 
 /// Every tracked change in the body, with ids made of what the change is (kind, author, date,
@@ -367,7 +369,13 @@ fn entries(s: &Session) -> Vec<Entry> {
         let author = rev.map(|r| r.author.clone()).unwrap_or_default();
         let date = rev.map(|r| r.date.clone()).unwrap_or_default();
         let text = range_text(s, &c.a, &c.b);
-        let key = format!("{}|{author}|{date}|{text}|{}|{}", c.kind, Value::Array(c.props.clone()), c.style.as_deref().unwrap_or(""));
+        let key = format!("{}|{author}|{date}|{text}|{}|{}{}", c.kind, Value::Array(c.props.clone()), c.style.as_deref().unwrap_or(""), match &c.part {
+            Some(super::review::Part::Row(..)) => "|row",
+            Some(super::review::Part::TableFormat(_)) => "|table",
+            Some(super::review::Part::RowFormat(..)) => "|rowformat",
+            Some(super::review::Part::CellFormat(..)) => "|cell",
+            None => "",
+        });
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         for byte in key.bytes() {
             h ^= u64::from(byte);
@@ -377,7 +385,7 @@ fn entries(s: &Session) -> Vec<Entry> {
         let n = seen.entry(base.clone()).or_insert(0);
         *n += 1;
         let id = if *n == 1 { base } else { format!("{base}-{n}") };
-        out.push(Entry { id, kind: c.kind, author, date, text, a: c.a, b: c.b, style: c.style });
+        out.push(Entry { id, kind: c.kind, author, date, text, a: c.a, b: c.b, style: c.style, part: c.part });
     }
     out
 }
@@ -451,6 +459,10 @@ fn report(s: &mut Session, v: &Value) -> CmdResult {
             "paragraph": paragraph_index(s, &e.a.path), "location": {"start": loc(&e.a), "end": loc(&e.b)},
             "context": context(s, &e.a, &e.b),
         });
+        // WHIQ (item 66): a row inserted or deleted as a whole (its text is the row's, cell by cell)
+        if matches!(e.part, Some(super::review::Part::Row(..))) {
+            item["row"] = json!(true);
+        }
         // A style definition's change: which style (it has no text or place of its own)
         if let Some(st) = e.style.as_deref().and_then(|id| s.doc.styles.styles.iter().find(|x| x.id == id)) {
             item["style"] = json!(if st.name.is_empty() { &st.id } else { &st.name });
@@ -498,6 +510,8 @@ fn resolve(s: &mut Session, v: &Value) -> CmdResult {
             if let Some(st) = s.doc.styles.styles.iter_mut().find(|x| &x.id == id) {
                 super::fmt_revisions::resolve_style(st, accept);
             }
+        } else if let Some(part) = &e.part {
+            super::review::resolve_part(s, e.a.story, part, accept)?;
         } else {
             s.sel = Selection { anchor: e.a.clone(), focus: e.b.clone() };
             super::review::resolve_sel_with(s, accept, false)?;

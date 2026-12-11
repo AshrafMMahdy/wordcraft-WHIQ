@@ -249,16 +249,15 @@ fn tracked_unlink_keeps_the_result_as_plain_text() {
 }
 
 #[test]
-fn tracked_delete_table_removes_a_table_with_no_live_text() {
-    // Delete, Accept All (an empty grid is left), Delete again: the table goes.
+fn tracked_delete_table_accepted_takes_the_table_away() {
+    // WHIQ (item 66): as in Word, a table deleted with Track Changes on has every row marked deleted; Accept All takes the rows
+    // away, and with them the table (it left an empty grid before rows were tracked).
     let mut s = table_session();
     run(&mut s, "review.trackChanges", json!({"value": true}));
     run(&mut s, "table.deleteTable", json!({}));
+    assert!(table(&s).is_some_and(|t| t.rows.iter().all(|r| r.props.del.is_some())), "every row marked deleted");
     run(&mut s, "review.acceptAll", json!({}));
-    assert!(table(&s).is_some());
-    caret_in(&mut s, 0, 0, 0);
-    run(&mut s, "table.deleteTable", json!({}));
-    assert!(table(&s).is_none(), "an empty table can't be deleted under Track Changes");
+    assert!(table(&s).is_none(), "accepted, the table is gone");
     assert!(s.doc.revisions.is_empty(), "no unused revision");
     // A fresh empty table too.
     let mut s = Session::new(wordcraft_doc::Document::new());

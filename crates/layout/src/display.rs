@@ -508,9 +508,13 @@ fn change_bars(doc: &Document, page: &Page, m: &MarkupOptions, alpha: f32, out: 
         let mark_rev = para.is_some_and(|p| (text && (p.mark.ins.is_some() || p.mark.del.is_some())) || (fmt && p.mark.fmt_change.is_some()));
         // A paragraph whose own formatting changed is marked on every line.
         let para_fmt = fmt && para.is_some_and(|p| p.props.fmt_change.is_some());
+        // WHIQ (item 66): so is every line of a table row tracked as inserted or deleted
+        let row_rev = text
+            && path.cell().and_then(|(tp, r, _)| doc.table(*story, &tp).and_then(|t| t.rows.get(r))).is_some_and(|x| x.props.ins.is_some() || x.props.del.is_some());
         for li in *l0..*l1 {
             let Some(line) = pl.lines.get(li) else { continue };
             let changed = para_fmt
+                || row_rev
                 || (line.c0..line.c1)
                     .filter_map(|k| pl.clusters.get(k).and_then(|c| pl.styles.get(c.style as usize)))
                     .any(|st| (text && (st.rc.ins.is_some() || st.rc.del.is_some())) || (fmt && st.rc.fmt.is_some()))

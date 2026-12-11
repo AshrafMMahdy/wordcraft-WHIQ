@@ -1947,8 +1947,17 @@ impl Reader<'_> {
                 let old = ch.child("w:trPr").map(trpr).unwrap_or_default();
                 row.props.fmt_change = PropChange::boxed(self.revision(RevisionKind::Format, ch), old);
             }
+            // WHIQ (item 66): the row's own tracked insertion or deletion
+            if let Some(p) = tr.child("w:trPr") {
+                if let Some(e) = p.child("w:ins") {
+                    row.props.ins = Some(self.revision(RevisionKind::Insert, e));
+                }
+                if let Some(e) = p.child("w:del") {
+                    row.props.del = Some(self.revision(RevisionKind::Delete, e));
+                }
+            }
             let mut sim = crate::xml::W { s: String::new() };
-            crate::write::props::trpr(&mut sim, &row.props, None);
+            crate::write::props::trpr(&mut sim, &row.props, None, [None, None]);
             row.props.ext_attrs = crate::keep::join(&[&keep_below(tr, &["w:tblPrEx", "w:trPr"], &sim.s), &crate::keep::capture_tag("^w", tr, &[])]);
             let mut tcs = Vec::new();
             let mut after_cells = Vec::new();

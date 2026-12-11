@@ -345,7 +345,30 @@ fn region_borders(parts: &[(TablePart, Borders)], (ri, nrows): (usize, usize), (
     out
 }
 
+/// The highlight of a tracked inserted row's cells (Word's Advanced Track Changes Options: "Inserted cells", Light blue).
+pub const INSERTED_CELLS: Rgb = Rgb(0xCC, 0xE5, 0xFF);
+/// The highlight of a tracked deleted row's cells (Word's "Deleted cells", Pink).
+pub const DELETED_CELLS: Rgb = Rgb(0xFF, 0xCC, 0xE5);
+
 pub fn layout_table(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], avail: f32, depth: usize) -> TableLayout {
+    // WHIQ (item 66): where tracked deletions take no room (No Markup, or deletions shown as hidden), a row tracked as deleted
+    // leaves the table, as Word leaves it out; the rows that stay keep their own row numbers in their paragraphs' paths and in
+    // their cells (clicks, selection and change bars find the right row).
+    if ctx.opts.hide_deleted && t.rows.iter().any(|r| r.props.del.is_some()) {
+        let keep: Vec<usize> = (0..t.rows.len()).filter(|i| t.rows[*i].props.del.is_none()).collect();
+        if keep.is_empty() {
+            return TableLayout { x: 0.0, width: 0.0, rows: Vec::new() };
+        }
+        let shown = Table { rows: keep.iter().map(|i| t.rows[*i].clone()).collect(), ..t.clone() };
+        return layout_table_in(ctx, story, &shown, path, avail, depth, &keep);
+    }
+    layout_table_in(ctx, story, t, path, avail, depth, &[])
+}
+
+/// [`layout_table`] of `t`, whose row `ri` is row `index[ri]` of the document's table (`index` empty: the same row).
+#[allow(clippy::too_many_arguments)]
+fn layout_table_in(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], avail: f32, depth: usize, index: &[usize]) -> TableLayout {
+    let doc_row = |ri: usize| index.get(ri).copied().unwrap_or(ri);
     let style = table_style(ctx, t);
     // Cell text formatting and looks per set of style parts, built once per table.
     let mut cell_text: Vec<(Region, CellText)> = Vec::new();
@@ -493,7 +516,7 @@ pub fn layout_table(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], ava
             let fill = cell.props.shading.or(look.and_then(|l| l.fill));
             let text = cell_text.iter().find(|(r, _)| *r == region).map(|(_, c)| c);
             let mut cpath = path.to_vec();
-            cpath.push(ri as u32);
+            cpath.push(doc_row(ri) as u32);
             cpath.push(ci as u32);
             // Effective borders: cell > table (outer vs inside).
             let tb = tborders;
@@ -671,6 +694,15 @@ pub fn layout_table(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], ava
             {
                 items.push(Placed::Fill { rect, color: f });
             }
+            // WHIQ (item 66): with the markup shown, a row tracked as inserted or deleted is highlighted as Word highlights
+            // inserted and deleted cells
+            if ctx.opts.row_revisions
+                && c.vmerge != VMerge::Continue
+                && let Some(row) = t.rows.get(ri)
+                && let Some(color) = row.props.del.map(|_| DELETED_CELLS).or(row.props.ins.map(|_| INSERTED_CELLS))
+            {
+                items.push(Placed::Fill { rect, color });
+            }
             let mut dy = match c.valign {
                 VAlign::Top => 0.0,
                 VAlign::Center => ((span_h - c.h) / 2.0).max(0.0),
@@ -688,7 +720,7 @@ pub fn layout_table(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], ava
                     && let Some(cell) = t.rows.get(ri).and_then(|r| r.cells.get(tn.ci))
                 {
                     let mut cpath = path.to_vec();
-                    cpath.extend([ri as u32, tn.ci as u32]);
+                    cpath.extend([doc_row(ri) as u32, tn.ci as u32]);
                     let text = cell_text.iter().find(|(r, _)| *r == tn.region).map(|(_, c)| c);
                     // Same list numbers as the first layout: lay it out from the same counters.
                     let now = (std::mem::replace(&mut ctx.counters, tn.snap.0), std::mem::replace(&mut ctx.eq_count, tn.snap.1));
@@ -740,7 +772,7 @@ pub fn layout_table(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], ava
                 rect: Rect::new(c.x, 0.0, c.w, if c.vmerge == VMerge::Continue { rh } else { span_h }),
                 covered: c.vmerge == VMerge::Continue,
                 table: wordcraft_doc::Path(path.to_vec()),
-                row: ri,
+                row: doc_row(ri),
                 cell: ci,
                 story,
                 clip: exact && c.h > span_h + 0.01,

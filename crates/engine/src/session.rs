@@ -404,7 +404,7 @@ pub struct Session {
         Arc<DocLayout>,
         bool,
         Option<wordcraft_layout::outline::OutlineView>,
-        (bool, bool),
+        (bool, bool, bool),
         NumeralMode,
     )>,
     /// WHIQ: the printed page count of a revision (revision, Print Markup, pages), counted holding
@@ -788,7 +788,9 @@ impl Session {
         // Deletions in balloons depend on the view (the Comments pane, Read Mode, side by side), so
         // a view change that moves them in or out of the text lays it out again.
         let hide_deleted = !self.view.show_markup || self.prefs.markup.hides_deletions();
-        let deleted = (hide_deleted, self.revisions_in_balloons());
+        // WHIQ (item 66): the rows' highlight shows with the markup (a view change that turns it on or off lays out again)
+        let row_revisions = self.view.show_markup && self.prefs.markup.insertions_deletions;
+        let deleted = (hide_deleted, self.revisions_in_balloons(), row_revisions);
         let outline = (mode == ViewMode::Outline).then(|| self.view.outline.view());
         if let Some((r, w, h, m, sp, l, pf, o, hd, n)) = &self.layout
             && *r == self.rev
@@ -811,6 +813,7 @@ impl Session {
             show_hidden: self.view.marks || self.prefs.marks.hidden,
             hide_deleted,
             deletions_in_balloons: deleted.1,
+            row_revisions,
             proofing: self.view.proofing,
             numeral: self.view.numeral.resolve(SYSTEM_LOCALE.get().map(String::as_str)),
             comment_balloons: false,
@@ -836,7 +839,12 @@ impl Session {
     /// [`Session::export_layout`]; with `markup` (Print Markup) each page also has the markup
     /// area with the comments in balloons.
     pub fn export_layout_with(&self, markup: bool) -> Arc<DocLayout> {
-        let opts = LayoutOptions { view: ViewMode::Print, comment_balloons: markup && self.prefs.markup.comments, ..Default::default() };
+        let opts = LayoutOptions {
+            view: ViewMode::Print,
+            comment_balloons: markup && self.prefs.markup.comments,
+            row_revisions: markup && self.prefs.markup.insertions_deletions,
+            ..Default::default()
+        };
         Arc::new(wordcraft_layout::layout(&self.doc, &mut LayoutCache::new(), &opts))
     }
 
@@ -850,6 +858,7 @@ impl Session {
         let opts = LayoutOptions {
             view: ViewMode::Print,
             comment_balloons: markup && self.prefs.markup.comments,
+            row_revisions: markup && self.prefs.markup.insertions_deletions,
             window: Some(window),
             ..Default::default()
         };

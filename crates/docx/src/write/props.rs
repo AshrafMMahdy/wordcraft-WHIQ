@@ -549,20 +549,21 @@ fn tblpr_inner(w: &mut W, t: &TableProps) {
 }
 
 /// `w:trPr` (when the row has any), with a tracked change last as for [`tblpr`].
-pub fn trpr(w: &mut W, r: &RowProps, change: Option<&ChangeAttrs>) {
+/// `marks`: the attributes of the row's tracked insertion and deletion (`w:ins`, `w:del`; WHIQ item 66).
+pub fn trpr(w: &mut W, r: &RowProps, change: Option<&ChangeAttrs>, marks: [Option<&ChangeAttrs>; 2]) {
     let start = w.s.len();
-    trpr_tags(w, r, change);
+    trpr_tags(w, r, change, marks);
     // WHIQ: attributes kept from the file on elements written unchanged (`keep.rs`).
     crate::keep::restore(&mut w.s, start, r.ext_attrs.as_deref());
 }
 
-fn trpr_tags(w: &mut W, r: &RowProps, change: Option<&ChangeAttrs>) {
+fn trpr_tags(w: &mut W, r: &RowProps, change: Option<&ChangeAttrs>, marks: [Option<&ChangeAttrs>; 2]) {
     if let Some(x) = &r.exceptions {
         tblprex(w, x);
     }
     let change = change.zip(r.fmt_change.as_ref());
     let gaps = r.grid_before > 0 || r.grid_after > 0 || r.w_before.is_some() || r.w_after.is_some();
-    if r.height.is_none() && !r.header && !r.cant_split && !gaps && change.is_none() && r.ext_xml.is_none() {
+    if r.height.is_none() && !r.header && !r.cant_split && !gaps && change.is_none() && r.ext_xml.is_none() && marks.iter().all(Option::is_none) {
         return;
     }
     w.open("w:trPr", &[]);
@@ -570,6 +571,13 @@ fn trpr_tags(w: &mut W, r: &RowProps, change: Option<&ChangeAttrs>) {
     // WHIQ: kept row properties (CT_TrPrBase is a choice: any order), before a tracked change.
     let inner = w.s.len();
     crate::keep::insert_ordered(&mut w.s, inner, r.ext_xml.as_deref(), &[]);
+    // WHIQ (item 66): the row's tracked insertion, then deletion (CT_TrPr: the base, ins, del, trPrChange)
+    for (tag, a) in [("w:ins", marks[0]), ("w:del", marks[1])] {
+        if let Some(a) = a {
+            open_change(w, tag, a);
+            w.close(tag);
+        }
+    }
     if let Some((a, ch)) = change {
         change_el(w, "w:trPrChange", "w:trPr", a, |w| trpr_inner(w, &ch.old));
     }
