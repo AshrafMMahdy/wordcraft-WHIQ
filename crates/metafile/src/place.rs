@@ -30,7 +30,8 @@ impl Picture {
     /// The transform that fits the picture into `r` with the crop fractions `crop` (left, top, right,
     /// bottom) removed first: the visible part fills `r`. None for a degenerate size.
     pub fn fit(&self, r: Rect, crop: [f32; 4]) -> Option<Affine> {
-        let [cl, ct, cr, cb] = crop.map(|v| if v.is_finite() { f64::from(v.clamp(0.0, 0.95)) } else { 0.0 });
+        // A negative side is Word's crop outward: the picture sits inside the frame, smaller.
+        let [cl, ct, cr, cb] = crop.map(|v| if v.is_finite() { f64::from(v.min(0.95)) } else { 0.0 });
         let (w, h) = (f64::from(self.width), f64::from(self.height));
         let sx = r.width() / (w * (1.0 - cl - cr).max(0.05));
         let sy = r.height() / (h * (1.0 - ct - cb).max(0.05));

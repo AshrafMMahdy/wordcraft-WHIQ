@@ -996,8 +996,9 @@ impl Dialog {
                     paper_was: paper,
                     paper_custom: false,
                     message: String::new(),
-                    top: sp.margin_top / crate::options::unit().pt_per_unit(),
-                    bottom: sp.margin_bottom / crate::options::unit().pt_per_unit(),
+                    // Word's exact margin shows negative, as in Word's Page Setup
+                    top: if sp.top_exact { -sp.margin_top } else { sp.margin_top } / crate::options::unit().pt_per_unit(),
+                    bottom: if sp.bottom_exact { -sp.margin_bottom } else { sp.margin_bottom } / crate::options::unit().pt_per_unit(),
                     left: sp.margin_left / crate::options::unit().pt_per_unit(),
                     right: sp.margin_right / crate::options::unit().pt_per_unit(),
                     landscape: sp.landscape,
@@ -1416,9 +1417,11 @@ fn page_paper_group(ui: &mut Ui, paper: &mut (f32, f32), landscape: &mut bool, c
         use wordcraft_engine::cmd::page::{MAX_PAGE_SIDE, MIN_PAGE_SIDE};
         let range = MIN_PAGE_SIDE / ppu..=MAX_PAGE_SIDE / ppu;
         ui.label(tl!(l.width));
-        let w = ui.add(egui::DragValue::new(&mut paper.0).speed(3.6 / ppu).range(range.clone()).measure(unit).max_decimals(2));
+        let w = ui.add(
+            egui::DragValue::new(&mut paper.0).speed(3.6 / ppu).range(range.clone()).clamp_existing_to_range(false).measure(unit).max_decimals(2),
+        );
         ui.label(tl!(l.height));
-        let h = ui.add(egui::DragValue::new(&mut paper.1).speed(3.6 / ppu).range(range).measure(unit).max_decimals(2));
+        let h = ui.add(egui::DragValue::new(&mut paper.1).speed(3.6 / ppu).range(range).clamp_existing_to_range(false).measure(unit).max_decimals(2));
         if (w.changed() || h.changed()) && paper.0 != paper.1 {
             *landscape = paper.0 > paper.1;
         }
@@ -1598,7 +1601,7 @@ fn body(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
                 color_field(ui, &theme, color, "Automatic", "auto");
                 ui.end_row();
                 ui.label(tl!("Spacing (pt):"));
-                ui.add(egui::DragValue::new(spacing).speed(0.1).range(-20.0..=20.0));
+                ui.add(egui::DragValue::new(spacing).speed(0.1).range(-20.0..=20.0).clamp_existing_to_range(false));
                 ui.end_row();
             });
             ui.separator();
@@ -1915,10 +1918,10 @@ fn body(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
         Dialog::InsertTable { rows, cols } => {
             egui::Grid::new("it").num_columns(2).show(ui, |ui| {
                 ui.label(tl!("Number of columns:"));
-                ui.add(egui::DragValue::new(cols).range(1..=63));
+                ui.add(egui::DragValue::new(cols).range(1..=63).clamp_existing_to_range(false));
                 ui.end_row();
                 ui.label(tl!("Number of rows:"));
-                ui.add(egui::DragValue::new(rows).range(1..=1000));
+                ui.add(egui::DragValue::new(rows).range(1..=1000).clamp_existing_to_range(false));
                 ui.end_row();
             });
             let (ok, cancel) = buttons(ui, tl!("OK"));
@@ -1960,9 +1963,9 @@ fn body(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
             });
             egui::Grid::new("ps_grid").num_columns(4).show(ui, |ui| {
                 ui.add_enabled(grid.0 >= 2, egui::Label::new(tl!("Characters per line:")));
-                ui.add_enabled(grid.0 >= 2, egui::DragValue::new(&mut grid.2).range(1..=1000));
+                ui.add_enabled(grid.0 >= 2, egui::DragValue::new(&mut grid.2).range(1..=1000).clamp_existing_to_range(false));
                 ui.add_enabled(grid.0 >= 1, egui::Label::new(tl!("Lines per page:")));
-                ui.add_enabled(grid.0 >= 1, egui::DragValue::new(&mut grid.1).range(1..=1000));
+                ui.add_enabled(grid.0 >= 1, egui::DragValue::new(&mut grid.1).range(1..=1000).clamp_existing_to_range(false));
                 ui.end_row();
             });
             ui.horizontal(|ui| {
@@ -2190,10 +2193,10 @@ fn body(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
                 });
                 ui.end_row();
                 ui.label(tl!("Offset (pt):"));
-                ui.add(egui::DragValue::new(offset).speed(0.5).range(-100.0..=100.0));
+                ui.add(egui::DragValue::new(offset).speed(0.5).range(-100.0..=100.0).clamp_existing_to_range(false));
                 ui.end_row();
                 ui.label(tl!("Size (pt):"));
-                ui.add(egui::DragValue::new(size).speed(0.5).range(1.0..=200.0));
+                ui.add(egui::DragValue::new(size).speed(0.5).range(1.0..=200.0).clamp_existing_to_range(false));
                 ui.end_row();
             });
             let mut remove = false;
@@ -2248,15 +2251,15 @@ fn body(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
                 }
                 ui.end_row();
                 ui.label(tl!("Size:"));
-                ui.add(egui::DragValue::new(size).range(1.0..=1638.0).speed(0.5));
+                ui.add(egui::DragValue::new(size).range(1.0..=1638.0).clamp_existing_to_range(false).speed(0.5));
                 ui.end_row();
                 ui.label(tl!("Color:"));
                 ui.text_edit_singleline(color);
                 ui.end_row();
                 ui.label(tl!("Space before/after:"));
                 ui.horizontal(|ui| {
-                    ui.add(egui::DragValue::new(before).range(0.0..=1584.0));
-                    ui.add(egui::DragValue::new(after).range(0.0..=1584.0));
+                    ui.add(egui::DragValue::new(before).range(0.0..=1584.0).clamp_existing_to_range(false));
+                    ui.add(egui::DragValue::new(after).range(0.0..=1584.0).clamp_existing_to_range(false));
                 });
                 ui.end_row();
             });
@@ -2959,7 +2962,7 @@ fn recipient_filter(ui: &mut Ui, fields: &[String], filter: &mut RecipientFilter
 fn table_properties(ui: &mut Ui, f: &mut TableForm) {
     let unit = crate::options::unit();
     fn len(v: &mut f32, lo: f32, unit: wordcraft_geom::Unit) -> egui::DragValue<'_> {
-        egui::DragValue::new(v).speed(0.01).range(lo..=22.0).measure(unit).max_decimals(2)
+        egui::DragValue::new(v).speed(0.01).range(lo..=22.0).clamp_existing_to_range(false).measure(unit).max_decimals(2)
     }
     let heading = |ui: &mut Ui, s: &str| {
         ui.add_space(4.0);
@@ -2978,7 +2981,10 @@ fn table_properties(ui: &mut Ui, f: &mut TableForm) {
         });
         ui.end_row();
         ui.label(tl!("Indent from left:"));
-        ui.add_enabled(f.align == "left", egui::DragValue::new(&mut f.indent).speed(0.01).range(-11.0..=22.0).measure(unit).max_decimals(2));
+        ui.add_enabled(
+            f.align == "left",
+            egui::DragValue::new(&mut f.indent).speed(0.01).range(-11.0..=22.0).clamp_existing_to_range(false).measure(unit).max_decimals(2),
+        );
         ui.end_row();
         ui.label(tl!("Table direction:"));
         ui.horizontal(|ui| {

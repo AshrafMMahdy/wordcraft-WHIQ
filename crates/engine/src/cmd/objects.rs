@@ -85,7 +85,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("picture.size", "Size", "Picture Format › Size", size).params(r#"{"width"?: pt, "height"?: pt, "lockAspect"?: bool, "scale"?: percent}"#).when(has_sizable),
         CommandSpec::new("picture.crop", "Crop", "Picture Format › Size", crop)
             .params(
-                r#"{"left"?, "top"?, "right"?, "bottom"? (fractions of the source 0–0.45; a side left out is uncropped), "width"?: pt, "height"?: pt (the new display size, in the same undo step; a floating picture also moves by what a left/top crop trims, so the visible part stays put)}"#,
+                r#"{"left"?, "top"?, "right"?, "bottom"? (fractions of the source: from 0 a side is cropped in, the two of a direction together under 1; below 0 cropped out, as Word's crop outward, adding space around the picture; a side left out is uncropped), "width"?: pt, "height"?: pt (the new display size, in the same undo step; a floating picture also moves by what a left/top crop trims, so the visible part stays put)}"#,
             )
             .when(has_picture),
         // Kept for scripts written before every object had alt text: `object.altText` on a picture.
@@ -295,8 +295,15 @@ pub fn specs() -> Vec<CommandSpec> {
             .params(r#"{"value": bool}  (true: Move with Text, the floating object's vertical position follows its paragraph; false: Fix Position on Page. It stays where it is)"#)
             .when(has_floating),
         CommandSpec::new("arrange.position", "Position", "Layout › Arrange", |s, v| {
+            // WHIQ (item 67): an unknown preset, and a position past Word's 22 in, are refused in words (read as the middle, or
+            // taken as sent, without a word)
+            const PRESETS: [&str; 9] =
+                ["topLeft", "topCenter", "topRight", "middleLeft", "middleCenter", "middleRight", "bottomLeft", "bottomCenter", "bottomRight"];
             let preset = p::str(v, "preset").unwrap_or("middleCenter").to_string();
-            let (x, y) = (p::f32(v, "x"), p::f32(v, "y"));
+            if !PRESETS.contains(&preset.as_str()) {
+                return Err(CmdError::Params(format!("`preset` is one of {}; it was sent as \"{preset}\", so nothing was done", PRESETS.join(", "))));
+            }
+            let (x, y) = (p::f32_in(v, "x", -MAX_OFFSET, MAX_OFFSET, " pt")?, p::f32_in(v, "y", -MAX_OFFSET, MAX_OFFSET, " pt")?);
             let sect = super::page::sect(s);
             let size = selected(s).map(|(_, o)| obj_size(&o)).unwrap_or((72.0, 72.0));
             with_float(s, |f| {
@@ -603,7 +610,7 @@ const MAX_EFFECT_SHAPES: usize = 10_000;
 /// `shape.effects`: set or clear the shadow, glow and soft edges of the selected shapes.
 fn shape_effects(s: &mut Session, v: &Value) -> CmdResult {
     use wordcraft_doc::effects::{Glow, Shadow, ShapeEffects};
-    let color = |o: &Value| p::str(o, "color").and_then(Rgb::parse);
+    let color = |o: &Value, at: &str| super::word_limits::color_named(o, "color", &format!("{at}.color"));
     // Each change is `None` (leave as it is) or `Some(new value)`.
     let shadow: Option<Option<Shadow>> = match v.get("shadow") {
         None => None,
@@ -616,7 +623,7 @@ fn shape_effects(s: &mut Session, v: &Value) -> CmdResult {
                 Some(id) => Shadow::preset(id).ok_or_else(|| CmdError::Params(format!("unknown shadow preset `{id}`")))?,
                 None => Shadow::default(),
             };
-            sh.color = color(o).unwrap_or(sh.color);
+            sh.color = color(o, "shadow")?.unwrap_or(sh.color);
             sh.transparency = p::f32(o, "transparency").unwrap_or(sh.transparency);
             sh.blur = p::f32(o, "blur").unwrap_or(sh.blur);
             sh.distance = p::f32(o, "distance").unwrap_or(sh.distance);
@@ -639,7 +646,7 @@ fn shape_effects(s: &mut Session, v: &Value) -> CmdResult {
         Some(o @ Value::Object(_)) => {
             let d = Glow::default();
             let g = Glow {
-                color: color(o).unwrap_or(d.color),
+                color: color(o, "glow")?.unwrap_or(d.color),
                 size: p::f32(o, "size").unwrap_or(d.size),
                 transparency: p::f32(o, "transparency").unwrap_or(d.transparency),
             };
@@ -1000,26 +1007,27 @@ fn with_float(s: &mut Session, f: impl Fn(&mut Float)) -> CmdResult {
 /// trims (or restores) — for a flipped picture that's the source's right/bottom — so what stays
 /// visible keeps its place on the page: a crop handle drop is one command.
 fn crop(s: &mut Session, v: &Value) -> CmdResult {
-    // WHIQ (item 67): as Word, a crop leaves part of the picture: each side from 0, both sides of a direction together under the whole
-    // (each was cut at 45 % without a word); a negative crop (Word's crop outward, adding a margin) is not drawn by WordCraft yet;
+    // WHIQ (item 67): as Word, a crop leaves part of the picture (each was cut at 45 % without a word): the sides cropped in
+    // (from 0) of a direction together under the whole; a negative side is Word's crop outward (space added around the picture);
     // a size inside Word's range — each refused in words otherwise
     let mut c = [0.0f32; 4];
     for (i, k) in ["left", "top", "right", "bottom"].into_iter().enumerate() {
-        c[i] = p::f32_in(v, k, 0.0, 1.0, "")?.unwrap_or(0.0);
+        c[i] = p::f32(v, k).unwrap_or(0.0);
     }
-    if c[0] + c[2] >= 1.0 || c[1] + c[3] >= 1.0 {
+    let inward = |a: f32, b: f32| a.max(0.0) + b.max(0.0);
+    if inward(c[0], c[2]) >= 1.0 || inward(c[1], c[3]) >= 1.0 {
         return Err(CmdError::Params(format!(
-            "the crop leaves nothing of the picture (left + right {}, top + bottom {}: each pair is less than 1, the whole)",
-            c[0] + c[2],
-            c[1] + c[3]
+            "the crop leaves nothing of the picture (left + right cropped in {}, top + bottom {}: each pair is less than 1, the whole), so nothing was done",
+            inward(c[0], c[2]),
+            inward(c[1], c[3])
         )));
     }
     let (lo, hi) = (super::word_limits::PICTURE_MIN, super::word_limits::MEASURE);
     let (nw, nh) = (p::f32_in(v, "width", lo, hi, " pt")?, p::f32_in(v, "height", lo, hi, " pt")?);
     with_obj(s, |o| {
         if let InlineObject::Image { crop, w, h, float, .. } = o {
-            // The source's full size at the new display size (the visible part is 1-lo-hi of it).
-            let full = |len: f32, lo: f32, hi: f32| len / (1.0 - lo - hi).max(0.1);
+            // The source's full size at the new display size (the frame is 1-lo-hi of it, more than 0: checked above).
+            let full = |len: f32, lo: f32, hi: f32| len / (1.0 - lo - hi);
             // Flipped, the source's right (bottom) edge is the one on the page's left (top).
             let (left, top) = (if float.flip_h { 2 } else { 0 }, if float.flip_v { 3 } else { 1 });
             if let Some(nw) = nw {
@@ -2046,7 +2054,7 @@ mod tests {
         // WHIQ (item 67, rule A): a size sent as text is refused in words
         assert!(s.run("picture.crop", &json!({"width": "x"})).unwrap_err().to_string().contains("`width` takes a number"));
         // WHIQ (item 67): hostile sides and sizes are refused in words, never clamped; a crop as Word's (more than 45 %) is taken
-        for bad in [json!({"left": 9.0}), json!({"right": -3.0}), json!({"height": -5.0}), json!({"left": 0.6, "right": 0.4})] {
+        for bad in [json!({"left": 9.0}), json!({"right": 1.0}), json!({"height": -5.0}), json!({"left": 0.6, "right": 0.4})] {
             assert!(s.run("picture.crop", &bad).is_err(), "{bad}");
             assert_eq!(image(&s), (200.0, 100.0, [0.0; 4]), "{bad}: nothing changed");
         }

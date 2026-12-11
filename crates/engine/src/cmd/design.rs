@@ -71,7 +71,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("design.watermark", "Watermark", "Design › Page Background", watermark)
             .params(r#"{"text"?: string, "remove"?: bool, "diagonal"?: bool, "color"?: "RRGGBB"}"#),
         CommandSpec::new("design.pageColor", "Page Color", "Design › Page Background", |s, v| {
-            s.doc.settings.page_color = p::str(v, "color").and_then(Rgb::parse);
+            s.doc.settings.page_color = super::word_limits::color(v, "color")?;
             s.doc.settings.page_picture = None;
             sel_result(s)
         })
@@ -209,7 +209,7 @@ fn watermark(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(d) = p::bool(v, "diagonal") {
         wm.diagonal = d;
     }
-    if let Some(c) = p::str(v, "color").and_then(Rgb::parse) {
+    if let Some(c) = super::word_limits::color(v, "color")? {
         wm.color = c;
     }
     s.doc.settings.watermark = Some(Watermark { ..wm });

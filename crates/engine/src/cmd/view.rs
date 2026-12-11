@@ -164,8 +164,9 @@ fn read_text_size(s: &mut Session, v: &Value) -> CmdResult {
     let Some(pct) = v.get("value").and_then(Value::as_f64) else {
         return Err(CmdError::Params("reading text size must be a percentage".into()));
     };
+    // WHIQ (item 67): a range of our own, put to the owner
     if !pct.is_finite() || !(75.0..=150.0).contains(&pct) {
-        return Err(CmdError::Params("reading text size must be 75–150%".into()));
+        return Err(CmdError::Params(format!("`value` (the reading text size) is from 75 to 150 %; it was sent as {pct}, so nothing was done")));
     }
     s.view.read_zoom = pct as f32 / 100.0;
     Ok(json!({"percent": pct}))
@@ -217,8 +218,10 @@ fn zoom(s: &mut Session, v: &Value) -> CmdResult {
         }
         Some(x) => {
             let pct = x.as_f64().ok_or_else(|| CmdError::Params("zoom percent or fit mode".into()))? as f32;
+            // AGREED LIMIT (owner, 2026-11-28): 10 to 500 % — the zoom (Word's Zoom dialog) — why: item 26 rule 6 — necessary (Word's own
+            // limit).
             if !(10.0..=500.0).contains(&pct) {
-                return Err(CmdError::Params("zoom must be 10–500%".into()));
+                return Err(CmdError::Params(format!("`value` (the zoom) is from 10 to 500 % (Word's); it was sent as {pct}, so nothing was done")));
             }
             s.view.zoom = pct / 100.0;
             s.view.fit.clear();

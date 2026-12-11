@@ -7,7 +7,7 @@ use wordcraft_doc::{InlineObject, Pos};
 
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
-/// Longest base or ruby text, characters.
+/// Longest base or ruby text, characters: longer is refused in words. WHIQ (item 67): a number of our own, put to the owner.
 const MAX_CHARS: usize = 255;
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -28,7 +28,14 @@ fn phonetic(s: &mut Session, v: &Value) -> CmdResult {
     };
     let text: String = match rv {
         Value::Null => String::new(),
-        Value::String(t) => t.chars().filter(|c| !c.is_control() && *c != OBJ).take(MAX_CHARS).collect(),
+        Value::String(t) => {
+            // WHIQ (item 67): refused in words past the length (it was cut without a word)
+            let t: String = t.chars().filter(|c| !c.is_control() && *c != OBJ).collect();
+            if t.chars().count() > MAX_CHARS {
+                return Err(CmdError::Params(format!("`ruby` is at most {MAX_CHARS} characters; it has {}, so nothing was done", t.chars().count())));
+            }
+            t
+        }
         _ => return Err(CmdError::Params("`ruby` must be a string or null".into())),
     };
     let text = text.trim().to_string();

@@ -186,7 +186,8 @@ const MIN_WIDTH: f32 = 0.25;
 const MAX_WIDTH: f32 = 72.0;
 /// How far from a stroke (beyond its half width) the eraser still takes it, points.
 const ERASE_SLOP: f32 = 3.0;
-/// Most points of a lasso loop that are kept (a longer loop is thinned out).
+// AGREED LIMIT (owner, 2026-11-28): 512 — the points of a lasso loop used to pick what it encloses (a longer loop is thinned
+// out; nothing is drawn or saved from it) — why: item 26 rule 5 — necessary because the containment test runs per object per point.
 const MAX_LASSO_POINTS: usize = 512;
 /// Points of a stroke tested against the lasso (spread along it).
 const LASSO_SAMPLES: usize = 64;
@@ -234,7 +235,7 @@ pub fn specs() -> Vec<CommandSpec> {
         .params(r#"{"index": n}"#)
         .pure(),
         CommandSpec::new("draw.stroke", "Draw Ink", "Draw › Pens", stroke).params(
-            r#"{"page": n, "points": [[x, y], …] (page points, at most 5000), "tool"?: "pen|pencil|highlighter", "color"?: "RRGGBB", "width"?: pt}"#,
+            r#"{"page": n, "points": [[x, y], …] (page points, at most 5000; a point past the page's edge is drawn at it, and the answer says so), "tool"?: "pen|pencil|highlighter", "color"?: "RRGGBB", "width"?: pt}"#,
         ),
         CommandSpec::new("draw.erase", "Erase Ink", "Draw › Tools", erase).params(r#"{"page": n, "x": pt, "y": pt}"#),
         CommandSpec::new("draw.inkToShape", "Ink to Shape", "Draw › Convert", |s, v| {
@@ -368,20 +369,31 @@ fn page_param(s: &mut Session, v: &Value) -> Result<(usize, Arc<DocLayout>), Cmd
     Ok((page, layout))
 }
 
-/// `points` as page points: at most `max`, NaN, infinities and malformed entries dropped, each
-/// clamped to the `pw` × `ph` page.
-fn points_param(v: &Value, max: usize, pw: f32, ph: f32) -> Result<Vec<[f32; 2]>, CmdError> {
-    Ok(v.get("points")
-        .and_then(Value::as_array)
-        .ok_or_else(|| CmdError::Params("`points` ([[x, y], …]) is required".into()))?
-        .iter()
-        .take(max)
-        .filter_map(|pt| {
-            let a = pt.as_array()?;
-            let (x, y) = (a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32);
-            (x.is_finite() && y.is_finite()).then(|| [x.clamp(0.0, pw), y.clamp(0.0, ph)])
-        })
-        .collect())
+/// `points` as page points, each kept on the `pw` × `ph` page (a pen dragged past the page's edge draws along it), with how many
+/// were moved onto it. WHIQ (item 67): an entry that is not two finite numbers, or more than `max` points, is refused in words (they
+/// were dropped without a word).
+fn points_param(v: &Value, max: usize, pw: f32, ph: f32) -> Result<(Vec<[f32; 2]>, usize), CmdError> {
+    let a = v.get("points").and_then(Value::as_array).ok_or_else(|| CmdError::Params("`points` ([[x, y], …]) is required".into()))?;
+    if a.len() > max {
+        return Err(CmdError::Params(format!(
+            "`points` has {} points; a stroke holds at most {max} (WordCraft's bound for one ink path), so nothing was done — send it as several strokes",
+            a.len()
+        )));
+    }
+    let mut moved = 0;
+    let mut out = Vec::with_capacity(a.len());
+    for (i, pt) in a.iter().enumerate() {
+        let xy = pt.as_array().filter(|a| a.len() == 2).and_then(|a| Some((a[0].as_f64()? as f32, a[1].as_f64()? as f32)));
+        let Some((x, y)) = xy.filter(|(x, y)| x.is_finite() && y.is_finite()) else {
+            return Err(CmdError::Params(format!("`points[{i}]` is [x, y], two numbers in page points; it was sent as {pt}, so nothing was done")));
+        };
+        let kept = [x.clamp(0.0, pw), y.clamp(0.0, ph)];
+        if kept != [x, y] {
+            moved += 1;
+        }
+        out.push(kept);
+    }
+    Ok((out, moved))
 }
 
 /// Delete the ink stroke under a point.
@@ -434,7 +446,7 @@ fn stroke(s: &mut Session, v: &Value) -> CmdResult {
     let width = p::f32_in(v, "width", MIN_WIDTH, MAX_WIDTH, " pt")?.unwrap_or(set.width);
     let pg = layout.pages.get(page).ok_or_else(|| CmdError::Params(format!("no page {page}")))?;
     let (pw, ph) = (pg.w.max(1.0), pg.h.clamp(1.0, 1e5));
-    let pts = points_param(v, MAX_POINTS, pw, ph)?;
+    let (pts, off_page) = points_param(v, MAX_POINTS, pw, ph)?;
     let first = *pts.first().ok_or_else(|| CmdError::Params("`points` has no usable point".into()))?;
     if ink_on(s, &layout, page).len() >= MAX_INK_PER_PAGE {
         return Err(CmdError::Failed(format!("page {page} already has {MAX_INK_PER_PAGE} ink strokes")));
@@ -466,7 +478,11 @@ fn stroke(s: &mut Session, v: &Value) -> CmdResult {
     let at = place(s, &layout, obj, page, (fx, fy), (first[0], first[1]))?;
     // Ink to Shape: a stroke that looks like a shape becomes it (in the same undo step).
     let shape = if s.view.draw.ink_to_shape && tool != InkTool::Highlighter { convert_at(s, &at)? } else { None };
-    Ok(json!({"pos": pos_json(&at), "page": page, "rect": [fx, fy, fw, fh], "shape": shape}))
+    let mut out = json!({"pos": pos_json(&at), "page": page, "rect": [fx, fy, fw, fh], "shape": shape});
+    if off_page > 0 {
+        out["note"] = json!(format!("{off_page} of the points were off the page and are drawn at its edge."));
+    }
+    Ok(out)
 }
 
 /// Insert floating `obj` with its top-left at `(x, y)` on `page`, anchored to the body paragraph
@@ -544,7 +560,8 @@ fn lasso(s: &mut Session, v: &Value) -> CmdResult {
     }
     let (page, layout) = page_param(s, v)?;
     let pg = layout.pages.get(page).ok_or_else(|| CmdError::Params(format!("no page {page}")))?;
-    let mut poly = points_param(v, MAX_POINTS, pg.w.max(1.0), pg.h.clamp(1.0, 1e5))?;
+    // A lasso is a selection outline, not ink: any number of points (thinned below).
+    let (mut poly, _) = points_param(v, usize::MAX, pg.w.max(1.0), pg.h.clamp(1.0, 1e5))?;
     if poly.len() > MAX_LASSO_POINTS {
         let step = poly.len().div_ceil(MAX_LASSO_POINTS);
         poly = poly.into_iter().step_by(step).collect();
@@ -796,16 +813,17 @@ mod tests {
     fn a_stroke_inserts_floating_ink_through_its_points_in_one_undo_step() {
         let mut s = session();
         let text = s.doc.plain_text(StoryRef::Body);
-        let r = s
-            .run("draw.stroke", &json!({"page": 0, "points": [[100, 90], [150, 120], [f64::NAN, 3], [200, 95]], "color": "C00000", "width": 2}))
-            .unwrap();
+        // WHIQ (item 67): a point that is not two numbers is refused in words (it was dropped without a word)
+        let e = s.run("draw.stroke", &json!({"page": 0, "points": [[100, 90], [f64::NAN, 3]]})).unwrap_err().to_string();
+        assert!(e.contains("`points[1]` is [x, y]"), "{e}");
+        let r = s.run("draw.stroke", &json!({"page": 0, "points": [[100, 90], [150, 120], [200, 95]], "color": "C00000", "width": 2})).unwrap();
         let [x, y] = [r["rect"][0].as_f64().unwrap() as f32, r["rect"][1].as_f64().unwrap() as f32];
         assert_eq!((x, y), (99.0, 89.0), "the points' bounds, grown by half the width");
         let objs = ink(&s);
         let [InlineObject::Shape { stroke, stroke_width, float, freeform: Some(f), .. }] = objs.as_slice() else { panic!("one stroke: {objs:?}") };
         assert_eq!((*stroke, *stroke_width, float.wrap), (Some(wordcraft_doc::Rgb(0xC0, 0, 0)), 2.0, Wrap::InFrontOfText));
         assert_eq!(f.ink, Some(InkTool::Pen));
-        assert_eq!(f.paths[0].pts, vec![[1.0, 1.0], [51.0, 31.0], [101.0, 6.0]], "NaN dropped, shape-local");
+        assert_eq!(f.paths[0].pts, vec![[1.0, 1.0], [51.0, 31.0], [101.0, 6.0]], "shape-local");
         // Laid out where it was drawn.
         let at = wordcraft_doc::Pos { story: StoryRef::Body, path: wordcraft_doc::Path::top(0), off: 0 };
         let hit = s.layout().object(&at, 0).unwrap();

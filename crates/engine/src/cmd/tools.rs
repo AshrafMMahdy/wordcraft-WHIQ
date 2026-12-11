@@ -382,7 +382,7 @@ pub fn specs() -> Vec<CommandSpec> {
         // Word's Search box in the title bar ("Tell me what you want to do"), Alt+Q (#819).
         CommandSpec::new("tools.search", "Search", "Title Bar", search_commands)
             .key(super::non_mac("Alt+Q"))
-            .params(r#"{"query"?: string} → {matches: [{id, label, location, shortcut}]} (every word of the query in the label, location or id; at most 50); no query opens the Search box"#)
+            .params(r#"{"query"?: string} → {matches: [{id, label, location, shortcut}]} (every word of the query in the label, location or id; every match); no query opens the Search box"#)
             .pure(),
         CommandSpec::new("review.compare", "Compare", "Review › Compare", compare).params(COMPARE_PARAMS),
         CommandSpec::new("review.combine", "Combine", "Review › Compare", compare).params(COMPARE_PARAMS),
@@ -624,9 +624,10 @@ pub fn specs() -> Vec<CommandSpec> {
         })
         .params(r#"{"char": string}"#),
         CommandSpec::new("para.defineNumber", "Define New Number Format", "Home › Paragraph › Numbering", |s, v| {
-            let fmt = wordcraft_doc::section::NumFormat::from_ooxml(p::str(v, "format").unwrap_or("decimal"));
+            // WHIQ (item 67): an unknown format and a start past Word's 32767 are refused in words (read as decimal, cut at 100,000)
+            let fmt = super::word_limits::num_format(v, "format")?.unwrap_or(wordcraft_doc::section::NumFormat::Decimal);
             let text = p::str(v, "text").unwrap_or("%1.").to_string();
-            let start = p::u64(v, "start").unwrap_or(1).min(100_000) as u32;
+            let start = p::u64_in(v, "start", 0, super::word_limits::SHORT)?.unwrap_or(1) as u32;
             let id = s.doc.numbering.try_add_list(wordcraft_doc::ListKind::Numbered)?;
             if let Some(a) = s.doc.numbering.abstract_of(id).map(|a| a.id)
                 && let Some(abs) = s.doc.numbering.abstracts.iter_mut().find(|x| x.id == a)

@@ -652,6 +652,13 @@ pub fn sectpr(e: &El) -> (SectionProps, Vec<HfRef>) {
                 let m = |n: &str, d: f32| tw(k, n).map(f32::abs).unwrap_or(d).min(s.page_w.max(s.page_h));
                 s.margin_top = m("w:top", s.margin_top);
                 s.margin_bottom = m("w:bottom", s.margin_bottom);
+                // A negative top or bottom margin is Word's exact one (§17.6.11): kept as such
+                if let Some(t) = tw(k, "w:top") {
+                    s.top_exact = t < 0.0;
+                }
+                if let Some(b) = tw(k, "w:bottom") {
+                    s.bottom_exact = b < 0.0;
+                }
                 s.margin_left = m("w:left", s.margin_left);
                 s.margin_right = m("w:right", s.margin_right);
                 s.header = m("w:header", s.header);

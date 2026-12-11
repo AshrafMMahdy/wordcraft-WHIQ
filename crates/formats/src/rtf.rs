@@ -645,8 +645,8 @@ fn export_with(m: &Meta, w: &Writer, body: &str, sec: &wordcraft_doc::SectionPro
         tw(sec.page_h),
         tw(sec.margin_left),
         tw(sec.margin_right),
-        tw(sec.margin_top),
-        tw(sec.margin_bottom)
+        tw(if sec.top_exact { -sec.margin_top } else { sec.margin_top }),
+        tw(if sec.bottom_exact { -sec.margin_bottom } else { sec.margin_bottom })
     ));
     out.push_str(body);
     out.push_str("}\n");
@@ -823,11 +823,14 @@ impl PageGeom {
             std::mem::swap(&mut s.page_w, &mut s.page_h);
         }
         s.landscape = s.page_w > s.page_h;
+        // A negative top or bottom margin is Word's exact one (as in .doc / .docx)
+        s.top_exact = self.top.is_some_and(|t| t < 0);
+        s.bottom_exact = self.bottom.is_some_and(|b| b < 0);
         for (v, f) in [
             (self.left, &mut s.margin_left),
             (self.right, &mut s.margin_right),
-            (self.top, &mut s.margin_top),
-            (self.bottom, &mut s.margin_bottom),
+            (self.top.map(i32::saturating_abs), &mut s.margin_top),
+            (self.bottom.map(i32::saturating_abs), &mut s.margin_bottom),
             (self.header, &mut s.header),
             (self.footer, &mut s.footer),
         ] {

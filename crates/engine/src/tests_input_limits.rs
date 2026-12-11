@@ -80,3 +80,145 @@ fn a_built_in_table_style_the_file_lacks_is_added_on_first_use() {
     s.run("table.newStyle", &json!({"name": "Mine", "basedOn": "List Table 3 – Blue", "apply": false})).unwrap();
     assert!(s.doc.styles.get("ListTable3AccentBlue").is_some());
 }
+
+/// Word's exact top / bottom margin (negative in the file and in Page Setup): kept through
+/// .docx, laid out with the body at the margin however tall the header is, set by a negative
+/// margin.
+#[test]
+fn an_exact_margin_is_kept_and_laid_out() {
+    let mut s = s();
+    let tall = (0..12).map(|i| format!("Header line {i}")).collect::<Vec<_>>().join("\n");
+    s.run("insert.header", &json!({"text": tall})).unwrap();
+    s.run("layout.margins", &json!({"top": 36})).unwrap();
+    let pushed = s.layout().pages[0].body.y;
+    assert!(pushed > 100.0, "a tall header pushes a normal margin's body down: {pushed}");
+    s.run("layout.margins", &json!({"top": -36})).unwrap();
+    let sp = crate::cmd::page::sect(&s);
+    assert_eq!((sp.margin_top, sp.top_exact), (36.0, true));
+    assert_eq!(s.layout().pages[0].body.y, 36.0, "the exact margin: the body starts at it");
+    // a margin not sent keeps its exactness; a positive one ends it
+    s.run("layout.margins", &json!({"left": 80})).unwrap();
+    assert!(crate::cmd::page::sect(&s).top_exact);
+    let xml = wordcraft_docx::write(&s.doc).unwrap();
+    let back = wordcraft_docx::read(&xml).unwrap();
+    let bs = back.sections().last().map(|(_, sp)| (*sp).clone()).unwrap();
+    assert_eq!((bs.margin_top, bs.top_exact, bs.bottom_exact), (36.0, true, false), "kept through .docx");
+    s.run("layout.margins", &json!({"top": 36})).unwrap();
+    assert!(!crate::cmd::page::sect(&s).top_exact);
+    let e = refused(&mut s, "layout.margins", json!({"top": -2000}));
+    assert!(e.contains("`top` is from -1584 to 1584 pt"), "{e}");
+    let e = refused(&mut s, "layout.margins", json!({"left": -5}));
+    assert!(e.contains("`left` is from 0 to 1584 pt"), "{e}");
+}
+
+/// Word's crop outward (a negative side, space around the picture): taken, kept through .docx;
+/// a crop that leaves nothing of the picture is refused.
+#[test]
+fn a_picture_cropped_outward_is_kept() {
+    use wordcraft_doc::para::InlineObject;
+    let mut s = s();
+    let img = image::RgbaImage::from_pixel(20, 10, image::Rgba([200, 0, 0, 255]));
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    s.run("insert.picture", &json!({"data": crate::cmd::insert::base64_encode(&png), "width": 100})).unwrap();
+    s.run("picture.crop", &json!({"left": -0.25, "width": 125})).unwrap();
+    let Some((_, InlineObject::Image { crop, w, .. })) = crate::cmd::objects::selected(&s) else { panic!("the picture") };
+    assert_eq!((crop, w), ([-0.25, 0.0, 0.0, 0.0], 125.0));
+    let docx = wordcraft_docx::write(&s.doc).unwrap();
+    let back = wordcraft_docx::read(&docx).unwrap();
+    let json = serde_json::to_string(&back.body).unwrap();
+    assert!(json.contains("\"crop\":[-0.25,0.0,0.0,0.0]"), "kept through .docx");
+    let e = refused(&mut s, "picture.crop", json!({"left": 0.6, "right": 0.5}));
+    assert!(e.contains("leaves nothing of the picture"), "{e}");
+    // cropped in on one side and out on the other: some of the picture shows
+    s.run("picture.crop", &json!({"left": 0.9, "right": -2})).unwrap();
+}
+
+/// A wrong type stops the command where it is read, before it acts — also a command that does not
+/// edit the document — and the refusal names the parameter by its path.
+#[test]
+fn a_wrong_type_stops_the_command_before_it_acts() {
+    let mut s = s();
+    s.run("text.insert", &json!({"text": "Hello"})).unwrap();
+    let before = s.sel.clone();
+    let e = s.run("caret.left", &json!({"extend": "yes"})).unwrap_err().to_string();
+    assert!(e.contains("`extend` takes true or false"), "{e}");
+    assert_eq!(s.sel, before, "the caret did not move");
+    let dir = std::env::temp_dir().join(format!("wc67-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("out.docx");
+    let e = s.run("file.saveAs", &json!({"path": out.to_string_lossy(), "markup": "yes"})).unwrap_err().to_string();
+    assert!(e.contains("`markup` takes true or false"), "{e}");
+    assert!(!out.exists(), "no file was written");
+    let _ = std::fs::remove_dir_all(&dir);
+    // the same key read right in one object and wrong in another: refused, named by its path
+    s.run("insert.shape", &json!({"shape": "rect"})).unwrap();
+    let e = s.run("shape.effects", &json!({"shadow": {"transparency": "x"}, "glow": {"transparency": 50}})).unwrap_err().to_string();
+    assert!(e.contains("`shadow.transparency` takes a number"), "{e}");
+}
+
+/// The blind review's cases (item 67): each value outside Word's range refused in words, each one
+/// inside taken, nothing cut or read as a default without a word.
+#[test]
+fn the_review_cases_are_refused_in_words_or_taken() {
+    let mut s = s();
+    s.run("text.insert", &json!({"text": "Héllo world"})).unwrap();
+    // whole formatting objects: Word's ranges
+    let e = refused(&mut s, "format.set", json!({"props": {"size": 5000}}));
+    assert!(e.contains("`props.size` is from 1 pt to 1638 pt"), "{e}");
+    s.run("format.set", &json!({"props": {"spacing": 500}})).unwrap();
+    let e = refused(&mut s, "para.set", json!({"props": {"indentLeft": 5000}}));
+    assert!(e.contains("`props.indentLeft`"), "{e}");
+    let e = refused(&mut s, "para.set", json!({"props": {"spaceBefore": -50}}));
+    assert!(e.contains("`props.spaceBefore` is from 0 pt"), "{e}");
+    // the grid: Word's 0.05 pt pitch; characters a line checked
+    s.run("layout.documentGrid", &json!({"type": "lines", "linePitch": 0.5})).unwrap();
+    let e = refused(&mut s, "layout.documentGrid", json!({"type": "linesAndChars", "charsPerLine": 10000}));
+    assert!(e.contains("10000 characters a line"), "{e}");
+    // page numbers: any start, a format Word has
+    s.run("layout.pageNumberFormat", &json!({"start": 200000})).unwrap();
+    assert_eq!(crate::cmd::page::sect(&s).page_num_start, Some(200000));
+    let e = refused(&mut s, "layout.pageNumberFormat", json!({"format": "roman"}));
+    assert!(e.contains("`format` is one of") && e.contains("upperRoman"), "{e}");
+    // colours that are not RRGGBB
+    let e = refused(&mut s, "para.shading", json!({"color": "yellow"}));
+    assert!(e.contains("`color` is a colour as RRGGBB"), "{e}");
+    // an offset inside a character (é is two bytes: 1..3)
+    let e = refused(&mut s, "caret.set", json!({"pos": {"block": 0, "off": 2}}));
+    assert!(e.contains("inside a character") && e.contains("off 1"), "{e}");
+    // position past Word's 22 in
+    s.run("insert.shape", &json!({"shape": "rect"})).unwrap();
+    let e = refused(&mut s, "arrange.position", json!({"x": 100000}));
+    assert!(e.contains("`x` is from -1584 pt to 1584 pt"), "{e}");
+    let e = refused(&mut s, "arrange.position", json!({"preset": "centre"}));
+    assert!(e.contains("`preset` is one of"), "{e}");
+}
+
+#[test]
+fn tables_past_63_columns_and_without_table_grid() {
+    use wordcraft_doc::StyleKind;
+    let mut s = s();
+    // a file without Table Grid: a new table brings it in
+    s.doc.styles.styles.retain(|x| x.kind != StyleKind::Table);
+    s.run("insert.table", &json!({"rows": 1, "cols": 63})).unwrap();
+    assert!(s.doc.styles.get("TableGrid").is_some(), "Table Grid added on first use");
+    let e = refused(&mut s, "table.insertColumnRight", json!({}));
+    assert!(e.contains("Word's most"), "{e}");
+    let e = refused(&mut s, "table.split", json!({"columns": 5}));
+    assert!(e.contains("past Word's 63 columns"), "{e}");
+}
+
+#[test]
+fn a_picture_too_tall_at_the_width_asked_is_refused() {
+    let mut s = s();
+    let img = image::RgbaImage::from_pixel(10, 1000, image::Rgba([0, 0, 0, 255]));
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let data = crate::cmd::insert::base64_encode(&png);
+    let e = refused(&mut s, "insert.picture", json!({"data": data, "width": 100}));
+    assert!(e.contains("would be 10000.0 pt tall"), "{e}");
+    // no width: fitted into the text area, as Word inserts it
+    let r = s.run("insert.picture", &json!({"data": data})).unwrap();
+    let h = r["height"].as_f64().unwrap() as f32;
+    assert!(h <= crate::cmd::page::sect(&s).text_height() + 0.01, "{r}");
+}

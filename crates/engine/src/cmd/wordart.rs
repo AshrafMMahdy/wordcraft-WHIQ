@@ -68,8 +68,9 @@ fn apply(s: &mut Session, f: &dyn Fn(&mut CharProps)) -> CmdResult {
     super::format::apply(s, f)
 }
 
-fn color(v: &Value, k: &str) -> Option<Rgb> {
-    p::str(v, k).and_then(Rgb::parse)
+/// The colour `k` of the effect `at` (RRGGBB): `None` when not given; refused in words otherwise.
+fn color(v: &Value, k: &str, at: &str) -> Result<Option<Rgb>, CmdError> {
+    super::word_limits::color_named(v, k, &format!("{at}.{k}"))
 }
 
 /// A change to one effect: `None` leaves it, `Some(None)` removes it.
@@ -108,7 +109,10 @@ fn parse_fill(v: Option<&Value>) -> Result<Change<TextFill>, CmdError> {
                 }
                 Some(kept)
             }
-            None => Some(Some(TextFill::Solid { color: color(o, "color").ok_or_else(bad)?, transparency: p::f32(o, "transparency").unwrap_or(0.0) })),
+            None => Some(Some(TextFill::Solid {
+                color: color(o, "color", "fill")?.ok_or_else(bad)?,
+                transparency: p::f32(o, "transparency").unwrap_or(0.0),
+            })),
         },
         Some(_) => return Err(bad()),
     })
@@ -126,7 +130,7 @@ fn parse_outline(v: Option<&Value>) -> Result<Change<TextOutline>, CmdError> {
         Some(o @ Value::Object(_)) => Some(Some(TextOutline {
             color: match o.get("color") {
                 Some(Value::Null) => None,
-                Some(_) => color(o, "color").or(d.color),
+                Some(_) => color(o, "color", "outline")?.or(d.color),
                 None => d.color,
             },
             width: p::f32(o, "width").unwrap_or(d.width),
@@ -149,7 +153,7 @@ fn parse_shadow(v: Option<&Value>) -> Result<Change<Shadow>, CmdError> {
                 Some(id) => preset(id)?,
                 None => Shadow::default(),
             };
-            sh.color = color(o, "color").unwrap_or(sh.color);
+            sh.color = color(o, "color", "shadow")?.unwrap_or(sh.color);
             sh.transparency = p::f32(o, "transparency").unwrap_or(sh.transparency);
             sh.blur = p::f32(o, "blur").unwrap_or(sh.blur);
             sh.distance = p::f32(o, "distance").unwrap_or(sh.distance);
@@ -174,7 +178,7 @@ fn parse_glow(v: Option<&Value>, accent: Rgb) -> Result<Change<Glow>, CmdError> 
         }
         Some(o @ Value::Object(_)) => Some({
             let g = Glow {
-                color: color(o, "color").unwrap_or(d.color),
+                color: color(o, "color", "glow")?.unwrap_or(d.color),
                 size: p::f32(o, "size").unwrap_or(d.size),
                 transparency: p::f32(o, "transparency").unwrap_or(d.transparency),
             };

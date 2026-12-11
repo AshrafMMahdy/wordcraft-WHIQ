@@ -86,9 +86,12 @@ impl ResolvedChar {
             caps: c.caps.unwrap_or(false),
             small_caps: c.small_caps.unwrap_or(false),
             hidden: c.hidden.unwrap_or(false),
-            spacing: c.spacing.unwrap_or(0.0).clamp(-100.0, 100.0),
+            // AGREED LIMIT (owner, 2026-11-28): spacing and position ±1584 pt, scale 1–600 %, kerning 0–1638 pt — what a file's
+            // character formatting is drawn within (Word's Font dialog; spacing was drawn within ±100 pt and position ±800 pt, narrower
+            // than Word) — why: item 26 rule 6 — necessary (Word's own limit); the commands refuse outside it in words.
+            spacing: c.spacing.unwrap_or(0.0).clamp(-1584.0, 1584.0),
             scale: c.scale.unwrap_or(100.0).clamp(1.0, 600.0),
-            position: c.position.unwrap_or(0.0).clamp(-800.0, 800.0),
+            position: c.position.unwrap_or(0.0).clamp(-1584.0, 1584.0),
             kern: c.kern.filter(|k| k.is_finite()).unwrap_or(0.0).clamp(0.0, 1638.0),
             outline: c.outline.unwrap_or(false),
             shadow: c.shadow.unwrap_or(false),

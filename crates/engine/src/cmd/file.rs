@@ -331,12 +331,23 @@ fn save(s: &mut Session, v: &Value) -> CmdResult {
         s.mark_saved();
     }
     let mut out = json!({"saved": true, "path": path.to_string_lossy(), "encrypted": encrypted});
+    let mut not_kept = Vec::new();
     // WHIQ (item 66): said, not dropped silently — these formats have no mark for a table row inserted or deleted as a row
     if (matches!(ext.as_str(), "odt" | "rtf") || opts.word2003) && super::review::has_row_changes(&s.doc) {
-        out["notKept"] = json!(format!(
+        not_kept.push(format!(
             "Table rows inserted or deleted with Track Changes: {} has no mark for a row, so they are saved as plain rows (their text keeps its tracked marks). Save as .docx to keep them.",
             if opts.word2003 { "Word 2003 XML".to_string() } else { format!(".{ext}") }
         ));
+    }
+    // WHIQ (item 67): ODF has no exact margin (Word's negative top or bottom margin)
+    if ext == "odt" && s.doc.sections().iter().any(|(_, sp)| sp.top_exact || sp.bottom_exact) {
+        not_kept.push(
+            "Exact top or bottom margins (Word's negative margins): .odt has none, so they are saved as ordinary margins, which a tall header or footer moves. Save as .docx to keep them."
+                .to_string(),
+        );
+    }
+    if !not_kept.is_empty() {
+        out["notKept"] = json!(not_kept.join(" "));
     }
     Ok(out)
 }

@@ -21,9 +21,10 @@ use crate::{Block, Blocks, Document, InlineObject, Path, Pos, StoryRef};
 
 /// Deepest table nesting scanned (matches `walk` in the crate root).
 const MAX_DEPTH: usize = 16;
-/// Longest tag, title or list text kept from a file.
+// AGREED LIMIT (owner, 2026-11-28): 1024 characters a tag, title or list text and 1000 entries a list — what the .docx reader keeps
+// of a content control from a file (the commands take them whole) — why: item 26 rule 5 — necessary because a hostile file's
+// control would otherwise be read without bound.
 pub const MAX_CONTROL_TEXT: usize = 1024;
-/// Most list entries a combo box or drop-down list keeps.
 pub const MAX_LIST_ITEMS: usize = 1000;
 
 /// What may be done to a control (`w:lock`).

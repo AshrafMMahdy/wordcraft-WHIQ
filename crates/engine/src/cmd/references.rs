@@ -29,7 +29,8 @@ pub fn specs() -> Vec<CommandSpec> {
             sel_result(s)
         }),
         CommandSpec::new("references.addText", "Add Text", "References › Table of Contents", |s, v| {
-            let level = p::u64(v, "level").unwrap_or(0).min(9) as u8;
+            // WHIQ (item 67): Word's Add Text, 0 (do not show) or levels 1 to 9; outside, refused in words (it was cut at 9)
+            let level = p::u64_in(v, "level", 0, 9)?.unwrap_or(0) as u8;
             super::para::fmt(s, &|pp| pp.outline_level = if level == 0 { Some(9) } else { Some(level - 1) })
         })
         .params(r#"{"level": 0 (do not show) | 1-9}"#),
@@ -681,13 +682,7 @@ fn note(s: &mut Session, v: &Value, kind: NoteKind) -> CmdResult {
 /// for the whole document (each section then follows it) or the selection's sections.
 pub(super) fn note_options(s: &mut Session, v: &Value) -> CmdResult {
     use wordcraft_doc::section::{NotePos, NoteProps, NoteRestart, NumFormat};
-    let fmt = |k: &str| -> Result<Option<NumFormat>, CmdError> {
-        match p::str(v, k) {
-            None => Ok(None),
-            Some(f) if NumFormat::from_ooxml(f).ooxml() == f => Ok(Some(NumFormat::from_ooxml(f))),
-            Some(f) => Err(CmdError::Params(format!("unknown number format {f:?}"))),
-        }
-    };
+    let fmt = |k: &str| -> Result<Option<NumFormat>, CmdError> { super::word_limits::num_format(v, k) };
     // The earlier form: the document's number formats.
     let (old_foot, old_end) = (fmt("footnoteFormat")?, fmt("endnoteFormat")?);
     let endnote = match p::str(v, "kind") {

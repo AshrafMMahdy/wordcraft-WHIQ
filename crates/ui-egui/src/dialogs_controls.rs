@@ -200,7 +200,7 @@ fn entries(ui: &mut Ui, f: &mut ControlForm) {
     {
         f.items.remove(i);
     }
-    if f.items.len() < wordcraft_doc::control::MAX_LIST_ITEMS && ui.button(tl!("Add")).clicked() {
+    if ui.button(tl!("Add")).clicked() {
         f.items.push(Entry::default());
     }
 }

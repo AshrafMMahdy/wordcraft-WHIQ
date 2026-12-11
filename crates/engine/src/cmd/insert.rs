@@ -29,7 +29,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("insert.icon", "Icons", "Insert › Illustrations", icon)
             .params(r#"{"id"?: string (omit to list the library), "color"?: "RRGGBB", "size"?: pt, "query"?: string, "category"?: string}"#),
         CommandSpec::new("insert.shape", "Shapes", "Insert › Illustrations", shape)
-            .params(r#"{"kind": "rectangle|roundedRectangle|ellipse|triangle|diamond|line|arrow|star|heart|straightConnector|elbowConnector|curvedConnector", "width"?: pt, "height"?: pt, "fill"?: "RRGGBB", "stroke"?: "RRGGBB", "arrow"?: "none"|"start"|"end"|"both" (lines and connectors; glue a connector's ends with shape.connect)}"#),
+            .params(r#"{"kind": "rectangle|roundedRectangle|ellipse|triangle|diamond|line|arrow|star|heart|straightConnector|elbowConnector|curvedConnector", "width"?: pt, "height"?: pt, "fill"?: "RRGGBB" | "none", "stroke"?: "RRGGBB", "arrow"?: "none"|"start"|"end"|"both" (lines and connectors; glue a connector's ends with shape.connect)}"#),
         CommandSpec::new("insert.textBox", "Text Box", "Insert › Text", text_box)
             .params(r#"{"text"?: string, "width"?: pt, "height"?: pt}"#)
             .when(|s| {
@@ -108,7 +108,10 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("insert.pageField", "Insert Page Field", "Insert › Text › Quick Parts", |s, _| field(s, &json!({"instr": "PAGE"})))
             .key(super::mac_or("Ctrl+Shift+P", "Alt+Shift+P")),
         CommandSpec::new("insert.dropCap", "Drop Cap", "Insert › Text", |s, v| {
-            let lines = p::u64(v, "lines").unwrap_or(3).min(10) as u8;
+            // WHIQ (item 67): Word's Drop Cap takes 1 to 10 lines (0 here: none); outside, refused in words (it was cut at 10)
+            // AGREED LIMIT (owner, 2026-11-28): 10 lines — a drop cap's height (Word's Drop Cap ▸ Lines to drop) — why: item 26 rule 6 —
+            // necessary (Word's own limit).
+            let lines = p::u64_in(v, "lines", 0, 10)?.unwrap_or(3) as u8;
             super::para::fmt(s, &|p| p.drop_cap = Some(lines))
         })
         .params(r#"{"lines"?: n (0 = none)}"#),
@@ -158,11 +161,13 @@ fn table(s: &mut Session, v: &Value) -> CmdResult {
     let cols = p::u64_in(v, "cols", 1, wordcraft_doc::table::MAX_COLS as u64)?.unwrap_or(2) as usize;
     let width = s.doc.sections().first().map(|(_, sp)| sp.text_width()).unwrap_or(468.0);
     let mut t = Table::new(rows, cols, width);
-    if let Some(st) = p::str(v, "style") {
-        // A table style only; a built-in one the file does not hold yet is added on first use, as in Word
-        let id = s.doc.styles.use_style(st, wordcraft_doc::StyleKind::Table).ok_or_else(|| CmdError::Params(format!("no table style `{st}`")))?;
-        t.props.style = Some(id);
-    }
+    // A table style only; a built-in one the file does not hold yet (Table Grid without one) is added on first use, as in Word
+    t.props.style = match p::str(v, "style") {
+        Some(st) => {
+            Some(s.doc.styles.use_style(st, wordcraft_doc::StyleKind::Table).ok_or_else(|| CmdError::Params(format!("no table style `{st}`")))?)
+        }
+        None => super::table_style::grid_style(s),
+    };
     // WHIQ (item 66): with Track Changes on, a new table's rows are tracked insertions, as Word marks them
     if s.doc.settings.track_changes {
         let rid = super::new_revision(s, wordcraft_doc::RevisionKind::Insert);
@@ -270,15 +275,25 @@ fn place_picture(s: &mut Session, bytes: Vec<u8>, width: Option<f32>, alt: &str)
     let key = s.doc.add_media(bytes, ext);
     // At the width asked (WHIQ item 67: it was then cut to the text width without a word), else its own size fitted to the text
     // width, as Word inserts a large picture; the answer gives the size
-    let max_w = s.doc.sections().first().map(|(_, sp)| sp.text_width()).unwrap_or(468.0);
+    // Word fits a picture larger than the text area into it (width and height); the size asked keeps the picture's proportions,
+    // and a height that would fall outside Word's range is refused in words (it was taken as it came)
+    let sp = super::page::sect(s);
+    let (max_w, max_h) = (sp.text_width(), sp.text_height());
     let (mut w, mut h) = (natural_w, natural_h);
     if let Some(want) = width {
         let k = want / w.max(1.0);
         w *= k;
         h *= k;
-    } else if w > max_w {
-        h *= max_w / w;
-        w = max_w;
+        let (lo, hi) = (super::word_limits::PICTURE_MIN, super::word_limits::MEASURE);
+        if !(lo..=hi).contains(&h) {
+            return Err(CmdError::Params(format!(
+                "at {want} pt wide the picture would be {h:.1} pt tall; Word sizes a picture from {lo} to {hi} pt a side, so nothing was done — send another width"
+            )));
+        }
+    } else {
+        let k = (max_w / w).min(max_h / h).min(1.0);
+        w *= k;
+        h *= k;
     }
     let obj = InlineObject::Image { media: key.clone(), w, h, alt: alt.to_string(), float: Float::default(), crop: [0.0; 4], ole: None };
     // A selected Drawing Canvas takes it in.
@@ -336,8 +351,10 @@ fn shape(s: &mut Session, v: &Value) -> CmdResult {
     let m = super::word_limits::MEASURE;
     let w = p::f32_in(v, "width", 0.0, m, " pt")?.unwrap_or(108.0);
     let h = p::f32_in(v, "height", 0.0, m, " pt")?.unwrap_or(if kind == ShapeKind::Line { 1.0 } else { 72.0 });
+    // WHIQ (item 67): "none" is no fill; a colour that is not RRGGBB is refused in words (it was read as no fill)
     let fill = match p::str(v, "fill") {
-        Some(c) => Rgb::parse(c),
+        Some("none") => None,
+        Some(_) => super::word_limits::color(v, "fill")?,
         None if kind.is_open() => None,
         None => Some(Rgb(0x15, 0x60, 0x82)),
     };
@@ -356,7 +373,7 @@ fn shape(s: &mut Session, v: &Value) -> CmdResult {
     } else {
         Float { wrap: Wrap::Inline, ..Default::default() }
     };
-    let stroke = p::str(v, "stroke").and_then(Rgb::parse).or(Some(Rgb(0x0E, 0x40, 0x5A)));
+    let stroke = super::word_limits::color(v, "stroke")?.or(Some(Rgb(0x0E, 0x40, 0x5A)));
     let obj =
         InlineObject::Shape { kind, w, h, fill, stroke, stroke_width: 1.0, float, story: None, freeform: None, effects: Default::default(), extra };
     // A selected Drawing Canvas takes it in (and stays selected for the next one).

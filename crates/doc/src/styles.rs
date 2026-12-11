@@ -747,7 +747,15 @@ impl StyleSheet {
         let id = mine(&builtin)?;
         for b in builtin.chain(&id) {
             if self.get(&b.id).is_none() && self.find(&b.name).is_none() {
-                self.styles.push(b.clone());
+                let mut b = b.clone();
+                // Its base held by the file under another id (Word in another language names its ids so): based on that one.
+                if let Some(base) = b.based_on.clone().filter(|x| self.get(x).is_none())
+                    && let Some(name) = builtin.get(&base).map(|x| x.name.clone())
+                    && let Some(theirs) = self.styles.iter().find(|x| x.kind == kind && x.name.eq_ignore_ascii_case(&name))
+                {
+                    b.based_on = Some(theirs.id.clone());
+                }
+                self.styles.push(b);
             }
         }
         // Its name is taken by a style of another kind (or its id by another style): not added.

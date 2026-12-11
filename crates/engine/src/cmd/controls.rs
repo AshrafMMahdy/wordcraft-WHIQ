@@ -7,7 +7,7 @@
 //! typing and deleting commands.
 
 use serde_json::{Value, json};
-use wordcraft_doc::control::{ContentControl, ControlKind, ControlLock, ControlRange, ListItem, MAX_CONTROL_TEXT, MAX_LIST_ITEMS};
+use wordcraft_doc::control::{ContentControl, ControlKind, ControlLock, ControlRange, ListItem};
 use wordcraft_doc::para::OBJ;
 use wordcraft_doc::props::{CharProps, Rgb, TextColor};
 use wordcraft_doc::styles::{Style, StyleKind};
@@ -75,18 +75,18 @@ fn locked(s: &mut Session, msg: &str) -> CmdError {
 const CANT_DELETE: &str = "This content control can't be deleted.";
 const CANT_EDIT: &str = "The contents of this content control can't be edited.";
 
-/// A string param, trimmed to what a control keeps.
+/// A string param without control characters. WHIQ (item 67): whole (it was cut at 1024 characters without a word).
 fn short(v: &Value, k: &str) -> Option<String> {
-    p::str(v, k).map(|t| t.chars().filter(|c| !c.is_control() && *c != OBJ).take(MAX_CONTROL_TEXT).collect())
+    p::str(v, k).map(|t| t.chars().filter(|c| !c.is_control() && *c != OBJ).collect())
 }
 
 /// List entries from `items`: strings, or `{display, value}` objects.
 fn items_param(v: &Value) -> Option<Vec<ListItem>> {
     let arr = v.get("items")?.as_array()?;
-    let clean = |t: &str| -> String { t.chars().filter(|c| !c.is_control() && *c != OBJ).take(MAX_CONTROL_TEXT).collect() };
+    // WHIQ (item 67): every entry, each whole (they were cut at 1000 entries of 1024 characters without a word)
+    let clean = |t: &str| -> String { t.chars().filter(|c| !c.is_control() && *c != OBJ).collect() };
     Some(
         arr.iter()
-            .take(MAX_LIST_ITEMS)
             .filter_map(|i| match i {
                 Value::String(t) => Some(ListItem { display: clean(t), value: clean(t) }),
                 Value::Object(_) => {

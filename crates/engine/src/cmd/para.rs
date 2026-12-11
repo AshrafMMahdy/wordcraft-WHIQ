@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use wordcraft_doc::collate::{SortKey, sort_key};
 use wordcraft_doc::numbering::ListKind;
-use wordcraft_doc::props::{Align, Border, BorderStyle, Borders, LineSpacing, NumRef, ParaProps, Rgb, TabAlign, TabLeader, TabStop};
+use wordcraft_doc::props::{Align, Border, BorderStyle, Borders, LineSpacing, NumRef, ParaProps, TabAlign, TabLeader, TabStop};
 use wordcraft_doc::styles::{Style, StyleKind};
 use wordcraft_doc::{Block, CharProps, Pos};
 
@@ -143,7 +143,9 @@ pub fn specs() -> Vec<CommandSpec> {
             .params(r#"{"kind"?: "numbered|numberedParen|upperLetter|lowerLetter|lowerRoman|outline", "off"?: bool}"#),
         CommandSpec::new("para.multilevel", "Multilevel List", "Home › Paragraph", |s, v| list(s, v, ListKind::Legal)).params(r#"{"kind"?: "legal|outline", "off"?: bool}"#),
         CommandSpec::new("para.listLevel", "Change List Level", "Home › Paragraph › Bullets", |s, v| {
-            let lvl = p::u64(v, "level").unwrap_or(0).min(8) as u8;
+            // WHIQ (item 67): Word's nine list levels, 0 to 8; outside, refused in words (it was cut at 8)
+            // AGREED LIMIT (owner, 2026-11-28): 9 levels — a list's levels (Word's lists) — why: item 26 rule 6 — necessary (Word's own limit).
+            let lvl = p::u64_in(v, "level", 0, 8)?.unwrap_or(0) as u8;
             fmt(s, &|p| {
                 if let Some(n) = p.numbering.as_mut() {
                     n.level = lvl;
@@ -161,7 +163,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("para.demote", "Demote", "Home › Paragraph", |s, _| outline_step(s, false))
             .key(if cfg!(target_os = "macos") { "Ctrl+Shift+Right" } else { "Alt+Shift+Right" }),
         CommandSpec::new("para.shading", "Shading", "Home › Paragraph", |s, v| {
-            let c = p::str(v, "color").and_then(Rgb::parse);
+            let c = super::word_limits::color(v, "color")?;
             fmt(s, &|p| p.shading = c)
         })
         .params(r#"{"color": "RRGGBB" | null}"#),
@@ -356,6 +358,7 @@ fn asian_typography(s: &mut Session, v: &Value) -> CmdResult {
 /// paragraph's own direction (once `props` is applied) saying which edge is its start.
 fn set_props(s: &mut Session, v: &Value) -> CmdResult {
     let props: ParaProps = serde_json::from_value(v.get("props").cloned().unwrap_or(Value::Null)).map_err(|e| CmdError::Params(e.to_string()))?;
+    super::word_limits::check_para(&props, "props")?;
     let page = v.get("onPage").cloned().unwrap_or(Value::Null);
     let align = match p::str(&page, "align") {
         None => None,
@@ -976,6 +979,12 @@ fn modify_style(s: &mut Session, v: &Value) -> CmdResult {
     let chr: Option<CharProps> = v.get("chr").map(|c| serde_json::from_value(c.clone())).transpose().map_err(|e| CmdError::Params(e.to_string()))?;
     let para: Option<ParaProps> =
         v.get("para").map(|c| serde_json::from_value(c.clone())).transpose().map_err(|e| CmdError::Params(e.to_string()))?;
+    if let Some(c) = &chr {
+        super::word_limits::check_char(c, "chr")?;
+    }
+    if let Some(x) = &para {
+        super::word_limits::check_para(x, "para")?;
+    }
     let next = p::str(v, "next").map(str::to_string);
     let name = p::str(v, "name").map(str::to_string);
     let st = s.doc.styles.get_mut(&id).ok_or_else(|| CmdError::Params("no such style".into()))?;

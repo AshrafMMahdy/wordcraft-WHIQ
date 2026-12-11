@@ -842,11 +842,15 @@ fn draw(ctx: &mut RenderContext, doc: &Document, it: &Draw, view: Affine, visibl
                 return;
             };
             let (pw, ph) = (pm.width().max(1) as f64, pm.height().max(1) as f64);
-            let [cl, ct, cr, cb] = crop.map(|v| if v.is_finite() { v.clamp(0.0, 0.95) as f64 } else { 0.0 });
+            // A negative side is Word's crop outward: the picture is drawn inside the frame, smaller.
+            let [cl, ct, cr, cb] = crop.map(|v| if v.is_finite() { v.min(0.95) as f64 } else { 0.0 });
             let vis_w = (1.0 - cl - cr).max(0.05);
             let vis_h = (1.0 - ct - cb).max(0.05);
             let sx = r.width() / (pw * vis_w);
             let sy = r.height() / (ph * vis_h);
+            // Only the picture's own area is painted (the image paint pads past its edges).
+            let (ix, iy) = (r.x0 - cl * pw * sx, r.y0 - ct * ph * sy);
+            let fill = r.intersect(kurbo::Rect::new(ix, iy, ix + pw * sx, iy + ph * sy));
             ctx.set_transform(view);
             // vello_cpu panics on image paints with sampler alpha != 1, so fade through a layer.
             let alpha = if alpha.is_finite() { alpha.clamp(0.0, 1.0) } else { 1.0 };
@@ -858,8 +862,8 @@ fn draw(ctx: &mut RenderContext, doc: &Document, it: &Draw, view: Affine, visibl
                 image: vello_cpu::ImageSource::Pixmap(pm),
                 sampler: peniko::ImageSampler::default().with_quality(peniko::ImageQuality::Medium),
             });
-            ctx.set_paint_transform(Affine::translate((r.x0 - cl * pw * sx, r.y0 - ct * ph * sy)) * Affine::scale_non_uniform(sx, sy));
-            ctx.fill_rect(&r);
+            ctx.set_paint_transform(Affine::translate((ix, iy)) * Affine::scale_non_uniform(sx, sy));
+            ctx.fill_rect(&fill);
             ctx.reset_paint_transform();
             if faded {
                 ctx.pop_layer();

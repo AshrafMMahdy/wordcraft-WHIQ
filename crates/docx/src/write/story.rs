@@ -1105,8 +1105,9 @@ impl Writer<'_> {
         w.close("pic:nvPicPr");
         w.open("pic:blipFill", &[]);
         w.empty("a:blip", &[("r:embed", &rid)]);
-        if crop.iter().any(|c| *c > 0.0) {
-            let c = |v: f32| n((wordcraft_geom::finite(v).clamp(0.0, 1.0) * 100_000.0).round() as i64);
+        // A negative side is Word's crop outward (space around the picture)
+        if crop.iter().any(|c| wordcraft_geom::finite(*c) != 0.0) {
+            let c = |v: f32| n((wordcraft_geom::finite(v).min(1.0) * 100_000.0).round() as i64);
             w.empty("a:srcRect", &[("l", &c(crop[0])), ("t", &c(crop[1])), ("r", &c(crop[2])), ("b", &c(crop[3]))]);
         }
         w.open("a:stretch", &[]);
@@ -1554,9 +1555,9 @@ pub(crate) fn sectpr_body(w: &mut W, s: &SectionProps, ext: Option<&crate::xml::
         w.empty(
             "w:pgMar",
             &[
-                ("w:top", &twips(s.margin_top)),
+                ("w:top", &twips(if s.top_exact { -s.margin_top.abs() } else { s.margin_top })),
                 ("w:right", &twips(s.margin_right.max(0.0))),
-                ("w:bottom", &twips(s.margin_bottom)),
+                ("w:bottom", &twips(if s.bottom_exact { -s.margin_bottom.abs() } else { s.margin_bottom })),
                 ("w:left", &twips(s.margin_left.max(0.0))),
                 ("w:header", &twips(s.header.max(0.0))),
                 ("w:footer", &twips(s.footer.max(0.0))),

@@ -175,8 +175,9 @@ fn expand(s: &mut Session, v: &Value) -> CmdResult {
 /// `canvas.scale`: the frame and the drawing scale together.
 fn scale(s: &mut Session, v: &Value) -> CmdResult {
     let k = p::req_f32(v, "factor")?;
+    // WHIQ (item 67): a range of our own, put to the owner (each side then stays in Word's range, checked by `edit_canvas`)
     if !(0.1..=10.0).contains(&k) {
-        return Err(CmdError::Params("`factor` must be between 0.1 and 10".into()));
+        return Err(CmdError::Params(format!("`factor` is from 0.1 to 10; it was sent as {k}, so nothing was done")));
     }
     let pos = canvas_pos(s)?;
     let o = edit_canvas(s, &pos, |w, h, children| {
@@ -210,18 +211,22 @@ fn member(s: &mut Session, v: &Value) -> CmdResult {
             .collect();
         return Ok(json!({"members": list}));
     };
-    let count = match selected_canvas(s) {
-        Some((_, InlineObject::Group { children, .. })) => children.len(),
-        _ => 0,
+    let (count, picture) = match selected_canvas(s) {
+        Some((_, InlineObject::Group { children, .. })) => {
+            (children.len(), children.get(i).is_some_and(|c| matches!(c.obj, InlineObject::Image { .. })))
+        }
+        _ => (0, false),
     };
     if i >= count {
         return Err(CmdError::Params(format!("no member {i} (the canvas has {count})")));
     }
+    // A picture is at least Word's 0.75 pt a side, as picture.size takes it
+    let least = if picture { super::word_limits::PICTURE_MIN } else { 0.0 };
     let (x, y, nw, nh) = (
         p::f32_in(v, "x", -MAX_SIDE, MAX_SIDE, " pt")?,
         p::f32_in(v, "y", -MAX_SIDE, MAX_SIDE, " pt")?,
-        p::f32_in(v, "width", 0.0, MAX_SIDE, " pt")?,
-        p::f32_in(v, "height", 0.0, MAX_SIDE, " pt")?,
+        p::f32_in(v, "width", least, MAX_SIDE, " pt")?,
+        p::f32_in(v, "height", least, MAX_SIDE, " pt")?,
     );
     let delete = p::bool(v, "delete").unwrap_or(false);
     let o = edit_canvas(s, &pos, |_, _, children| {

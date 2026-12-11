@@ -45,9 +45,9 @@ pub const PERCENT_MAX: f32 = 600.0;
 // why: item 26 rule 6 — necessary (Word's own limit).
 pub const COLUMN_MIN: f32 = 35.9;
 
-// AGREED LIMIT (owner, 2026-11-28): 0.05 to 1584 pt — a document grid's line pitch, and −163.8 to 1584 pt its character pitch over
-// the Normal font ([MS-DOC] sprmSDyaLinePitch, sprmSDxtCharSpace) — why: item 26 rule 6 — necessary (Word's own limit).
-pub const GRID_PITCH_MIN: f32 = 0.05;
+// AGREED LIMIT (owner, 2026-11-28): −163.8 to 1584 pt — a document grid's character spacing over the Normal font ([MS-DOC]
+// sprmSDxtCharSpace; the line pitch is wordcraft_doc's MIN_GRID_PITCH / MAX_GRID_PITCH) — why: item 26 rule 6 — necessary (Word's
+// own limit).
 pub const CHAR_SPACE_MIN: i64 = -670_925;
 pub const CHAR_SPACE_MAX: i64 = 6_488_064;
 
@@ -60,13 +60,19 @@ pub fn border_width(v: &Value, key: &str, default: f32) -> Result<f32, CmdError>
     Ok(p::f32_in(v, key, BORDER_MIN, BORDER_MAX, " pt")?.unwrap_or(default))
 }
 
-/// A colour (`key`, RRGGBB): `None` when not given; one that is not RRGGBB is refused in words (it was read as no colour).
+/// A colour (`key`, RRGGBB): `None` when not given (or null); one that is not RRGGBB is refused in words (it was read as no colour or
+/// a default).
 pub fn color(v: &Value, key: &str) -> Result<Option<wordcraft_doc::props::Rgb>, CmdError> {
+    color_named(v, key, key)
+}
+
+/// [`color`], the refusal naming the parameter `name` (its path, `shadow.color`).
+pub fn color_named(v: &Value, key: &str, name: &str) -> Result<Option<wordcraft_doc::props::Rgb>, CmdError> {
     match p::str(v, key) {
         None => Ok(None),
-        Some(c) => wordcraft_doc::props::Rgb::parse(c)
-            .map(Some)
-            .ok_or_else(|| CmdError::Params(format!("`{key}` is a colour as RRGGBB (hex, e.g. 1F4E79); it was sent as \"{c}\""))),
+        Some(c) => wordcraft_doc::props::Rgb::parse(c).map(Some).ok_or_else(|| {
+            CmdError::Params(format!("`{name}` is a colour as RRGGBB (hex, e.g. 1F4E79); it was sent as \"{c}\", so nothing was done"))
+        }),
     }
 }
 
@@ -79,12 +85,12 @@ pub fn as_kept<T: serde::Serialize>(what: &str, sent: &T, kept: &T) -> Result<()
     if out.is_empty() {
         return Ok(());
     }
-    Err(CmdError::Params(format!("outside the range Word takes: {}", out.join("; "))))
+    Err(CmdError::Params(format!("outside the range Word takes: {}, so nothing was done", out.join("; "))))
 }
 
 fn numbers_moved(a: &Value, b: &Value, at: &str, out: &mut Vec<String>) {
     match (a, b) {
-        (Value::Number(x), Value::Number(y)) if x != y => out.push(format!("`{at}` was sent as {x}; Word keeps {y}")),
+        (Value::Number(x), Value::Number(y)) if x != y => out.push(format!("`{at}` was sent as {x}, and the nearest Word takes is {y}")),
         (Value::Object(x), Value::Object(y)) => {
             for (k, v) in x {
                 if let Some(w) = y.get(k) {
@@ -98,5 +104,68 @@ fn numbers_moved(a: &Value, b: &Value, at: &str, out: &mut Vec<String>) {
             }
         }
         _ => {}
+    }
+}
+
+/// WHIQ (item 67): a character formatting object (`format.set`, a style's `chr`): each number in Word's range (Font dialog), refused
+/// in words otherwise (it was taken as sent, and drawn moved into a narrower range of our own, without a word). `at` names the object.
+pub fn check_char(c: &wordcraft_doc::props::CharProps, at: &str) -> Result<(), CmdError> {
+    let checks = [
+        ("size", c.size, FONT_MIN, FONT_MAX, " pt"),
+        ("sizeCs", c.size_cs, FONT_MIN, FONT_MAX, " pt"),
+        ("spacing", c.spacing, -MEASURE, MEASURE, " pt"),
+        ("position", c.position, -MEASURE, MEASURE, " pt"),
+        ("scale", c.scale, 1.0, PERCENT_MAX, " %"),
+        ("kern", c.kern, 0.0, FONT_MAX, " pt"),
+    ];
+    in_ranges(&checks, at)
+}
+
+/// WHIQ (item 67): a paragraph formatting object (`para.set`, a style's `para`): each indent, spacing and line spacing in Word's
+/// range (Paragraph dialog), refused in words otherwise (it was taken as sent, or a negative spacing read as 0, without a word).
+pub fn check_para(x: &wordcraft_doc::props::ParaProps, at: &str) -> Result<(), CmdError> {
+    use wordcraft_doc::props::LineSpacing;
+    let checks = [
+        ("indentLeft", x.indent_left, -MEASURE, MEASURE, " pt"),
+        ("indentRight", x.indent_right, -MEASURE, MEASURE, " pt"),
+        ("indentFirst", x.indent_first, -MEASURE, MEASURE, " pt"),
+        ("spaceBefore", x.space_before, 0.0, MEASURE, " pt"),
+        ("spaceAfter", x.space_after, 0.0, MEASURE, " pt"),
+    ];
+    in_ranges(&checks, at)?;
+    // AGREED LIMIT (owner, 2026-11-28): see para.lineSpacing — Word's Paragraph dialog.
+    let ls = match x.line_spacing {
+        Some(LineSpacing::AtLeast(v)) => Some(("lineSpacing.atLeast", v, 0.0, MEASURE, " pt")),
+        Some(LineSpacing::Exactly(v)) => Some(("lineSpacing.exactly", v, 0.7, MEASURE, " pt")),
+        Some(LineSpacing::Multiple(v)) => Some(("lineSpacing.multiple", v, 0.06, 132.0, " lines")),
+        None => None,
+    };
+    match ls {
+        Some((k, v, lo, hi, unit)) => in_ranges(&[(k, Some(v), lo, hi, unit)], at),
+        None => Ok(()),
+    }
+}
+
+fn in_ranges(checks: &[(&str, Option<f32>, f32, f32, &str)], at: &str) -> Result<(), CmdError> {
+    for &(k, v, lo, hi, unit) in checks {
+        if let Some(v) = v
+            && !(lo..=hi).contains(&v)
+        {
+            return Err(CmdError::Params(format!("`{at}.{k}` is from {lo}{unit} to {hi}{unit}; it was sent as {v}{unit}, so nothing was done")));
+        }
+    }
+    Ok(())
+}
+
+/// WHIQ (item 67): a number format (`key`, Word's name such as `decimal`, `upperRoman`): `None` when not given; one Word does not
+/// have is refused in words naming them (it was read as decimal without a word).
+pub fn num_format(v: &Value, key: &str) -> Result<Option<wordcraft_doc::section::NumFormat>, CmdError> {
+    use wordcraft_doc::section::NumFormat;
+    match p::str(v, key) {
+        None => Ok(None),
+        Some(f) => NumFormat::ALL.into_iter().find(|n| n.ooxml() == f).map(Some).ok_or_else(|| {
+            let all: Vec<&str> = NumFormat::ALL.iter().map(|n| n.ooxml()).collect();
+            CmdError::Params(format!("`{key}` is one of {}; it was sent as \"{f}\", so nothing was done", all.join(", ")))
+        }),
     }
 }

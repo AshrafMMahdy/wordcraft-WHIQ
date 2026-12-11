@@ -9,8 +9,6 @@ use crate::{CmdError, CmdResult, CommandSpec, Prefs, Session, p};
 /// Options panes, in the order the page lists them (the `pane` param of `file.options`).
 pub const PANES: [&str; 8] = ["general", "display", "proofing", "save", "language", "accessibility", "advanced", "agents"];
 
-/// Longest initials kept, in characters.
-pub const MAX_INITIALS_CHARS: usize = 9;
 /// Longest dictionaries folder path taken, in characters.
 const MAX_FOLDER_CHARS: usize = 4096;
 /// Longest word the custom dictionary takes, in characters.
@@ -92,7 +90,8 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
     };
     let initials = match v.get("initials") {
         None | Some(Value::Null) => None,
-        Some(Value::String(i)) => Some(i.trim().chars().filter(|c| !c.is_control()).take(MAX_INITIALS_CHARS).collect::<String>()),
+        // WHIQ (item 67): whole (they were cut at 9 characters without a word; Word's documentation gives no limit)
+        Some(Value::String(i)) => Some(i.trim().chars().filter(|c| !c.is_control()).collect::<String>()),
         Some(_) => return Err(CmdError::Params("`initials` must be a string".into())),
     };
     let units = match v.get("units") {

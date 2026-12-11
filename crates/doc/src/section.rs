@@ -673,8 +673,10 @@ impl DocGridType {
     }
 }
 
-/// Smallest and largest line or character pitch the layout uses, points.
-pub const MIN_GRID_PITCH: f32 = 1.0;
+// AGREED LIMIT (owner, 2026-11-28): 0.05 to 1584 pt — a document grid's line or character pitch ([MS-DOC] sprmSDyaLinePitch; it
+// was 1 pt here, above Word's, and a file's 0.5 pt pitch was refused by Page Setup) — why: item 26 rule 6 — necessary (Word's own
+// limit).
+pub const MIN_GRID_PITCH: f32 = 0.05;
 pub const MAX_GRID_PITCH: f32 = 1584.0;
 /// `w:charSpace` bound (4096ths of a point): ±1584 pt.
 pub const MAX_CHAR_SPACE: i32 = 1584 * 4096;
@@ -728,6 +730,13 @@ pub struct SectionProps {
     pub landscape: bool,
     pub margin_top: f32,
     pub margin_bottom: f32,
+    /// Word's exact top / bottom margin (the file's margin is negative, ECMA-376 §17.6.11): the
+    /// body starts (ends) at the margin however tall the header (footer) is; `margin_top` /
+    /// `margin_bottom` hold the distance.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub top_exact: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bottom_exact: bool,
     pub margin_left: f32,
     pub margin_right: f32,
     /// Distance from the page edge to the header / footer.
@@ -793,6 +802,8 @@ impl Default for SectionProps {
             landscape: false,
             margin_top: 72.0,
             margin_bottom: 72.0,
+            top_exact: false,
+            bottom_exact: false,
             margin_left: 72.0,
             margin_right: 72.0,
             header: 36.0,

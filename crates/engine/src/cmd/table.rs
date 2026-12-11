@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use wordcraft_doc::collate::{SortKey, sort_key};
 use wordcraft_doc::locale_number::parse_number;
-use wordcraft_doc::props::{Align, Border, BorderStyle, Borders, HeightRule, Rgb, TextDirection, VAlign};
+use wordcraft_doc::props::{Align, Border, BorderStyle, Borders, HeightRule, TextDirection, VAlign};
 use wordcraft_doc::{Block, Document, Paragraph, Path, Pos, RevisionKind, StoryRef, StyleKind, Table, para_block};
 
 use super::sel_result;
@@ -50,7 +50,18 @@ pub fn specs() -> Vec<CommandSpec> {
             let n = p::u64_in(v, "columns", 1, wordcraft_doc::table::MAX_COLS as u64)?.unwrap_or(2) as usize;
             let (tp, r, c) = cell(s)?;
             refuse_untracked(s, "Splitting cells", "split them", None)?;
-            s.doc.table_mut(s.sel.focus.story, &tp)?.split_cell(r, c, n);
+            let t = s.doc.table_mut(s.sel.focus.story, &tp)?;
+            let before = t.rows.get(r).map_or(0, |row| row.cells.len());
+            t.split_cell(r, c, n);
+            // Past Word's 63 columns the split makes fewer parts: refused in words (it was done short without a word)
+            let made = t.rows.get(r).map_or(0, |row| row.cells.len()) + 1 - before;
+            if made < n {
+                return Err(CmdError::Params(format!(
+                    "splitting the cell into {n} would take the table past Word's {} columns (it has {}), so nothing was done",
+                    wordcraft_doc::table::MAX_COLS,
+                    t.grid.len()
+                )));
+            }
             fix_caret(s, &tp, r, c)
         })
         .params(r#"{"columns"?: n}"#)),
@@ -78,7 +89,7 @@ pub fn specs() -> Vec<CommandSpec> {
             r#"{"headerRow"?: bool, "totalRow"?: bool, "bandedRows"?: bool, "firstColumn"?: bool, "lastColumn"?: bool, "bandedColumns"?: bool}"#,
         )),
         t(CommandSpec::new("table.shading", "Shading", "Table Design › Table Styles", |s, v| {
-            let c = p::str(v, "color").and_then(Rgb::parse);
+            let c = super::word_limits::color(v, "color")?;
             with_cells(s, |cl| cl.props.shading = c)
         })
         .params(r#"{"color": "RRGGBB" | null}"#)),
@@ -543,6 +554,11 @@ pub(crate) fn rows_full(s: &mut Session, have: usize) -> CmdError {
 pub(super) fn col(s: &mut Session, right: bool) -> CmdResult {
     let (tp, r, c) = cell(s)?;
     let t = s.doc.table_mut(s.sel.focus.story, &tp)?;
+    // WHIQ (item 67): a table at Word's 63 columns takes no more, refused in words (nothing was inserted and every column
+    // narrowed, without a word)
+    if t.grid.len() >= wordcraft_doc::table::MAX_COLS {
+        return Err(CmdError::Params(format!("this table has {} columns, Word's most, so no column was inserted", t.grid.len())));
+    }
     let g = t.grid_col(r, c);
     let span = t.rows.get(r).and_then(|x| x.cells.get(c)).map(|x| x.span()).unwrap_or(1);
     t.insert_col(if right { g + span } else { g });
@@ -1202,6 +1218,7 @@ fn from_text(s: &mut Session, v: &Value) -> CmdResult {
     }
     let width = super::page::sect(s).text_width();
     let mut t = Table::new(lines.len().max(1), cols, width);
+    t.props.style = super::table_style::grid_style(s);
     for (r, l) in lines.iter().enumerate() {
         for (c, txt) in l.split(sep).enumerate() {
             if let Some(cl) = t.rows.get_mut(r).and_then(|row| row.cells.get_mut(c)) {

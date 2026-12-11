@@ -2504,7 +2504,9 @@ fn rulers(app: &mut WordApp, ui: &mut Ui, h: Rect, v: Rect, rects: &[Rect], layo
             if !r.drag_started() {
                 app.session.join_next_undo();
             }
-            let _ = app.run("para.indents", json!({"firstLine": (pt / 4.5).round() * 4.5}));
+            // Pointer geometry: the marker stops at Word's 22 in (`para.indents` refuses past it)
+            let m = wordcraft_engine::cmd::word_limits::MEASURE;
+            let _ = app.run("para.indents", json!({"firstLine": ((pt / 4.5).round() * 4.5).clamp(-m, m)}));
         }
         let rr = Rect::from_center_size(pos2(right, bar.max.y - 3.0), vec2(12.0, 12.0));
         let r = ui.interact(rr, ui.id().with("ruler_right"), Sense::click_and_drag());
@@ -2515,7 +2517,8 @@ fn rulers(app: &mut WordApp, ui: &mut Ui, h: Rect, v: Rect, rects: &[Rect], layo
             if !r.drag_started() {
                 app.session.join_next_undo();
             }
-            let _ = app.run("para.indents", json!({"right": (pt / 4.5).round() * 4.5}));
+            let m = wordcraft_engine::cmd::word_limits::MEASURE;
+            let _ = app.run("para.indents", json!({"right": ((pt / 4.5).round() * 4.5).clamp(-m, m)}));
         }
     }
     // Vertical.
@@ -2690,7 +2693,13 @@ fn margin_handle(app: &mut WordApp, ui: &Ui, edge: MarginEdge, zone: Rect, to_pt
         if !r.drag_started() {
             app.session.join_next_undo();
         }
-        let _ = app.run("layout.margins", json!({ edge.param(): v }));
+        // Word's exact top or bottom margin stays exact (sent negative)
+        let exact = match edge {
+            MarginEdge::Top => sect.top_exact,
+            MarginEdge::Bottom => sect.bottom_exact,
+            _ => false,
+        };
+        let _ = app.run("layout.margins", json!({ edge.param(): if exact { -v } else { v } }));
     }
 }
 

@@ -159,7 +159,15 @@ pub fn pos_param(s: &Session, v: &Value, key: &str) -> Result<Option<Pos>, CmdEr
             para.len()
         )));
     }
-    Ok(Some(s.doc.clamp(&p)))
+    // WHIQ (item 67): an offset inside a character is refused in words (it was moved to the character's start without a word)
+    let at = s.doc.clamp(&p);
+    if at != p {
+        return Err(CmdError::Params(format!(
+            "`{key}` offset {} falls inside a character (offsets count the text's UTF-8 bytes); that character starts at off {}, so nothing was done",
+            p.off, at.off
+        )));
+    }
+    Ok(Some(at))
 }
 
 /// [`pos_param`] for a position that is required.

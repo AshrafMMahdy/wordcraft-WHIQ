@@ -185,6 +185,8 @@ pub fn picture_outline(bytes: &[u8], crop: [f32; 4]) -> Option<Vec<(f32, f32)>> 
     let img = img.into_rgba8();
     let (iw, ih) = img.dimensions();
     let frac = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    // Word's crop outward (a negative side) adds empty space around the picture in its frame.
+    let pad = crop.map(|v| if v.is_finite() { (-v).max(0.0) } else { 0.0 });
     let [cl, ct, cr, cb] = crop.map(frac);
     let x0 = ((iw as f32 * cl) as u32).min(iw);
     let y0 = ((ih as f32 * ct) as u32).min(ih);
@@ -208,7 +210,11 @@ pub fn picture_outline(bytes: &[u8], crop: [f32; 4]) -> Option<Vec<(f32, f32)>> 
     let pts = alpha_outline(gw as usize, gh as usize, opaque)?;
     // The grid may reach a little past the picture (its last cells are partial).
     let (sx, sy) = ((gw * cell) as f32 / cw as f32, (gh * cell) as f32 / ch as f32);
-    Some(pts.into_iter().map(|(x, y)| ((x * sx).min(1.0), (y * sy).min(1.0))).collect())
+    // Into the frame: the visible part sits inside the space cropped out.
+    let (vw, vh) = (1.0 - cl - cr, 1.0 - ct - cb);
+    let (fw, fh) = (vw + pad[0] + pad[2], vh + pad[1] + pad[3]);
+    let frame = |x: f32, y: f32| ((pad[0] + x * vw) / fw, (pad[1] + y * vh) / fh);
+    Some(pts.into_iter().map(|(x, y)| frame((x * sx).min(1.0), (y * sy).min(1.0))).collect())
 }
 
 #[cfg(test)]

@@ -1019,7 +1019,8 @@ impl<'a> Walker<'a> {
                 _ => {}
             }
         }
-        let cropped = crop.iter().any(|c| c.is_finite() && *c > 0.0005);
+        // A negative side is Word's crop outward (space around the picture)
+        let cropped = crop.iter().any(|c| c.is_finite() && c.abs() > 0.0005);
         let html = if self.in_hf {
             let class = match self.css_by_media.get(media) {
                 Some(c) => c.clone(),
@@ -1037,10 +1038,10 @@ impl<'a> Walker<'a> {
                 f(h)
             )
         } else if cropped {
-            let c = |v: f32| if v.is_finite() { v.clamp(-0.99, 0.99) } else { 0.0 };
+            let c = |v: f32| if v.is_finite() { v.min(0.99) } else { 0.0 };
             let (l, t, r, b) = (c(crop[0]), c(crop[1]), c(crop[2]), c(crop[3]));
-            let fw = w / (1.0 - l - r).clamp(0.01, 10.0);
-            let fh = h / (1.0 - t - b).clamp(0.01, 10.0);
+            let fw = w / (1.0 - l - r).max(0.01);
+            let fh = h / (1.0 - t - b).max(0.01);
             format!(
                 "<span style=\"display:inline-block;position:relative;overflow:hidden;width:{}pt;height:{}pt;vertical-align:bottom;{box_css}\"><img src=\"{}\" alt=\"{}\" style=\"position:absolute;max-width:none;left:{}pt;top:{}pt;width:{}pt;height:{}pt\"></span>",
                 f(w),

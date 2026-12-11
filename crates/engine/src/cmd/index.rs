@@ -33,16 +33,18 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-fn clean(t: &str, max: usize) -> String {
-    t.chars().filter(|c| *c != '"' && !c.is_control()).take(max).collect::<String>().trim().to_string()
+/// Text for an XE field: without quotes (they end the field's text) or control characters. WHIQ (item 67): whole (each was cut at 200
+/// characters without a word).
+fn clean(t: &str) -> String {
+    t.chars().filter(|c| *c != '"' && !c.is_control()).collect::<String>().trim().to_string()
 }
 
 /// The XE field for `references.markEntry`'s parameters: `XE "Main:Sub" \t "See X"` or
 /// `\r bookmark`, then `\b` and `\i` for a bold or italic page number.
 fn xe_instr(s: &Session, v: &Value, main: &str) -> Result<String, CmdError> {
-    let sub = p::str(v, "subentry").map(|t| clean(t, 200)).unwrap_or_default();
+    let sub = p::str(v, "subentry").map(clean).unwrap_or_default();
     let mut instr = if sub.is_empty() { format!("XE \"{main}\"") } else { format!("XE \"{main}:{sub}\"") };
-    if let Some(see) = p::str(v, "crossReference").map(|t| clean(t, 200)).filter(|t| !t.is_empty()) {
+    if let Some(see) = p::str(v, "crossReference").map(clean).filter(|t| !t.is_empty()) {
         instr.push_str(&format!(" \\t \"{see}\""));
     } else if let Some(bm) = p::str(v, "bookmark").filter(|b| !b.trim().is_empty()) {
         if !s.doc.bookmarks().iter().any(|(n, _)| n == bm) {
@@ -60,7 +62,7 @@ fn xe_instr(s: &Session, v: &Value, main: &str) -> Result<String, CmdError> {
 }
 
 fn mark_entry(s: &mut Session, v: &Value) -> CmdResult {
-    let main = clean(&p::str(v, "entry").map(str::to_string).unwrap_or_else(|| s.selected_text()), 200);
+    let main = clean(&p::str(v, "entry").map(str::to_string).unwrap_or_else(|| s.selected_text()));
     if main.is_empty() {
         return Err(CmdError::Params("select a word or give `entry`".into()));
     }

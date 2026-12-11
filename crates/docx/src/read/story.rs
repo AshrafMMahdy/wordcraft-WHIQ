@@ -1375,7 +1375,8 @@ impl Reader<'_> {
                 if let Some(v) = sr.attr(n).and_then(int)
                     && let Some(slot) = crop.get_mut(i)
                 {
-                    *slot = (v.clamp(0, 100_000) as f32 / 100_000.0).clamp(0.0, 1.0);
+                    // A negative side is Word's crop outward (space around the picture): kept
+                    *slot = v.min(100_000) as f32 / 100_000.0;
                 }
             }
         }

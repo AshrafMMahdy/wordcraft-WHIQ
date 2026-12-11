@@ -225,7 +225,12 @@ pub fn tabs(app: &mut WordApp, ui: &mut Ui, f: &mut TabsForm) -> bool {
                                 let mut pv = t.pos / k;
                                 let r = ui.add_sized(
                                     vec2(58.0, 18.0),
-                                    egui::DragValue::new(&mut pv).speed(0.05).range(-1584.0 / k..=1584.0 / k).measure(u).max_decimals(2),
+                                    egui::DragValue::new(&mut pv)
+                                        .speed(0.05)
+                                        .range(-1584.0 / k..=1584.0 / k)
+                                        .clamp_existing_to_range(false)
+                                        .measure(u)
+                                        .max_decimals(2),
                                 );
                                 if r.changed() {
                                     f.set_pos(i, pv * k);
@@ -300,7 +305,14 @@ pub fn tabs(app: &mut WordApp, ui: &mut Ui, f: &mut TabsForm) -> bool {
         ui.vertical(|ui| {
             ui.set_min_width(130.0);
             ui.label(tl!("Default tab stops:"));
-            ui.add(egui::DragValue::new(&mut f.default_tab).speed(0.05).range(1.0 / k..=1584.0 / k).measure(u).max_decimals(2));
+            ui.add(
+                egui::DragValue::new(&mut f.default_tab)
+                    .speed(0.05)
+                    .range(1.0 / k..=1584.0 / k)
+                    .clamp_existing_to_range(false)
+                    .measure(u)
+                    .max_decimals(2),
+            );
             ui.add_space(8.0);
             ui.label(tl!("Tab stops to be cleared:"));
             let list = if f.clear_all {

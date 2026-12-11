@@ -190,33 +190,67 @@ impl Registry {
 
 /// Parameter helpers.
 pub mod p {
-    use std::cell::RefCell;
 
     use serde_json::Value;
 
     use crate::CmdError;
 
     thread_local! {
-        /// WHIQ (item 67, rule A): for each command running (a nested command has its own), the parameters it looked for that were
-        /// sent as another type — read as absent before, so the command used its default or did nothing, without a word.
-        static WRONG: RefCell<Vec<Vec<(String, &'static str, String)>>> = const { RefCell::new(Vec::new()) };
+        /// WHIQ (item 67, rule A): how many commands are running on this thread ([`crate::Session::run`], nested ones included).
+        /// While one is, a parameter sent as another type stops it where it is read — before it acts — with [`WrongType`]
+        /// (it was read as absent before, so the command used its default or did nothing, without a word).
+        static RUNNING: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// A parameter of another type than the command reads: the command stops there and is refused in words.
+    pub(crate) struct WrongType {
+        key: String,
+        want: &'static str,
+        got: String,
+        /// The object the key was read from, to name its path in the parameters.
+        object: usize,
+    }
+
+    impl WrongType {
+        /// The refusal, naming the parameter by its path in `params` (`shadow.transparency`, `parts[1].size`).
+        pub(crate) fn refusal(&self, params: &Value) -> CmdError {
+            fn find(v: &Value, object: usize, at: String, out: &mut Option<String>) {
+                if out.is_some() {
+                    return;
+                }
+                if std::ptr::from_ref(v) as usize == object {
+                    *out = Some(at);
+                    return;
+                }
+                match v {
+                    Value::Object(m) => m.iter().for_each(|(k, x)| find(x, object, if at.is_empty() { k.clone() } else { format!("{at}.{k}") }, out)),
+                    Value::Array(a) => a.iter().enumerate().for_each(|(i, x)| find(x, object, format!("{at}[{i}]"), out)),
+                    _ => {}
+                }
+            }
+            let mut parent = None;
+            find(params, self.object, String::new(), &mut parent);
+            let path = match parent {
+                Some(p) if !p.is_empty() => format!("{p}.{}", self.key),
+                _ => self.key.clone(),
+            };
+            CmdError::Params(format!("`{path}` takes {}; it was sent as {}, so nothing was done", self.want, self.got))
+        }
     }
 
     /// A command starts reading its parameters ([`crate::Session::run`]).
     pub(crate) fn begin() {
-        WRONG.with(|w| w.borrow_mut().push(Vec::new()));
+        RUNNING.with(|r| r.set(r.get() + 1));
     }
 
-    /// The command is done: the first parameter it looked for that was of another type (no other read of it succeeded), as the
-    /// refusal to give.
-    pub(crate) fn end() -> Option<CmdError> {
-        let frame = WRONG.with(|w| w.borrow_mut().pop()).unwrap_or_default();
-        frame.into_iter().next().map(|(k, want, got)| CmdError::Params(format!("`{k}` takes {want}; it was sent as {got}, so nothing was done")))
+    /// The command is done (or stopped).
+    pub(crate) fn end() {
+        RUNNING.with(|r| r.set(r.get().saturating_sub(1)));
     }
 
     fn kind(x: &Value) -> String {
         match x {
-            Value::String(s) => format!("text (\"{}\")", s.chars().take(40).collect::<String>()),
+            Value::String(s) => format!("text ({s:?})"),
             Value::Bool(b) => format!("true / false ({b})"),
             Value::Number(n) => format!("the number {n}"),
             Value::Array(_) => "a list".to_string(),
@@ -225,39 +259,15 @@ pub mod p {
         }
     }
 
-    /// `k` was there with another type than the reader wanted.
-    fn wrong(k: &str, want: &'static str, got: &Value) {
-        WRONG.with(|w| {
-            if let Some(f) = w.borrow_mut().last_mut()
-                && !f.iter().any(|x| x.0 == k)
-            {
-                f.push((k.to_string(), want, kind(got)));
-            }
-        });
-    }
-
-    /// `k` was read as some type: a reader of another type that missed it was a probe, not a wrong input.
-    fn read(k: &str) {
-        WRONG.with(|w| {
-            if let Some(f) = w.borrow_mut().last_mut() {
-                f.retain(|x| x.0 != k);
-            }
-        });
-    }
-
-    /// The value of `k` for a typed reader: `None` when it is absent or null; when it is of another type, noted for the refusal.
+    /// The value of `k` for a typed reader: `None` when it is absent or null. Of another type while a command runs, the command
+    /// stops here and is refused ([`WrongType`]); outside a command, `None`.
     fn typed<'a, T>(v: &'a Value, k: &str, want: &'static str, get: impl Fn(&'a Value) -> Option<T>) -> Option<T> {
         let x = v.get(k).filter(|x| !x.is_null())?;
-        match get(x) {
-            Some(t) => {
-                read(k);
-                Some(t)
-            }
-            None => {
-                wrong(k, want, x);
-                None
-            }
+        let t = get(x);
+        if t.is_none() && RUNNING.with(std::cell::Cell::get) > 0 {
+            std::panic::resume_unwind(Box::new(WrongType { key: k.to_string(), want, got: kind(x), object: std::ptr::from_ref(v) as usize }));
         }
+        t
     }
 
     pub fn str<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
@@ -267,7 +277,7 @@ pub mod p {
         str(v, k).ok_or_else(|| CmdError::Params(format!("`{k}` (string) is required")))
     }
     pub fn f32(v: &Value, k: &str) -> Option<f32> {
-        typed(v, k, "a number", |x| x.as_f64().map(|x| x as f32).filter(|x| x.is_finite()))
+        typed(v, k, "a number (within ±3.4 × 10^38)", |x| x.as_f64().map(|x| x as f32).filter(|x| x.is_finite()))
     }
     pub fn req_f32(v: &Value, k: &str) -> Result<f32, CmdError> {
         f32(v, k).ok_or_else(|| CmdError::Params(format!("`{k}` (number) is required")))

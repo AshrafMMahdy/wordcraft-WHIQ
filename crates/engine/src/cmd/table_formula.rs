@@ -13,10 +13,8 @@ use wordcraft_doc::{Cell, Table};
 
 use crate::CmdError;
 
-/// The longest formula accepted, in bytes.
+/// The longest formula accepted, in bytes: longer is refused in words. WHIQ (item 67): a number of our own, put to the owner.
 pub const MAX_FORMULA: usize = 512;
-/// The longest numeric picture (`\#` switch) used, in characters.
-const MAX_PICTURE: usize = 64;
 /// The deepest nesting of parentheses, function calls, unary signs and `^` chains.
 const MAX_DEPTH: usize = 32;
 /// The most cells one evaluation reads; past it the formula is too complex to work out, so a
@@ -116,7 +114,8 @@ fn picture_of(switch: &str) -> Option<String> {
         Some(quoted) => quoted.split('"').next().unwrap_or_default(),
         None => rest.split_whitespace().next().unwrap_or_default(),
     };
-    let picture: String = picture.chars().take(MAX_PICTURE).collect();
+    // WHIQ (item 67): whole (it was cut at 64 characters without a word)
+    let picture: String = picture.to_string();
     (!picture.is_empty()).then_some(picture)
 }
 
@@ -143,7 +142,7 @@ pub fn format_picture(value: f64, picture: &str) -> String {
         Some((int_pic, frac_pic)) => (int_pic, Some(frac_pic)),
         None => (core, None),
     };
-    let min_int = int_pic.matches('0').count().min(MAX_PICTURE);
+    let min_int = int_pic.matches('0').count();
     // AGREED LIMIT (owner, 2026-11-28): 15 decimals a numeric picture shows, ROUND to ±15 digits — why: item 26 rule 6 — necessary
     // because a number holds about 15 significant digits (Word's fields the same).
     let max_frac = frac_pic.map_or(0, |f| f.matches(['0', '#']).count()).min(15);

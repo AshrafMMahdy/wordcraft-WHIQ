@@ -136,6 +136,7 @@ fn draw_table(s: &mut Session, v: &Value, l: &DocLayout, page: usize, start: (f3
     let tw = super::page::sect(s).text_width().max(18.0);
     let w = r.w.clamp(18.0, tw);
     let mut t = Table::new(1, 1, w);
+    t.props.style = super::table_style::grid_style(s);
     t.props.width = Some(w);
     let body_x = l.pages.get(page).map_or(0.0, |pg| pg.body.x);
     let indent = r.x - body_x;

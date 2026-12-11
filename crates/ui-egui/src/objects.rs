@@ -475,7 +475,16 @@ fn drop(app: &mut WordApp, d: &ObjectDrag) {
     if !d.drag.moved {
         return;
     }
-    let r = d.drag.rect;
+    let mut r = d.drag.rect;
+    // A dragged object keeps a corner on the page it is dropped on, so it can be grabbed again (pointer geometry: `arrange.bounds`
+    // itself places an object where it is asked, as Word does).
+    if matches!(d.drag.grab, Grab::Move)
+        && let Some(pg) = app.session.layout().pages.get(d.drag.to_page)
+    {
+        const KEEP: f32 = 12.0;
+        r.x = r.x.max(KEEP - r.w).min(pg.w - KEEP);
+        r.y = r.y.max(KEEP - r.h).min(pg.h - KEEP);
+    }
     let params = match d.drag.grab {
         Grab::Rotate => {
             let _ = app.run("arrange.rotation", json!({"degrees": d.drag.deg}));

@@ -1471,22 +1471,56 @@ fn layout(app: &mut WordApp, ui: &mut Ui) {
             let mut l = rp.indent_left / k;
             let mut b = rp.space_before;
             ui.label(egui::RichText::new(tl!("Left:")).small());
-            if ui.add_sized(FIELD, egui::DragValue::new(&mut l).speed(3.6 / k).range(-792.0 / k..=1584.0 / k).measure(u).max_decimals(2)).changed() {
+            if ui
+                .add_sized(
+                    FIELD,
+                    egui::DragValue::new(&mut l)
+                        .speed(3.6 / k)
+                        .range(-792.0 / k..=1584.0 / k)
+                        .clamp_existing_to_range(false)
+                        .measure(u)
+                        .max_decimals(2),
+                )
+                .changed()
+            {
                 let _ = app.run("para.indents", json!({"left": l * k}));
             }
             spaced(ui, egui::RichText::new(tl!("Before:")).small());
-            if ui.add_sized(FIELD, egui::DragValue::new(&mut b).speed(1.0).range(0.0..=1584.0).suffix(format!(" {}", tl!("pt")))).changed() {
+            if ui
+                .add_sized(
+                    FIELD,
+                    egui::DragValue::new(&mut b).speed(1.0).range(0.0..=1584.0).clamp_existing_to_range(false).suffix(format!(" {}", tl!("pt"))),
+                )
+                .changed()
+            {
                 let _ = app.run("para.spacing", json!({"before": b}));
             }
             ui.end_row();
             let mut r = rp.indent_right / k;
             let mut a = rp.space_after;
             ui.label(egui::RichText::new(tl!("Right:")).small());
-            if ui.add_sized(FIELD, egui::DragValue::new(&mut r).speed(3.6 / k).range(-792.0 / k..=1584.0 / k).measure(u).max_decimals(2)).changed() {
+            if ui
+                .add_sized(
+                    FIELD,
+                    egui::DragValue::new(&mut r)
+                        .speed(3.6 / k)
+                        .range(-792.0 / k..=1584.0 / k)
+                        .clamp_existing_to_range(false)
+                        .measure(u)
+                        .max_decimals(2),
+                )
+                .changed()
+            {
                 let _ = app.run("para.indents", json!({"right": r * k}));
             }
             spaced(ui, egui::RichText::new(tl!("After:")).small());
-            if ui.add_sized(FIELD, egui::DragValue::new(&mut a).speed(1.0).range(0.0..=1584.0).suffix(format!(" {}", tl!("pt")))).changed() {
+            if ui
+                .add_sized(
+                    FIELD,
+                    egui::DragValue::new(&mut a).speed(1.0).range(0.0..=1584.0).clamp_existing_to_range(false).suffix(format!(" {}", tl!("pt"))),
+                )
+                .changed()
+            {
                 let _ = app.run("para.spacing", json!({"after": a}));
             }
             ui.end_row();
@@ -1556,7 +1590,7 @@ fn rotation_field(ui: &mut Ui, app: &mut WordApp) {
     let deg0 = wordcraft_engine::cmd::objects::selected(&app.session).and_then(|(_, o)| o.frame().map(|(_, _, f)| f.spin().deg)).unwrap_or(0.0);
     ui.label(egui::RichText::new(tl!("Rotation:")).small());
     let mut deg = deg0;
-    let r = ui.add(egui::DragValue::new(&mut deg).speed(1.0).range(-360.0..=360.0).max_decimals(1).suffix("°"));
+    let r = ui.add(egui::DragValue::new(&mut deg).speed(1.0).range(-360.0..=360.0).clamp_existing_to_range(false).max_decimals(1).suffix("°"));
     if r.changed() {
         if r.dragged() && !r.drag_started() {
             app.session.join_next_undo();
@@ -2110,7 +2144,13 @@ fn chart_design(app: &mut WordApp, ui: &mut Ui) {
                 crate::widgets::row(ui, |ui| {
                     ui.label(egui::RichText::new(tl!(label)).small());
                     let mut v = v0;
-                    let r = ui.add(egui::DragValue::new(&mut v).speed(1.0).range(36.0..=2000.0).suffix(" pt"));
+                    let r = ui.add(
+                        egui::DragValue::new(&mut v)
+                            .speed(1.0)
+                            .range(0.0..=wordcraft_engine::cmd::word_limits::MEASURE)
+                            .clamp_existing_to_range(false)
+                            .suffix(" pt"),
+                    );
                     if r.changed() {
                         if r.dragged() && !r.drag_started() {
                             app.session.join_next_undo();
@@ -2198,7 +2238,13 @@ fn shape_format(app: &mut WordApp, ui: &mut Ui) {
                 for (label, key, v0) in [("W:", "width", w0), ("H:", "height", h0)] {
                     ui.label(egui::RichText::new(tl!(label)).small());
                     let mut v = v0;
-                    let r = ui.add(egui::DragValue::new(&mut v).speed(1.0).range(4.0..=2000.0).suffix(" pt"));
+                    let r = ui.add(
+                        egui::DragValue::new(&mut v)
+                            .speed(1.0)
+                            .range(0.0..=wordcraft_engine::cmd::word_limits::MEASURE)
+                            .clamp_existing_to_range(false)
+                            .suffix(" pt"),
+                    );
                     if r.changed() {
                         if r.dragged() && !r.drag_started() {
                             app.session.join_next_undo();
@@ -2323,7 +2369,7 @@ fn picture_format(app: &mut WordApp, ui: &mut Ui) {
             };
             let key = egui::Id::new(("picture_transparency", media, off));
             let mut v = ui.data(|d| d.get_temp::<f64>(key)).unwrap_or(0.0);
-            let r = ui.add(egui::DragValue::new(&mut v).speed(1.0).range(0.0..=100.0).suffix("%"));
+            let r = ui.add(egui::DragValue::new(&mut v).speed(1.0).range(0.0..=100.0).clamp_existing_to_range(false).suffix("%"));
             if r.changed() {
                 ui.data_mut(|d| d.insert_temp(key, v));
                 if r.dragged() && !r.drag_started() {
@@ -2375,7 +2421,13 @@ fn picture_format(app: &mut WordApp, ui: &mut Ui) {
             crate::widgets::row(ui, |ui| {
                 ui.label(egui::RichText::new(tl!("W:")).small());
                 let mut w = w0;
-                let r = ui.add(egui::DragValue::new(&mut w).speed(1.0).range(4.0..=2000.0).suffix(format!(" {}", tl!("pt"))));
+                let r = ui.add(
+                    egui::DragValue::new(&mut w)
+                        .speed(1.0)
+                        .range(wordcraft_engine::cmd::word_limits::PICTURE_MIN..=wordcraft_engine::cmd::word_limits::MEASURE)
+                        .clamp_existing_to_range(false)
+                        .suffix(format!(" {}", tl!("pt"))),
+                );
                 if r.changed() {
                     if r.dragged() && !r.drag_started() {
                         app.session.join_next_undo();
@@ -2384,7 +2436,13 @@ fn picture_format(app: &mut WordApp, ui: &mut Ui) {
                 }
                 ui.label(egui::RichText::new(tl!("H:")).small());
                 let mut h = h0;
-                let r = ui.add(egui::DragValue::new(&mut h).speed(1.0).range(4.0..=2000.0).suffix(format!(" {}", tl!("pt"))));
+                let r = ui.add(
+                    egui::DragValue::new(&mut h)
+                        .speed(1.0)
+                        .range(wordcraft_engine::cmd::word_limits::PICTURE_MIN..=wordcraft_engine::cmd::word_limits::MEASURE)
+                        .clamp_existing_to_range(false)
+                        .suffix(format!(" {}", tl!("pt"))),
+                );
                 if r.changed() {
                     if r.dragged() && !r.drag_started() {
                         app.session.join_next_undo();
@@ -2400,13 +2458,14 @@ fn picture_format(app: &mut WordApp, ui: &mut Ui) {
                 for (i, side) in ["L", "T", "R", "B"].iter().enumerate() {
                     ui.label(egui::RichText::new(tl!(side)).small());
                     let mut v = crop0[i] * 100.0;
-                    let r = ui.add(egui::DragValue::new(&mut v).speed(0.5).range(0.0..=45.0).suffix("%"));
+                    // Below 0 is Word's crop outward; a crop that would leave nothing is refused by `picture.crop` in words
+                    let r = ui.add(egui::DragValue::new(&mut v).speed(0.5).range(f32::MIN..=99.0).clamp_existing_to_range(false).suffix("%"));
                     if r.changed() {
                         if r.dragged() && !r.drag_started() {
                             app.session.join_next_undo();
                         }
                         let mut c = crop0;
-                        c[i] = (v / 100.0).clamp(0.0, 0.45);
+                        c[i] = v / 100.0;
                         let _ = app.run("picture.crop", json!({"left": c[0], "top": c[1], "right": c[2], "bottom": c[3]}));
                     }
                 }
@@ -2582,7 +2641,10 @@ fn cell_size_boxes(ui: &mut Ui, app: &mut WordApp) {
         crate::widgets::row(ui, |ui| {
             ui.add_sized(vec2(48.0, 18.0), egui::Label::new(egui::RichText::new(tl!(label)).small()));
             let mut v = pt / k;
-            let r = ui.add_sized(vec2(72.0, 18.0), egui::DragValue::new(&mut v).speed(0.01).range(0.02..=22.0).measure(unit).max_decimals(2));
+            let r = ui.add_sized(
+                vec2(72.0, 18.0),
+                egui::DragValue::new(&mut v).speed(0.01).range(0.02..=22.0).clamp_existing_to_range(false).measure(unit).max_decimals(2),
+            );
             if r.changed() {
                 out = Some((v * k, r.dragged() && !r.drag_started()));
             }

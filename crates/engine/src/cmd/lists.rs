@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 use wordcraft_doc::StoryRef;
 use wordcraft_doc::numbering::{Level, LevelSuffix, ListKind, levels_for};
 use wordcraft_doc::props::{Align, NumRef, Rgb, TextColor};
-use wordcraft_doc::section::NumFormat;
 
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
@@ -65,8 +64,8 @@ pub fn level_json(l: &Level) -> Value {
 pub fn level_from(mut l: Level, i: usize, v: &Value) -> Result<Level, CmdError> {
     let m = super::word_limits::MEASURE;
     let pt = |k: &str| p::f32_in(v, k, -m, m, " pt");
-    if let Some(f) = p::str(v, "format") {
-        l.format = NumFormat::from_ooxml(f);
+    if let Some(f) = super::word_limits::num_format(v, "format")? {
+        l.format = f;
     }
     if let Some(t) = p::str(v, "text") {
         l.text = t.to_string();

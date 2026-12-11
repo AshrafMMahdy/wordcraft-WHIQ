@@ -12,7 +12,13 @@ use serde_json::{Value, json};
 use wordcraft_doc::graphic::{Graphic, GraphicKind};
 use wordcraft_doc::para::{Float, InlineObject};
 use wordcraft_doc::props::Rgb;
-use wordcraft_doc::smart_art::{MAX_ITEMS, MAX_LEVEL, SmartArtColors, SmartArtItem, SmartArtLayout, SmartArtSpec, clean_text};
+use wordcraft_doc::smart_art::{MAX_ITEMS, MAX_LEVEL, SmartArtColors, SmartArtItem, SmartArtLayout, SmartArtSpec};
+
+/// The caller's text with control characters as spaces, ends trimmed — whole: WHIQ (item 67), an item over the graphic's limit is
+/// refused in words by `edit` (it was cut at 255 characters without a word).
+fn clean_text(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string()
+}
 
 use super::delete_selection;
 use super::objects::selected;
@@ -59,7 +65,11 @@ pub fn specs() -> Vec<CommandSpec> {
                     g.items.push(SmartArtItem::new(text.clone(), 0));
                     return Ok(());
                 };
-                let at = after.unwrap_or(last).min(last);
+                // WHIQ (item 67): an item that is not there is refused in words (it was read as the last one)
+                if let Some(a) = after.filter(|a| *a > last) {
+                    return Err(CmdError::Params(format!("`after` is an item index from 0 to {last}; it was sent as {a}, so nothing was done")));
+                }
+                let at = after.unwrap_or(last);
                 let level = g.items.get(at).map_or(0, |it| it.level);
                 if below {
                     // Under the item: its first sub-item.

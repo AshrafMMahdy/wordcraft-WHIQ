@@ -19,8 +19,6 @@ use crate::WordApp;
 use crate::frame::{self, Handle};
 use crate::theme::Tokens;
 
-/// The most of the source one side can crop away (as `picture.crop` clamps).
-const MAX_SIDE: f32 = 0.45;
 /// Pointer travel that turns a press on a handle into a drag (screen points).
 const DRAG_START: f32 = 3.0;
 /// Crop handles: arm length of a corner's L, length of an edge bar, thickness (screen points).
@@ -41,21 +39,23 @@ pub struct Cropped {
     pub dy: f32,
 }
 
-/// The display sizes `picture.crop` accepts (points).
-const MIN_SIZE: f32 = 1.0;
-const MAX_SIZE: f32 = 4000.0;
+/// The display sizes `picture.crop` accepts (points): Word's.
+const MIN_SIZE: f32 = wordcraft_engine::cmd::word_limits::PICTURE_MIN;
+const MAX_SIZE: f32 = wordcraft_engine::cmd::word_limits::MEASURE;
 
 /// One axis of [`cropped`]: a `len` long side cropped `lo` / `hi`, its handle end `grab`
 /// (-1 low, 1 high, 0 none) dragged by `d` points. Returns the new crops, length and how far the
 /// low edge moved. The length stays within [`MIN_SIZE`]–[`MAX_SIZE`] at the same scale (the crop
 /// stops there), unless it was already outside it.
 fn axis(len: f32, lo: f32, hi: f32, grab: i8, d: f32) -> (f32, f32, f32, f32) {
-    // The source's full length at this scale; the visible part is 1-lo-hi of it.
-    let full = len / (1.0 - lo - hi).max(0.1);
-    // How far the grabbed side's crop may go: at most MAX_SIDE, and the length within its range.
+    // The source's full length at this scale; the frame is 1-lo-hi of it (a file's crop that leaves no frame: taken as uncropped).
+    let vis = 1.0 - lo - hi;
+    let full = if vis > 0.0 { len / vis } else { len };
+    // How far the grabbed side's crop may go: inward while some of the picture shows, outward (Word's crop outward, space
+    // around the picture) while the frame stays within Word's size.
     let range = |cur: f32, other: f32| {
-        let most = (1.0 - other - MIN_SIZE / full).min(MAX_SIDE).max(cur);
-        let least = (1.0 - other - MAX_SIZE / full).max(0.0).min(cur);
+        let most = (1.0 - other.max(0.0) - MIN_SIZE / full).max(cur);
+        let least = (1.0 - other - MAX_SIZE / full).min(cur);
         (least, most)
     };
     let (mut lo2, mut hi2) = (lo, hi);
@@ -76,7 +76,7 @@ fn axis(len: f32, lo: f32, hi: f32, grab: i8, d: f32) -> (f32, f32, f32, f32) {
 /// Drag crop handle `handle` of a `w`×`h` point picture cropped `crop` by (`dx`, `dy`) points: the
 /// grabbed sides are trimmed (inward) or restored (outward) at the picture's current scale.
 /// Hostile numbers (non-finite, non-positive sizes) leave it as it was; sizes are taken within
-/// 1–4000 pt, as `picture.crop` takes them.
+/// 0.75–1584 pt (Word's), as `picture.crop` takes them.
 pub fn cropped(w: f32, h: f32, crop: [f32; 4], handle: Handle, dx: f32, dy: f32) -> Cropped {
     cropped_on_screen(w, h, crop, false, false, handle, dx, dy)
 }
@@ -87,7 +87,7 @@ pub fn cropped(w: f32, h: f32, crop: [f32; 4], handle: Handle, dx: f32, dy: f32)
 #[allow(clippy::too_many_arguments)]
 pub fn cropped_on_screen(w: f32, h: f32, crop: [f32; 4], flip_h: bool, flip_v: bool, handle: Handle, dx: f32, dy: f32) -> Cropped {
     let fin = |x: f32| if x.is_finite() { x } else { 0.0 };
-    let crop = crop.map(|c| fin(c).clamp(0.0, MAX_SIDE));
+    let crop = crop.map(fin);
     let (w, h) = (fin(w), fin(h));
     let (dx, dy) = (fin(dx), fin(dy));
     if w <= 0.0 || h <= 0.0 || (dx == 0.0 && dy == 0.0) {
@@ -411,14 +411,20 @@ mod tests {
 
     #[test]
     fn crops_are_clamped_and_never_go_past_the_source() {
-        // At most 0.45 a side.
+        // Inward until the picture is Word's smallest (0.75 pt).
         let r = cropped(200.0, 100.0, [0.0; 4], H(-1, 0), 1000.0, 0.0);
-        assert!((r.crop[0] - 0.45).abs() < 1e-4 && (r.w - 110.0).abs() < 1e-3 && (r.dx - 90.0).abs() < 1e-3, "{r:?}");
-        // Out past the original edge: back to uncropped, no further.
+        assert!((r.crop[0] - 0.99625).abs() < 1e-4 && (r.w - 0.75).abs() < 1e-3 && (r.dx - 199.25).abs() < 1e-3, "{r:?}");
+        // Out past the original edge: cropped outward, as Word (space around the picture).
         let r = cropped(160.0, 100.0, [0.0, 0.0, 0.2, 0.0], H(1, 0), 100.0, 0.0);
-        assert!(close(r, Cropped { crop: [0.0; 4], w: 200.0, h: 100.0, dx: 0.0, dy: 0.0 }), "{r:?}");
+        assert!(close(r, Cropped { crop: [0.0, 0.0, -0.3, 0.0], w: 260.0, h: 100.0, dx: 0.0, dy: 0.0 }), "{r:?}");
         let r = cropped(200.0, 90.0, [0.0, 0.1, 0.0, 0.0], H(0, -1), 0.0, -500.0);
-        assert!(close(r, Cropped { crop: [0.0; 4], w: 200.0, h: 100.0, dx: 0.0, dy: -10.0 }), "{r:?}");
+        assert!(close(r, Cropped { crop: [0.0, -4.9, 0.0, 0.0], w: 200.0, h: 590.0, dx: 0.0, dy: -500.0 }), "{r:?}");
+        // ... up to Word's largest frame (1584 pt).
+        let r = cropped(200.0, 100.0, [0.0; 4], H(1, 0), 5000.0, 0.0);
+        assert!((r.w - 1584.0).abs() < 1e-2, "{r:?}");
+        // An outward crop on another side is kept by a drag.
+        let r = cropped(240.0, 100.0, [-0.2, 0.0, 0.0, 0.0], H(1, 0), -20.0, 0.0);
+        assert!((r.crop[0] + 0.2).abs() < 1e-6 && (r.crop[2] - 0.1).abs() < 1e-4, "{r:?}");
     }
 
     #[test]
@@ -440,24 +446,24 @@ mod tests {
         assert_eq!(cropped(0.0, 100.0, [0.0; 4], H(-1, 0), 10.0, 0.0), same(0.0, 100.0, [0.0; 4]));
         assert_eq!(cropped(-5.0, 100.0, [0.0; 4], H(1, 1), 10.0, 10.0), same(-5.0, 100.0, [0.0; 4]));
         assert_eq!(cropped(200.0, f32::NAN, [0.0; 4], H(0, 1), 0.0, 10.0), same(200.0, 0.0, [0.0; 4]));
-        // A junk crop reads as uncropped / at most 0.45 a side; a zero drag leaves that be.
+        // A non-finite crop reads as uncropped (a negative side is Word's crop outward, kept); a zero drag leaves it be.
         let r = cropped(200.0, 100.0, [f32::NAN, -1.0, 0.7, 0.0], H(-1, -1), 0.0, 0.0);
-        assert_eq!(r, same(200.0, 100.0, [0.0, 0.0, 0.45, 0.0]));
+        assert_eq!(r, same(200.0, 100.0, [0.0, -1.0, 0.7, 0.0]));
     }
 
-    /// Sizes stay within what `picture.crop` accepts (1–4000 pt) at the same scale, so the
+    /// Sizes stay within what `picture.crop` accepts (0.75–1584 pt, Word's) at the same scale, so the
     /// preview is finite and the drop doesn't drift.
     #[test]
-    fn sizes_stay_within_1_to_4000_points() {
-        // A 1.5 pt wide picture can lose only a third of itself before it'd be under 1 pt.
+    fn sizes_stay_within_words_range() {
+        // A 1.5 pt wide picture can lose only half of itself before it'd be under 0.75 pt.
         let r = cropped(1.5, 100.0, [0.0; 4], H(-1, 0), 100.0, 0.0);
-        assert!((r.w - 1.0).abs() < 1e-3 && (r.crop[0] - 1.0 / 3.0).abs() < 1e-3, "{r:?}");
-        // Restoring a heavily cropped 4000 pt picture stops at 4000 pt.
-        let r = cropped(4000.0, 100.0, [0.45, 0.0, 0.45, 0.0], H(1, 0), 1.0e7, 0.0);
-        assert!(r.w <= 4000.0 + 1e-2 && r.w > 3999.0 && r.crop[2] > 0.0, "{r:?}");
+        assert!((r.w - 0.75).abs() < 1e-3 && (r.crop[0] - 0.5).abs() < 1e-3, "{r:?}");
+        // Restoring a heavily cropped 1584 pt picture stops at 1584 pt.
+        let r = cropped(1584.0, 100.0, [0.45, 0.0, 0.45, 0.0], H(1, 0), 1.0e7, 0.0);
+        assert!(r.w <= 1584.0 + 1e-2 && r.w > 1583.0 && r.crop[2] > 0.0, "{r:?}");
         // Huge sizes from a file: clamped first, all finite.
         let r = cropped(f32::MAX, f32::MAX, [0.45; 4], H(1, 1), 1.0e30, 1.0e30);
-        assert!([r.w, r.h, r.dx, r.dy].iter().chain(&r.crop).all(|x| x.is_finite()) && r.w <= 4000.01 && r.h <= 4000.01, "{r:?}");
+        assert!([r.w, r.h, r.dx, r.dy].iter().chain(&r.crop).all(|x| x.is_finite()) && r.w <= 1584.01 && r.h <= 1584.01, "{r:?}");
     }
 
     /// Flipped, the handle on the screen's left is on the source's right: dragging it trims the

@@ -1415,9 +1415,9 @@ fn labels(s: &mut Session, v: &Value) -> CmdResult {
                 made += 1;
             }
             cell.props.valign = Some(wordcraft_doc::props::VAlign::Center);
+            // WHIQ (item 67): every line (they were cut at 20 without a word; a label's text runs on past its height, as in Word)
             cell.blocks = content
                 .split('\n')
-                .take(20)
                 .map(|l| {
                     let mut p = Paragraph::with_text(l, CharProps::default()).styled("NoSpacing");
                     p.props.align = Some(Align::Left);

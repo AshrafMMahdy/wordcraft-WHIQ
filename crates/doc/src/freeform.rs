@@ -3,11 +3,12 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Most points one path keeps (hostile files and commands): a long pen stroke has a few hundred.
+// AGREED LIMIT (owner, 2026-11-28): 5000 points a path, 256 paths a freeform — what one ink stroke or freeform keeps (a long pen
+// stroke has a few hundred; draw.stroke refuses more in words, a file's longer path is cut on reading) — why: item 26 rule 5 —
+// necessary because a hostile file's path would otherwise be drawn point by point without bound.
 pub const MAX_POINTS: usize = 5_000;
-/// Most paths one freeform keeps.
 pub const MAX_PATHS: usize = 256;
-/// Most ink strokes on one page: drawing more is refused.
+/// Most ink strokes on one page: drawing more is refused in words. WHIQ (item 67): a number of our own, put to the owner.
 pub const MAX_INK_PER_PAGE: usize = 2_000;
 /// Largest coordinate kept, in the path's own coordinate space.
 const MAX_COORD: f32 = 1.0e6;

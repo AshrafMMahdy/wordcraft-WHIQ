@@ -22,10 +22,10 @@ pub fn specs() -> Vec<CommandSpec> {
             with_sect(s, |x| x.set_landscape(land))
         })
         .params(r#"{"value": "portrait|landscape"}"#),
-        CommandSpec::new("layout.size", "Size", "Layout › Page Setup", size).params(r#"{"name"?: "Letter|Legal|A4|…", "width"?: pt, "height"?: pt} (each side clamped to 7.2–1584 pt, 0.1–22 in; the section keeps its orientation)"#),
+        CommandSpec::new("layout.size", "Size", "Layout › Page Setup", size).params(r#"{"name"?: "Letter|Legal|A4|…", "width"?: pt, "height"?: pt} (each side 7.2–1584 pt, 0.1–22 in, Word's range; the section keeps its orientation)"#),
         CommandSpec::new("layout.columns", "Columns", "Layout › Page Setup", columns)
             .params(
-                r#"{"count": 1-12, "space"?: pt, "separator"?: bool, "preset"?: "left|right", "widths"?: [[width pt, space after pt], …] (unequal columns; sets the count), "apply"?: "section|document|forward"}"#,
+                r#"{"count": n (as many as fit the text width at 0.5 in each), "space"?: pt, "separator"?: bool, "preset"?: "left|right", "widths"?: [[width pt, space after pt], …] (unequal columns; sets the count), "apply"?: "section|document|forward"}"#,
             ),
         CommandSpec::new("layout.break", "Breaks", "Layout › Page Setup", breaks)
             .params(r#"{"kind": "page|column|textWrapping|nextPage|continuous|evenPage|oddPage"}"#),
@@ -46,7 +46,7 @@ pub fn specs() -> Vec<CommandSpec> {
             s.ui_requests.push(json!({"open": "pageSetup"}));
             Ok(serde_json::to_value(sect(s)).unwrap_or(Value::Null))
         })
-        .params(r#"{"section"?: SectionProps} (replaces the whole section, headers and footers included; checked like Size, Margins, Columns, Line Numbers, Footnotes and Page Borders: non-finite numbers and margins that leave no room for text are refused; page sides 7.2–1584 pt, 1–12 columns with 0–300 pt gaps, header/footer/gutter 0–1584 pt, page border width 0.25–6 pt and distance 0–31 pt, note start 1–32767, line numbers start 1–32767, countBy 1–100, distance 0–1584 pt are clamped)"#),
+        .params(r#"{"section"?: SectionProps} (replaces the whole section, headers and footers included; checked like Size, Margins, Columns, Line Numbers, Footnotes and Page Borders, Word's ranges, each value outside refused in words: page sides 7.2–1584 pt, margins 0–1584 pt (a negative top or bottom one is an exact margin), header/footer/gutter 0–1584 pt, as many columns as fit at 0.5 in with 0–1584 pt gaps, page border width 0.25–6 pt and distance 0–31 pt, note start 1–16383, line numbers start 1–32767, countBy 1–100, distance 0–1584 pt; margins that leave no room for text are refused too)"#),
         CommandSpec::new("layout.verticalAlign", "Vertical Alignment", "Layout › Page Setup › Layout", |s, v| {
             let va = wordcraft_doc::section::PageVAlign::parse(p::str(v, "value").unwrap_or_default());
             with_sect(s, |x| x.valign = va)
@@ -71,8 +71,10 @@ pub fn specs() -> Vec<CommandSpec> {
         })
             .params(r#"{"value"?: bool}"#),
         CommandSpec::new("layout.pageNumberFormat", "Format Page Numbers", "Insert › Header & Footer › Page Number", |s, v| {
-            let fmt = p::str(v, "format").map(wordcraft_doc::section::NumFormat::from_ooxml);
-            let start = p::u64(v, "start").map(|x| x.min(100_000) as u32);
+            // WHIQ (item 67): an unknown format is refused in words (it was read as decimal), and the start is any whole number
+            // the file holds (it was cut at 100,000 without a word)
+            let fmt = super::word_limits::num_format(v, "format")?;
+            let start = p::u64_in(v, "start", 0, u64::from(u32::MAX))?.map(|x| x as u32);
             with_sect(s, |x| {
                 if let Some(f) = fmt {
                     x.page_num_format = f;
@@ -243,8 +245,16 @@ fn selected_section_ends(s: &Session) -> Vec<usize> {
 
 /// Apply to the section(s) of the selection.
 pub(crate) fn with_sect(s: &mut Session, f: impl Fn(&mut SectionProps)) -> CmdResult {
+    try_with_sect(s, |x| {
+        f(x);
+        Ok(())
+    })
+}
+
+/// [`with_sect`] with a change that can be refused for a section (the command is then undone, every section as it was).
+pub(crate) fn try_with_sect(s: &mut Session, f: impl Fn(&mut SectionProps) -> Result<(), CmdError>) -> CmdResult {
     for block in selected_section_ends(s) {
-        f(s.doc.section_mut(block));
+        f(s.doc.section_mut(block))?;
     }
     Ok(serde_json::to_value(sect(s)).unwrap_or(Value::Null))
 }
@@ -316,6 +326,7 @@ fn document_grid(s: &mut Session, v: &Value) -> CmdResult {
     // Lines per page and characters per line have no fixed range in Word: the pitch they give must be one the grid takes.
     let lines = p::u64_in(v, "linesPerPage", 1, u64::MAX)?.map(|n| n as f32);
     let chars = p::u64_in(v, "charsPerLine", 1, u64::MAX)?.map(|n| n as f32);
+    // (each refused below when the pitch it gives is outside the grid's range)
     let line_pitch = p::f32_in(v, "linePitch", MIN_GRID_PITCH, MAX_GRID_PITCH, " pt")?;
     let char_space = match v.get("charSpace").filter(|x| !x.is_null()) {
         None => None,
@@ -332,38 +343,48 @@ fn document_grid(s: &mut Session, v: &Value) -> CmdResult {
             Some(n as i32)
         }
     };
-    let text_h = sect(s).text_height();
-    if let Some(n) = lines
-        && !(MIN_GRID_PITCH..=MAX_GRID_PITCH).contains(&(text_h / n))
-    {
-        return Err(CmdError::Params(format!(
-            "{n} lines a page make lines {:.2} pt apart; the grid takes {MIN_GRID_PITCH} to {MAX_GRID_PITCH} pt (at most {} lines on this page)",
-            text_h / n,
-            (text_h / MIN_GRID_PITCH).floor()
-        )));
-    }
     let size = grid_font_size(s);
     if kind.is_none() && lines.is_none() && chars.is_none() && line_pitch.is_none() && char_space.is_none() {
         return Ok(grid_result(&sect(s), size));
     }
-    with_sect(s, |x| {
+    // Each section changed: the pitch its lines or characters a page give must be one the grid takes.
+    try_with_sect(s, |x| {
         let mut g = x.doc_grid.unwrap_or_default();
         if let Some(k) = kind {
             g.kind = k;
         }
         if let Some(n) = lines {
-            g.line_pitch = x.text_height() / n;
+            let (h, pitch) = (x.text_height(), x.text_height() / n);
+            if !(MIN_GRID_PITCH..=MAX_GRID_PITCH).contains(&pitch) {
+                return Err(CmdError::Params(format!(
+                    "{n} lines a page make lines {pitch:.2} pt apart; the grid takes {MIN_GRID_PITCH} to {MAX_GRID_PITCH} pt (at most {} lines on a page of this section), so nothing was done",
+                    (h / MIN_GRID_PITCH).floor()
+                )));
+            }
+            g.line_pitch = pitch;
         }
         if let Some(pt) = line_pitch {
             g.line_pitch = pt;
         }
         if let Some(n) = chars {
-            g.char_space = DocGrid::char_space_for(x.text_width() / n, size);
+            let (w, pitch) = (x.text_width(), x.text_width() / n);
+            let space = ((pitch - size) * 4096.0).round();
+            let (lo, hi) = (super::word_limits::CHAR_SPACE_MIN as f32, super::word_limits::CHAR_SPACE_MAX as f32);
+            if !(MIN_GRID_PITCH..=MAX_GRID_PITCH).contains(&pitch) || !(lo..=hi).contains(&space) {
+                return Err(CmdError::Params(format!(
+                    "{n} characters a line make characters {pitch:.2} pt apart; the grid takes {:.2} to {:.2} pt over a {size} pt font (at most {} characters on a line of this section), so nothing was done",
+                    (size + lo / 4096.0).max(MIN_GRID_PITCH),
+                    (size + hi / 4096.0).min(MAX_GRID_PITCH),
+                    (w / (size + lo / 4096.0).max(MIN_GRID_PITCH)).floor()
+                )));
+            }
+            g.char_space = DocGrid::char_space_for(pitch, size);
         }
         if let Some(cs) = char_space {
             g.char_space = cs;
         }
         x.doc_grid = Some(g);
+        Ok(())
     })?;
     Ok(grid_result(&sect(s), size))
 }
@@ -382,6 +403,9 @@ pub const MARGIN_PRESETS: [(&str, [f32; 4]); 6] = [
 /// on, the others only with it off), so the menu can mark it.
 pub fn margins_preset_at(s: &Session) -> Option<&'static str> {
     let x = sect(s);
+    if x.top_exact || x.bottom_exact {
+        return None;
+    }
     let m = [x.margin_top, x.margin_bottom, x.margin_left, x.margin_right];
     MARGIN_PRESETS
         .iter()
@@ -452,6 +476,13 @@ fn validate_section(x: &mut SectionProps) -> Result<(), CmdError> {
         ("gutter", x.gutter),
     ] {
         margin_in_range(k, v)?;
+    }
+    // A negative top or bottom margin is Word's exact one, as in the file and in Page Setup.
+    if x.margin_top < 0.0 {
+        (x.margin_top, x.top_exact) = (-x.margin_top, true);
+    }
+    if x.margin_bottom < 0.0 {
+        (x.margin_bottom, x.bottom_exact) = (-x.margin_bottom, true);
     }
     // A page narrower than the usual text room (the smallest is 0.1") needs only margins that
     // leave the whole of it: zero margins, gutter included.
@@ -530,11 +561,15 @@ fn margins(s: &mut Session, v: &Value) -> CmdResult {
         }
     };
     let gutter = p::f32(v, "gutter");
-    // WHIQ (item 67): 0 to 22 in, refused in words outside it (a negative one was raised to 0 without a word). Word reads a
-    // negative top or bottom margin as an exact one (the header never pushes the text down); WordCraft does not lay that out yet.
+    // WHIQ (item 67): within 22 in, refused in words outside it (a negative one was raised to 0 without a word). A negative top
+    // or bottom margin is Word's exact one (the header or footer never moves the text); one not sent keeps the section's.
     for (k, x) in [("top", t), ("bottom", b), ("left", l), ("right", r), ("gutter", gutter.unwrap_or(0.0))] {
         margin_in_range(k, x)?;
     }
+    let c = sect(s);
+    let exact = |k: &str, cur: bool| if preset.is_some() { false } else { p::f32(v, k).map_or(cur, |x| x < 0.0) };
+    let (top_exact, bottom_exact) = (exact("top", c.top_exact), exact("bottom", c.bottom_exact));
+    let (t, b) = (t.abs(), b.abs());
     let cur = sect(s);
     if !margins_fit((cur.page_w, cur.page_h), (t, b, l, r), gutter.unwrap_or(cur.gutter)) {
         return Err(CmdError::Params("margins leave no room for text".into()));
@@ -547,6 +582,8 @@ fn margins(s: &mut Session, v: &Value) -> CmdResult {
     with_sect(s, |x| {
         x.margin_top = t;
         x.margin_bottom = b;
+        x.top_exact = top_exact;
+        x.bottom_exact = bottom_exact;
         x.margin_left = l;
         x.margin_right = r;
         if let Some(g) = gutter {
@@ -555,17 +592,22 @@ fn margins(s: &mut Session, v: &Value) -> CmdResult {
     })
 }
 
-/// WHIQ (item 67): a margin, gutter, header or footer distance from 0 to 22 in; outside it, refused in words.
+/// WHIQ (item 67): a margin, gutter, header or footer distance from 0 to 22 in (a top or bottom margin from −22 in: a negative one
+/// is Word's exact margin); outside it, refused in words.
 fn margin_in_range(k: &str, x: f32) -> Result<(), CmdError> {
-    if (0.0..=super::word_limits::MEASURE).contains(&x) {
+    let m = super::word_limits::MEASURE;
+    if matches!(k, "top" | "bottom" | "marginTop" | "marginBottom") {
+        if (-m..=m).contains(&x) {
+            return Ok(());
+        }
+        return Err(CmdError::Params(format!(
+            "`{k}` is from -1584 to 1584 pt (22 inches, Word's range; a negative one is an exact margin, which the header or footer never moves); it was sent as {x} pt, so nothing was done"
+        )));
+    }
+    if (0.0..=m).contains(&x) {
         return Ok(());
     }
-    let why = if x < 0.0 && matches!(k, "top" | "bottom" | "margin_top" | "margin_bottom" | "marginTop" | "marginBottom") {
-        " (a negative top or bottom margin is Word's exact margin, which WordCraft does not lay out yet)"
-    } else {
-        ""
-    };
-    Err(CmdError::Params(format!("`{k}` is from 0 to 1584 pt (22 inches, Word's range); it was sent as {x} pt{why}, so nothing was done")))
+    Err(CmdError::Params(format!("`{k}` is from 0 to 1584 pt (22 inches, Word's range); it was sent as {x} pt, so nothing was done")))
 }
 
 /// Why `layout.size` refuses a page its margins don't fit.
@@ -578,7 +620,7 @@ pub const MIN_TEXT_ROOM: f32 = 36.0;
 /// height), all in points: the rule `layout.margins` and `layout.size` both apply, and Page
 /// Setup checks before it runs either.
 pub fn margins_fit(page: (f32, f32), (t, b, l, r): (f32, f32, f32, f32), gutter: f32) -> bool {
-    l + r + gutter <= page.0 - MIN_TEXT_ROOM && t + b <= page.1 - MIN_TEXT_ROOM
+    l + r + gutter <= page.0 - MIN_TEXT_ROOM && t.abs() + b.abs() <= page.1 - MIN_TEXT_ROOM
 }
 
 /// The smallest and largest page side, points (0.1" and 22", as Word allows).
@@ -653,12 +695,29 @@ fn columns(s: &mut Session, v: &Value) -> CmdResult {
     // Equal columns keep one spacing; unequal ones remember the first gap for a later switch back.
     let space = widths.first().map(|w| w.1).unwrap_or(space);
     let cols = Columns { count: count as u32, space, separator: sep, widths };
+    // Each section the columns go to must hold them (its text width may differ from the caret's section's).
+    let set = |x: &mut SectionProps| -> Result<(), CmdError> {
+        let tw = x.text_width();
+        let used: f32 = cols.widths.iter().map(|(w, sp)| w + sp).sum::<f32>() - cols.widths.last().map_or(0.0, |w| w.1);
+        let fit = ((tw + cols.space) / (super::word_limits::COLUMN_MIN + cols.space)).floor().max(1.0) as u32;
+        if cols.widths.len() > 1 && used > tw + 0.5 {
+            return Err(CmdError::Params(format!("the columns take {used:.0} pt, wider than a section's text ({tw:.0} pt), so nothing was done")));
+        }
+        if cols.widths.len() <= 1 && cols.count > fit {
+            return Err(CmdError::Params(format!(
+                "{} columns do not fit a section whose text is {tw:.0} pt wide: it holds at most {fit} columns of at least 0.5 in with {} pt between them, so nothing was done",
+                cols.count, cols.space
+            )));
+        }
+        x.columns = cols.clone();
+        Ok(())
+    };
     match p::str(v, "apply").unwrap_or("section") {
-        "section" => with_sect(s, |x| x.columns = cols.clone()),
+        "section" => try_with_sect(s, set),
         "document" => {
             let ends: Vec<usize> = s.doc.sections().iter().map(|(e, _)| *e).collect();
             for e in ends {
-                s.doc.section_mut(e).columns = cols.clone();
+                set(s.doc.section_mut(e))?;
             }
             Ok(serde_json::to_value(sect(s)).unwrap_or(Value::Null))
         }
@@ -667,7 +726,7 @@ fn columns(s: &mut Session, v: &Value) -> CmdResult {
             let start = s.sel.ordered().0;
             s.sel = Selection::caret(start);
             breaks(s, &json!({"kind": "continuous"}))?;
-            with_sect(s, |x| x.columns = cols.clone())
+            try_with_sect(s, set)
         }
         x => Err(CmdError::Params(format!("unknown apply `{x}` (section, document or forward)"))),
     }
@@ -808,7 +867,7 @@ mod tests {
         type Edit = fn(&mut Value);
         let cases: [(&str, Edit); 14] = [
             ("pageW", |v| v["pageW"] = json!(1e5)),
-            ("marginTop", |v| v["marginTop"] = json!(-10.0)),
+            ("marginTop", |v| v["marginTop"] = json!(-2000.0)),
             ("header", |v| v["header"] = json!(-3.0)),
             ("footer", |v| v["footer"] = json!(1e6)),
             ("columns do not fit", |v| v["columns"]["count"] = json!(1000)),

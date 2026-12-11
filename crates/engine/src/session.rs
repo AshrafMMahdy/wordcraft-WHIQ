@@ -1312,15 +1312,18 @@ impl Session {
         let mutates = spec.mutates;
         crate::p::begin();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::cmd::column::dispatch(self, id, mutates, run, params)));
-        // WHIQ (item 67, rule A): a parameter sent as another type is refused in words, the command undone (it was read as absent)
-        let wrong_type = crate::p::end();
+        crate::p::end();
         let mut result = match result {
-            Ok(_) if wrong_type.is_some() => Err(wrong_type.unwrap_or_else(|| CmdError::Params(String::new()))),
             Ok(r) => r,
-            Err(p) => {
-                let msg = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
-                Err(CmdError::Failed(format!("{id} panicked: {msg}")))
-            }
+            // WHIQ (item 67, rule A): a parameter sent as another type stopped the command where it was read, before it acted
+            // (it was read as absent before): refused in words, and a command that edits is undone below
+            Err(p) => match p.downcast::<crate::p::WrongType>() {
+                Ok(w) => Err(w.refusal(params)),
+                Err(p) => {
+                    let msg = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
+                    Err(CmdError::Failed(format!("{id} panicked: {msg}")))
+                }
+            },
         };
         // Restrict Editing: outside the exceptions nothing may change.
         if result.is_ok()

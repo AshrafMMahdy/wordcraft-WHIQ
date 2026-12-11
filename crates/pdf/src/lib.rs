@@ -1495,7 +1495,8 @@ impl Exporter<'_> {
             s.set_fill(None);
             return;
         };
-        let [cl, ct, cr, cb] = crop.map(|v| if v.is_finite() { v.clamp(0.0, 0.95) } else { 0.0 });
+        // A negative side is Word's crop outward: the picture is drawn inside the frame, smaller.
+        let [cl, ct, cr, cb] = crop.map(|v| if v.is_finite() { v.min(0.95) } else { 0.0 });
         let vis_w = (1.0 - cl - cr).max(0.05);
         let vis_h = (1.0 - ct - cb).max(0.05);
         let (fw, fh) = (rect.w / vis_w, rect.h / vis_h);
