@@ -17,9 +17,18 @@ pub fn specs() -> Vec<CommandSpec> {
             let land = match p::str(v, "value") {
                 Some("landscape") => true,
                 Some("portrait") => false,
-                _ => !sect(s).landscape,
+                None => !sect(s).landscape,
+                // WHIQ (item 67): refused in words (it turned the page the other way without a word)
+                Some(x) => {
+                    return Err(CmdError::Params(format!("`value` is portrait or landscape; it was sent as \"{x}\", so nothing was done")));
+                }
             };
-            with_sect(s, |x| x.set_landscape(land))
+            let dropped = std::cell::Cell::new(false);
+            let mut out = with_sect(s, |x| dropped.set(x.set_landscape(land) || dropped.get()))?;
+            if dropped.get() {
+                out["note"] = json!("The exact top or bottom margin is now an ordinary side margin (a side margin is never exact).");
+            }
+            Ok(out)
         })
         .params(r#"{"value": "portrait|landscape"}"#),
         CommandSpec::new("layout.size", "Size", "Layout › Page Setup", size).params(r#"{"name"?: "Letter|Legal|A4|…", "width"?: pt, "height"?: pt} (each side 7.2–1584 pt, 0.1–22 in, Word's range; the section keeps its orientation)"#),
@@ -357,7 +366,7 @@ fn document_grid(s: &mut Session, v: &Value) -> CmdResult {
             let (h, pitch) = (x.text_height(), x.text_height() / n);
             if !(MIN_GRID_PITCH..=MAX_GRID_PITCH).contains(&pitch) {
                 return Err(CmdError::Params(format!(
-                    "{n} lines a page make lines {pitch:.2} pt apart; the grid takes {MIN_GRID_PITCH} to {MAX_GRID_PITCH} pt (at most {} lines on a page of this section), so nothing was done",
+                    "{n} lines a page make lines {pitch} pt apart; the grid takes {MIN_GRID_PITCH} to {MAX_GRID_PITCH} pt (at most {} lines on a page of this section), so nothing was done",
                     (h / MIN_GRID_PITCH).floor()
                 )));
             }
@@ -372,7 +381,7 @@ fn document_grid(s: &mut Session, v: &Value) -> CmdResult {
             let (lo, hi) = (super::word_limits::CHAR_SPACE_MIN as f32, super::word_limits::CHAR_SPACE_MAX as f32);
             if !(MIN_GRID_PITCH..=MAX_GRID_PITCH).contains(&pitch) || !(lo..=hi).contains(&space) {
                 return Err(CmdError::Params(format!(
-                    "{n} characters a line make characters {pitch:.2} pt apart; the grid takes {:.2} to {:.2} pt over a {size} pt font (at most {} characters on a line of this section), so nothing was done",
+                    "{n} characters a line make characters {pitch} pt apart; the grid takes {:.2} to {:.2} pt over a {size} pt font (at most {} characters on a line of this section), so nothing was done",
                     (size + lo / 4096.0).max(MIN_GRID_PITCH),
                     (size + hi / 4096.0).min(MAX_GRID_PITCH),
                     (w / (size + lo / 4096.0).max(MIN_GRID_PITCH)).floor()

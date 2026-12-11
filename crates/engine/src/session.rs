@@ -1308,17 +1308,24 @@ impl Session {
             self.pending_move = None;
         }
         let sel_before = self.sel.clone();
+        // WHIQ (item 67): what a command may change besides the document, put back when a parameter of another type stops it (a
+        // command can set options as it reads them, e.g. Find's)
+        let state_before = (self.view.clone(), self.find.clone(), self.keymap.clone(), self.ribbon.clone(), self.column.clone());
         let run = spec.run;
         let mutates = spec.mutates;
         crate::p::begin();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::cmd::column::dispatch(self, id, mutates, run, params)));
         crate::p::end();
+        let mut stopped = false;
         let mut result = match result {
             Ok(r) => r,
             // WHIQ (item 67, rule A): a parameter sent as another type stopped the command where it was read, before it acted
             // (it was read as absent before): refused in words, and a command that edits is undone below
             Err(p) => match p.downcast::<crate::p::WrongType>() {
-                Ok(w) => Err(w.refusal(params)),
+                Ok(w) => {
+                    stopped = true;
+                    Err(w.refusal(params))
+                }
                 Err(p) => {
                     let msg = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
                     Err(CmdError::Failed(format!("{id} panicked: {msg}")))
@@ -1374,6 +1381,10 @@ impl Session {
                     // The steps the command pushed out are back, so they no longer count as gone.
                     self.undo_evicted = ev;
                     self.column = c;
+                }
+                if stopped {
+                    self.sel = sel_before;
+                    (self.view, self.find, self.keymap, self.ribbon, self.column) = state_before;
                 }
                 self.status = e.to_string();
             }

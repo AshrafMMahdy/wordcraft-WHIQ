@@ -1038,10 +1038,13 @@ impl<'a> Walker<'a> {
                 f(h)
             )
         } else if cropped {
-            let c = |v: f32| if v.is_finite() { v.min(0.99) } else { 0.0 };
+            // The crop as it is; a crop that leaves no frame (a hostile file) shows the picture uncropped
+            let c = |v: f32| if v.is_finite() { v } else { 0.0 };
             let (l, t, r, b) = (c(crop[0]), c(crop[1]), c(crop[2]), c(crop[3]));
-            let fw = w / (1.0 - l - r).max(0.01);
-            let fh = h / (1.0 - t - b).max(0.01);
+            let (vw, vh) = (1.0 - l - r, 1.0 - t - b);
+            let (l, t, vw, vh) = if vw > 0.0 && vh > 0.0 { (l, t, vw, vh) } else { (0.0, 0.0, 1.0, 1.0) };
+            let fw = w / vw;
+            let fh = h / vh;
             format!(
                 "<span style=\"display:inline-block;position:relative;overflow:hidden;width:{}pt;height:{}pt;vertical-align:bottom;{box_css}\"><img src=\"{}\" alt=\"{}\" style=\"position:absolute;max-width:none;left:{}pt;top:{}pt;width:{}pt;height:{}pt\"></span>",
                 f(w),

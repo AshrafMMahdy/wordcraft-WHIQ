@@ -288,6 +288,12 @@ pub mod p {
             x.as_u64().or_else(|| x.as_f64().filter(|f| *f >= 0.0 && f.is_finite() && f.fract() == 0.0).map(|f| f as u64))
         })
     }
+    /// A whole number, negative or not.
+    pub fn i64(v: &Value, k: &str) -> Option<i64> {
+        typed(v, k, "a whole number", |x| {
+            x.as_i64().or_else(|| x.as_f64().filter(|f| f.is_finite() && f.fract() == 0.0 && f.abs() < 9.0e18).map(|f| f as i64))
+        })
+    }
     pub fn bool(v: &Value, k: &str) -> Option<bool> {
         typed(v, k, "true or false", Value::as_bool)
     }

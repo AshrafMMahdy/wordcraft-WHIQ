@@ -1476,7 +1476,7 @@ fn layout(app: &mut WordApp, ui: &mut Ui) {
                     FIELD,
                     egui::DragValue::new(&mut l)
                         .speed(3.6 / k)
-                        .range(-792.0 / k..=1584.0 / k)
+                        .range(-wordcraft_engine::cmd::word_limits::MEASURE / k..=wordcraft_engine::cmd::word_limits::MEASURE / k)
                         .clamp_existing_to_range(false)
                         .measure(u)
                         .max_decimals(2),
@@ -1504,7 +1504,7 @@ fn layout(app: &mut WordApp, ui: &mut Ui) {
                     FIELD,
                     egui::DragValue::new(&mut r)
                         .speed(3.6 / k)
-                        .range(-792.0 / k..=1584.0 / k)
+                        .range(-wordcraft_engine::cmd::word_limits::MEASURE / k..=wordcraft_engine::cmd::word_limits::MEASURE / k)
                         .clamp_existing_to_range(false)
                         .measure(u)
                         .max_decimals(2),
@@ -2459,7 +2459,13 @@ fn picture_format(app: &mut WordApp, ui: &mut Ui) {
                     ui.label(egui::RichText::new(tl!(side)).small());
                     let mut v = crop0[i] * 100.0;
                     // Below 0 is Word's crop outward; a crop that would leave nothing is refused by `picture.crop` in words
-                    let r = ui.add(egui::DragValue::new(&mut v).speed(0.5).range(f32::MIN..=99.0).clamp_existing_to_range(false).suffix("%"));
+                    let r = ui.add(
+                        egui::DragValue::new(&mut v)
+                            .speed(0.5)
+                            .range(-wordcraft_engine::cmd::word_limits::CROP_OUT_MAX * 100.0..=99.0)
+                            .clamp_existing_to_range(false)
+                            .suffix("%"),
+                    );
                     if r.changed() {
                         if r.dragged() && !r.drag_started() {
                             app.session.join_next_undo();
@@ -2643,7 +2649,12 @@ fn cell_size_boxes(ui: &mut Ui, app: &mut WordApp) {
             let mut v = pt / k;
             let r = ui.add_sized(
                 vec2(72.0, 18.0),
-                egui::DragValue::new(&mut v).speed(0.01).range(0.02..=22.0).clamp_existing_to_range(false).measure(unit).max_decimals(2),
+                egui::DragValue::new(&mut v)
+                    .speed(0.01)
+                    .range(0.0..=wordcraft_engine::cmd::word_limits::MEASURE / k)
+                    .clamp_existing_to_range(false)
+                    .measure(unit)
+                    .max_decimals(2),
             );
             if r.changed() {
                 out = Some((v * k, r.dragged() && !r.drag_started()));

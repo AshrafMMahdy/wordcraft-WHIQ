@@ -51,6 +51,11 @@ pub const COLUMN_MIN: f32 = 35.9;
 pub const CHAR_SPACE_MIN: i64 = -670_925;
 pub const CHAR_SPACE_MAX: i64 = 6_488_064;
 
+// AGREED LIMIT (owner, 2026-11-28): 21,474 — the most a picture can be cropped outward on a side, as a fraction of it: the file keeps
+// a crop as a 32-bit count of 1/100,000ths (a:srcRect, ST_Percentage) — why: item 26 rule 6 — necessary because the file format's
+// field holds no more.
+pub const CROP_OUT_MAX: f32 = 21_474.0;
+
 use serde_json::Value;
 
 use crate::{CmdError, p};
@@ -118,7 +123,26 @@ pub fn check_char(c: &wordcraft_doc::props::CharProps, at: &str) -> Result<(), C
         ("scale", c.scale, 1.0, PERCENT_MAX, " %"),
         ("kern", c.kern, 0.0, FONT_MAX, " pt"),
     ];
-    in_ranges(&checks, at)
+    in_ranges(&checks, at)?;
+    if let Some(b) = &c.border {
+        check_border(b, &format!("{at}.border"))?;
+    }
+    if let Some(te) = &c.text_effects {
+        as_kept(&format!("{at}.textEffects"), te.as_ref(), &te.sanitized())?;
+    }
+    Ok(())
+}
+
+// AGREED LIMIT (owner, 2026-11-28): 31 pt — a paragraph or character border's distance from the text (Word's Borders and Shading ▸
+// Options) — why: item 26 rule 6 — necessary (Word's own limit).
+const BORDER_SPACE_MAX: f32 = 31.0;
+
+/// A border line: Word's width (¼ to 6 pt) and distance from the text (0 to 31 pt); a line set to none is not judged.
+fn check_border(b: &wordcraft_doc::props::Border, at: &str) -> Result<(), CmdError> {
+    if !b.is_visible() {
+        return Ok(());
+    }
+    in_ranges(&[("width", Some(b.width), BORDER_MIN, BORDER_MAX, " pt"), ("space", Some(b.space), 0.0, BORDER_SPACE_MAX, " pt")], at)
 }
 
 /// WHIQ (item 67): a paragraph formatting object (`para.set`, a style's `para`): each indent, spacing and line spacing in Word's
@@ -131,8 +155,36 @@ pub fn check_para(x: &wordcraft_doc::props::ParaProps, at: &str) -> Result<(), C
         ("indentFirst", x.indent_first, -MEASURE, MEASURE, " pt"),
         ("spaceBefore", x.space_before, 0.0, MEASURE, " pt"),
         ("spaceAfter", x.space_after, 0.0, MEASURE, " pt"),
+        // in characters: what the file keeps (1/100ths of a character, written within 1584 characters)
+        ("indentLeftChars", x.indent_left_chars, -MEASURE, MEASURE, " characters"),
+        ("indentRightChars", x.indent_right_chars, -MEASURE, MEASURE, " characters"),
+        ("indentFirstChars", x.indent_first_chars, -MEASURE, MEASURE, " characters"),
+        // Word's Drop Cap (1 to 10 lines; 0 none) and outline levels (1 to 9, and body text)
+        ("dropCap", x.drop_cap.map(f32::from), 0.0, 10.0, " lines"),
+        ("outlineLevel", x.outline_level.map(f32::from), 0.0, 9.0, ""),
     ];
     in_ranges(&checks, at)?;
+    if let Some(b) = &x.borders {
+        for (k, side) in
+            [("top", &b.top), ("left", &b.left), ("bottom", &b.bottom), ("right", &b.right), ("between", &b.between), ("insideV", &b.inside_v)]
+        {
+            if let Some(side) = side {
+                check_border(side, &format!("{at}.borders.{k}"))?;
+            }
+        }
+    }
+    for (i, t) in x.tabs.iter().flatten().enumerate() {
+        in_ranges(&[("pos", Some(t.pos), -MEASURE, MEASURE, " pt")], &format!("{at}.tabs[{i}]"))?;
+    }
+    if let Some(f) = &x.frame {
+        let frame = [
+            ("w", f.w, 0.0, MEASURE, " pt"),
+            ("h", f.h, 0.0, MEASURE, " pt"),
+            ("x", Some(f.x), -MEASURE, MEASURE, " pt"),
+            ("y", Some(f.y), -MEASURE, MEASURE, " pt"),
+        ];
+        in_ranges(&frame, &format!("{at}.frame"))?;
+    }
     // AGREED LIMIT (owner, 2026-11-28): see para.lineSpacing — Word's Paragraph dialog.
     let ls = match x.line_spacing {
         Some(LineSpacing::AtLeast(v)) => Some(("lineSpacing.atLeast", v, 0.0, MEASURE, " pt")),

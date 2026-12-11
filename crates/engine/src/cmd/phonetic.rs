@@ -43,14 +43,25 @@ fn phonetic(s: &mut Session, v: &Value) -> CmdResult {
         Some(a) => Some(RubyAlign::from_ooxml(a).ok_or_else(|| CmdError::Params(format!("unknown alignment `{a}`")))?),
         None => None,
     };
-    // WHIQ (item 67): a guide's size as Word's font sizes (1 to 1638 pt) and its offset above the text from 0 to 22 in, refused in
-    // words outside them (they were moved into range, and a negative offset lost, without a word)
+    // WHIQ (item 67): a guide's size as Word's font sizes (1 to 1638 pt), its offset within 22 in either way (a guide from Word reads
+    // slightly negative), and the raise that gives from 0 to 22 in — refused in words outside them (they were moved into range, and a
+    // raise below the baseline lost, without a word)
+    let m = super::word_limits::MEASURE;
     let size = p::f32_in(v, "size", super::word_limits::FONT_MIN, super::word_limits::FONT_MAX, " pt")?;
-    let offset = p::f32_in(v, "offset", 0.0, super::word_limits::MEASURE, " pt")?;
-    let too_high = |r: f32| {
-        CmdError::Params(format!(
-            "the guide would sit {r:.1} pt above the text's baseline; Word raises it at most 1584 pt (22 in): give a smaller offset or size"
-        ))
+    let offset = p::f32_in(v, "offset", -m, m, " pt")?;
+    let check = |r: f32| {
+        if r > m {
+            Err(CmdError::Params(format!(
+                "the guide would sit {r:.1} pt above the text's baseline; Word raises it at most 1584 pt (22 in), so nothing was done: give a smaller offset or size"
+            )))
+        } else if r < 0.0 {
+            Err(CmdError::Params(format!(
+                "the guide would sit {:.1} pt below the text's baseline; Word raises it from 0, so nothing was done: give a larger offset",
+                -r
+            )))
+        } else {
+            Ok(r)
+        }
     };
     if let Some(at) = ruby_at(s) {
         let end = Pos { off: at.off + OBJ.len_utf8(), ..at.clone() };
@@ -72,11 +83,7 @@ fn phonetic(s: &mut Session, v: &Value) -> CmdResult {
                 *ruby = text;
                 *al = align.unwrap_or(*al);
                 *sz = size.unwrap_or(*sz);
-                let r = ruby_raise(offset.unwrap_or(keep), bsz, *sz);
-                if r > super::word_limits::MEASURE {
-                    return Err(too_high(r));
-                }
-                *raise = r.max(0.0);
+                *raise = check(ruby_raise(offset.unwrap_or(keep), bsz, *sz))?;
                 *base_size = bsz;
             }
             _ => return Err(CmdError::Failed("no phonetic guide at the selection".into())),
@@ -103,11 +110,7 @@ fn phonetic(s: &mut Session, v: &Value) -> CmdResult {
     let props = para.props_of_char(a.off).clone();
     let bsz = base_size(s, &a);
     let size = size.unwrap_or_else(|| default_size(bsz));
-    let raise = ruby_raise(offset.unwrap_or(0.0), bsz, size);
-    if raise > super::word_limits::MEASURE {
-        return Err(too_high(raise));
-    }
-    let raise = raise.max(0.0);
+    let raise = check(ruby_raise(offset.unwrap_or(0.0), bsz, size))?;
     let obj = InlineObject::Ruby {
         base,
         ruby: text,

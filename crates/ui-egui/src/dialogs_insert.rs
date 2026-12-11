@@ -374,7 +374,7 @@ fn columns_ui(app: &mut WordApp, ui: &mut Ui, f: &mut ColumnsForm) -> bool {
     ui.horizontal(|ui| {
         ui.label(tl!("Number of columns:"));
         let mut n = f.count;
-        if ui.add(egui::DragValue::new(&mut n).range(1..=12).clamp_existing_to_range(false)).changed() {
+        if ui.add(egui::DragValue::new(&mut n).range(1..=u32::MAX).clamp_existing_to_range(false)).changed() {
             f.set_count(n);
         }
         ui.add_space(16.0);

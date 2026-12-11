@@ -164,8 +164,10 @@ impl ListForm {
 /// Define New Multilevel List. Returns true to close.
 pub fn define_list(app: &mut WordApp, ui: &mut Ui, f: &mut ListForm) -> bool {
     let unit = crate::options::unit();
+    // In the unit shown: Word's 22 in either way (the range was in inches whatever the unit)
     fn len(v: &mut f32, unit: wordcraft_geom::Unit) -> egui::DragValue<'_> {
-        egui::DragValue::new(v).speed(0.01).range(-10.0..=22.0).clamp_existing_to_range(false).measure(unit).max_decimals(2)
+        let m = wordcraft_engine::cmd::word_limits::MEASURE / unit.pt_per_unit();
+        egui::DragValue::new(v).speed(0.01).range(-m..=m).clamp_existing_to_range(false).measure(unit).max_decimals(2)
     }
     let heading = |ui: &mut Ui, s: &str| {
         ui.add_space(4.0);

@@ -72,8 +72,14 @@ pub fn specs() -> Vec<CommandSpec> {
                 let at = after.unwrap_or(last);
                 let level = g.items.get(at).map_or(0, |it| it.level);
                 if below {
-                    // Under the item: its first sub-item.
-                    g.items.insert(at + 1, SmartArtItem::new(text.clone(), level.saturating_add(1).min(MAX_LEVEL)));
+                    // Under the item: its first sub-item. WHIQ (item 67): under the deepest level, refused in words (it became a
+                    // sibling without a word)
+                    if level >= MAX_LEVEL {
+                        return Err(CmdError::Params(format!(
+                            "item {at} is at the deepest level ({MAX_LEVEL}), so no sub-item can go under it; nothing was done — add it after the item instead (\"below\": false)"
+                        )));
+                    }
+                    g.items.insert(at + 1, SmartArtItem::new(text.clone(), level + 1));
                 } else {
                     // After the item and everything under it, at its level.
                     let end = g.descendants(at).end;

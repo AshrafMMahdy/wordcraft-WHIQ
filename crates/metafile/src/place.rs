@@ -30,11 +30,16 @@ impl Picture {
     /// The transform that fits the picture into `r` with the crop fractions `crop` (left, top, right,
     /// bottom) removed first: the visible part fills `r`. None for a degenerate size.
     pub fn fit(&self, r: Rect, crop: [f32; 4]) -> Option<Affine> {
-        // A negative side is Word's crop outward: the picture sits inside the frame, smaller.
-        let [cl, ct, cr, cb] = crop.map(|v| if v.is_finite() { f64::from(v.min(0.95)) } else { 0.0 });
+        // The crop as it is (a heavy one was drawn at 95 %); a negative side is Word's crop outward: the picture sits inside the
+        // frame, smaller. A crop that leaves no frame (a hostile file): None.
+        let [cl, ct, cr, cb] = crop.map(|v| if v.is_finite() { f64::from(v) } else { 0.0 });
         let (w, h) = (f64::from(self.width), f64::from(self.height));
-        let sx = r.width() / (w * (1.0 - cl - cr).max(0.05));
-        let sy = r.height() / (h * (1.0 - ct - cb).max(0.05));
+        let (vis_w, vis_h) = (1.0 - cl - cr, 1.0 - ct - cb);
+        if vis_w <= 0.0 || vis_h <= 0.0 {
+            return None;
+        }
+        let sx = r.width() / (w * vis_w);
+        let sy = r.height() / (h * vis_h);
         (sx.is_finite() && sy.is_finite() && sx > 0.0 && sy > 0.0)
             .then(|| Affine::translate((r.x0 - cl * w * sx, r.y0 - ct * h * sy)) * Affine::scale_non_uniform(sx, sy))
     }

@@ -1495,10 +1495,13 @@ impl Exporter<'_> {
             s.set_fill(None);
             return;
         };
-        // A negative side is Word's crop outward: the picture is drawn inside the frame, smaller.
-        let [cl, ct, cr, cb] = crop.map(|v| if v.is_finite() { v.min(0.95) } else { 0.0 });
-        let vis_w = (1.0 - cl - cr).max(0.05);
-        let vis_h = (1.0 - ct - cb).max(0.05);
+        // The crop as it is (a heavy one was drawn at 95 %); a negative side is Word's crop outward: the picture is drawn inside the
+        // frame, smaller. A crop that leaves no frame (a hostile file) draws nothing.
+        let [cl, ct, cr, cb] = crop.map(|v| if v.is_finite() { v } else { 0.0 });
+        let (vis_w, vis_h) = (1.0 - cl - cr, 1.0 - ct - cb);
+        if vis_w <= 0.0 || vis_h <= 0.0 {
+            return;
+        }
         let (fw, fh) = (rect.w / vis_w, rect.h / vis_h);
         let Some(size) = Size::from_wh(fw.max(0.01), fh.max(0.01)) else { return };
         let fade = alpha < 0.999;

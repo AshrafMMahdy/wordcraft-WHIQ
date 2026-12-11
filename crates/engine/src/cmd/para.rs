@@ -359,8 +359,9 @@ fn asian_typography(s: &mut Session, v: &Value) -> CmdResult {
 fn set_props(s: &mut Session, v: &Value) -> CmdResult {
     let props: ParaProps = serde_json::from_value(v.get("props").cloned().unwrap_or(Value::Null)).map_err(|e| CmdError::Params(e.to_string()))?;
     super::word_limits::check_para(&props, "props")?;
-    let page = v.get("onPage").cloned().unwrap_or(Value::Null);
-    let align = match p::str(&page, "align") {
+    let none = Value::Null;
+    let page = v.get("onPage").unwrap_or(&none);
+    let align = match p::str(page, "align") {
         None => None,
         Some("left") => Some(Align::Left),
         Some("center") => Some(Align::Center),
@@ -370,7 +371,7 @@ fn set_props(s: &mut Session, v: &Value) -> CmdResult {
         Some(x) => return Err(CmdError::Params(format!("unknown alignment `{x}`"))),
     };
     let m = super::word_limits::MEASURE;
-    let (left, right) = (p::f32_in(&page, "left", -m, m, " pt")?, p::f32_in(&page, "right", -m, m, " pt")?);
+    let (left, right) = (p::f32_in(page, "left", -m, m, " pt")?, p::f32_in(page, "right", -m, m, " pt")?);
     let story = s.sel.focus.story;
     for path in super::selected_paths(s) {
         let Some(para) = s.doc.para(story, &path) else { continue };

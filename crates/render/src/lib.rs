@@ -842,10 +842,13 @@ fn draw(ctx: &mut RenderContext, doc: &Document, it: &Draw, view: Affine, visibl
                 return;
             };
             let (pw, ph) = (pm.width().max(1) as f64, pm.height().max(1) as f64);
-            // A negative side is Word's crop outward: the picture is drawn inside the frame, smaller.
-            let [cl, ct, cr, cb] = crop.map(|v| if v.is_finite() { v.min(0.95) as f64 } else { 0.0 });
-            let vis_w = (1.0 - cl - cr).max(0.05);
-            let vis_h = (1.0 - ct - cb).max(0.05);
+            // The crop as it is (a heavy one was drawn at 95 %); a negative side is Word's crop outward: the picture is drawn inside
+            // the frame, smaller. A crop that leaves no frame (a hostile file) draws nothing.
+            let [cl, ct, cr, cb] = crop.map(|v| if v.is_finite() { v as f64 } else { 0.0 });
+            let (vis_w, vis_h) = (1.0 - cl - cr, 1.0 - ct - cb);
+            if vis_w <= 0.0 || vis_h <= 0.0 {
+                return;
+            }
             let sx = r.width() / (pw * vis_w);
             let sy = r.height() / (ph * vis_h);
             // Only the picture's own area is painted (the image paint pads past its edges).

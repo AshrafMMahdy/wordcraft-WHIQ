@@ -130,13 +130,17 @@ pub fn parse_pos(v: &Value) -> Option<Pos> {
         return Some(p);
     }
     let block = v.get("block")?.as_u64()? as usize;
-    let off = v.get("off").and_then(Value::as_u64).unwrap_or(0) as usize;
+    // WHIQ (item 67): an offset that is not a whole number makes it no position (it was read as 0); none given is the start
+    let off = match v.get("off").filter(|x| !x.is_null()) {
+        None => 0,
+        Some(x) => x.as_u64()? as usize,
+    };
     Some(Pos::body(block, off))
 }
 
 /// WHIQ (item 67, rule A): the position `key` of a command's params, checked: its paragraph must be there and its offset within it
-/// (it was moved to the nearest paragraph or the paragraph's end without a word). An offset inside a character is taken to that
-/// character's start (an offset counts bytes). `None` when not given.
+/// (it was moved to the nearest paragraph or the paragraph's end without a word), and not inside a character (an offset counts
+/// bytes). `None` when not given.
 pub fn pos_param(s: &Session, v: &Value, key: &str) -> Result<Option<Pos>, CmdError> {
     let Some(pv) = v.get(key).filter(|x| !x.is_null()) else { return Ok(None) };
     let p = parse_pos(pv).ok_or_else(|| {

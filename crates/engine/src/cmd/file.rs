@@ -471,8 +471,9 @@ fn inspect(s: &mut Session, v: &Value) -> CmdResult {
     // WHIQ: a window of blocks (`offset`, `limit`); the answer says where the next one starts,
     // so every block of a long document is reachable (the first 2,000 were all there was).
     let total_blocks = s.doc.body.len();
-    let offset = v.get("offset").and_then(Value::as_u64).map_or(0, |n| n as usize).min(total_blocks);
-    let limit = v.get("limit").and_then(Value::as_u64).map_or(2000, |n| (n as usize).max(1));
+    // WHIQ (item 67): each read as its type and refused in words outside its range (read as the default, or moved, without a word)
+    let offset = p::u64_in(v, "offset", 0, total_blocks as u64)?.unwrap_or(0) as usize;
+    let limit = p::u64_in(v, "limit", 1, u64::MAX)?.map_or(2000, |n| n as usize);
     let mut blocks = Vec::new();
     for (i, b) in s.doc.body.iter().enumerate().skip(offset).take(limit) {
         match &**b {

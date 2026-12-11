@@ -1601,7 +1601,12 @@ fn body(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
                 color_field(ui, &theme, color, "Automatic", "auto");
                 ui.end_row();
                 ui.label(tl!("Spacing (pt):"));
-                ui.add(egui::DragValue::new(spacing).speed(0.1).range(-20.0..=20.0).clamp_existing_to_range(false));
+                ui.add(
+                    egui::DragValue::new(spacing)
+                        .speed(0.1)
+                        .range(-wordcraft_engine::cmd::word_limits::MEASURE..=wordcraft_engine::cmd::word_limits::MEASURE)
+                        .clamp_existing_to_range(false),
+                );
                 ui.end_row();
             });
             ui.separator();
@@ -1918,10 +1923,10 @@ fn body(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
         Dialog::InsertTable { rows, cols } => {
             egui::Grid::new("it").num_columns(2).show(ui, |ui| {
                 ui.label(tl!("Number of columns:"));
-                ui.add(egui::DragValue::new(cols).range(1..=63).clamp_existing_to_range(false));
+                ui.add(egui::DragValue::new(cols).range(1..=wordcraft_doc::table::MAX_COLS).clamp_existing_to_range(false));
                 ui.end_row();
                 ui.label(tl!("Number of rows:"));
-                ui.add(egui::DragValue::new(rows).range(1..=1000).clamp_existing_to_range(false));
+                ui.add(egui::DragValue::new(rows).range(1..=wordcraft_doc::table::MAX_ROWS).clamp_existing_to_range(false));
                 ui.end_row();
             });
             let (ok, cancel) = buttons(ui, tl!("OK"));
@@ -1963,9 +1968,9 @@ fn body(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
             });
             egui::Grid::new("ps_grid").num_columns(4).show(ui, |ui| {
                 ui.add_enabled(grid.0 >= 2, egui::Label::new(tl!("Characters per line:")));
-                ui.add_enabled(grid.0 >= 2, egui::DragValue::new(&mut grid.2).range(1..=1000).clamp_existing_to_range(false));
+                ui.add_enabled(grid.0 >= 2, egui::DragValue::new(&mut grid.2).range(1..=u32::MAX).clamp_existing_to_range(false));
                 ui.add_enabled(grid.0 >= 1, egui::Label::new(tl!("Lines per page:")));
-                ui.add_enabled(grid.0 >= 1, egui::DragValue::new(&mut grid.1).range(1..=1000).clamp_existing_to_range(false));
+                ui.add_enabled(grid.0 >= 1, egui::DragValue::new(&mut grid.1).range(1..=u32::MAX).clamp_existing_to_range(false));
                 ui.end_row();
             });
             ui.horizontal(|ui| {
@@ -2193,10 +2198,17 @@ fn body(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
                 });
                 ui.end_row();
                 ui.label(tl!("Offset (pt):"));
-                ui.add(egui::DragValue::new(offset).speed(0.5).range(-100.0..=100.0).clamp_existing_to_range(false));
+                ui.add(
+                    egui::DragValue::new(offset)
+                        .speed(0.5)
+                        .range(-wordcraft_engine::cmd::word_limits::MEASURE..=wordcraft_engine::cmd::word_limits::MEASURE)
+                        .clamp_existing_to_range(false),
+                );
                 ui.end_row();
                 ui.label(tl!("Size (pt):"));
-                ui.add(egui::DragValue::new(size).speed(0.5).range(1.0..=200.0).clamp_existing_to_range(false));
+                ui.add(
+                    egui::DragValue::new(size).speed(0.5).range(1.0..=wordcraft_engine::cmd::word_limits::FONT_MAX).clamp_existing_to_range(false),
+                );
                 ui.end_row();
             });
             let mut remove = false;
@@ -2961,8 +2973,10 @@ fn recipient_filter(ui: &mut Ui, fields: &[String], filter: &mut RecipientFilter
 /// The Table Properties dialog's fields: Table, Row, Column and Cell sections.
 fn table_properties(ui: &mut Ui, f: &mut TableForm) {
     let unit = crate::options::unit();
-    fn len(v: &mut f32, lo: f32, unit: wordcraft_geom::Unit) -> egui::DragValue<'_> {
-        egui::DragValue::new(v).speed(0.01).range(lo..=22.0).clamp_existing_to_range(false).measure(unit).max_decimals(2)
+    // In the unit shown: 0 to Word's 22 in (the range was in inches whatever the unit, so 22 pt or 22 mm stopped a typed value)
+    fn len(v: &mut f32, unit: wordcraft_geom::Unit) -> egui::DragValue<'_> {
+        let hi = wordcraft_engine::cmd::word_limits::MEASURE / unit.pt_per_unit();
+        egui::DragValue::new(v).speed(0.01).range(0.0..=hi).clamp_existing_to_range(false).measure(unit).max_decimals(2)
     }
     let heading = |ui: &mut Ui, s: &str| {
         ui.add_space(4.0);
@@ -2971,7 +2985,7 @@ fn table_properties(ui: &mut Ui, f: &mut TableForm) {
     heading(ui, "Table");
     egui::Grid::new("tp_table").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
         ui.checkbox(&mut f.width_on, tl!("Preferred width:"));
-        ui.add_enabled(f.width_on, len(&mut f.width, 0.1, unit));
+        ui.add_enabled(f.width_on, len(&mut f.width, unit));
         ui.end_row();
         ui.label(tl!("Alignment:"));
         ui.horizontal(|ui| {
@@ -2983,7 +2997,12 @@ fn table_properties(ui: &mut Ui, f: &mut TableForm) {
         ui.label(tl!("Indent from left:"));
         ui.add_enabled(
             f.align == "left",
-            egui::DragValue::new(&mut f.indent).speed(0.01).range(-11.0..=22.0).clamp_existing_to_range(false).measure(unit).max_decimals(2),
+            egui::DragValue::new(&mut f.indent)
+                .speed(0.01)
+                .range(-1578.0 / unit.pt_per_unit()..=wordcraft_engine::cmd::word_limits::MEASURE / unit.pt_per_unit())
+                .clamp_existing_to_range(false)
+                .measure(unit)
+                .max_decimals(2),
         );
         ui.end_row();
         ui.label(tl!("Table direction:"));
@@ -2997,7 +3016,7 @@ fn table_properties(ui: &mut Ui, f: &mut TableForm) {
     egui::Grid::new("tp_row").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
         ui.checkbox(&mut f.row_height_on, tl!("Specify height:"));
         ui.horizontal(|ui| {
-            ui.add_enabled(f.row_height_on, len(&mut f.row_height, 0.02, unit));
+            ui.add_enabled(f.row_height_on, len(&mut f.row_height, unit));
             ui.add_enabled_ui(f.row_height_on, |ui| {
                 egui::ComboBox::from_id_salt("tp_rule").selected_text(tl!(if f.row_exact { "Exactly" } else { "At least" })).show_ui(ui, |ui| {
                     ui.selectable_value(&mut f.row_exact, false, tl!("At least"));
@@ -3012,13 +3031,13 @@ fn table_properties(ui: &mut Ui, f: &mut TableForm) {
     heading(ui, "Column");
     egui::Grid::new("tp_col").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
         ui.label(tl!("Preferred width:"));
-        ui.add(len(&mut f.column_width, 0.1, unit));
+        ui.add(len(&mut f.column_width, unit));
         ui.end_row();
     });
     heading(ui, "Cell");
     egui::Grid::new("tp_cell").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
         ui.checkbox(&mut f.cell_width_on, tl!("Preferred width:"));
-        ui.add_enabled(f.cell_width_on, len(&mut f.cell_width, 0.1, unit));
+        ui.add_enabled(f.cell_width_on, len(&mut f.cell_width, unit));
         ui.end_row();
         ui.label(tl!("Vertical alignment:"));
         ui.horizontal(|ui| {
@@ -3100,7 +3119,7 @@ fn para_number(ui: &mut Ui, value: &mut f32, kind: ParaNumber, key: &str, mixed:
     let field = match kind {
         ParaNumber::Length => egui::DragValue::new(value).speed(3.6 / unit.pt_per_unit()).max_decimals(2),
         ParaNumber::Points => egui::DragValue::new(value).speed(1.0).range(0.0..=1584.0).clamp_existing_to_range(false),
-        ParaNumber::Lines => egui::DragValue::new(value).speed(0.05).range(0.5..=5.0).clamp_existing_to_range(false),
+        ParaNumber::Lines => egui::DragValue::new(value).speed(0.05).range(0.06..=132.0).clamp_existing_to_range(false),
     };
     let field = match kind {
         ParaNumber::Length if blank => field.measure_blank(unit),

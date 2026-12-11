@@ -259,7 +259,7 @@ fn hyphenation_ui(app: &mut WordApp, ui: &mut Ui, f: &mut HyphenationForm) -> bo
         let no_limit = tl!("No limit").to_string();
         ui.add(
             egui::DragValue::new(&mut f.limit)
-                .range(0..=99)
+                .range(0..=wordcraft_engine::cmd::word_limits::SHORT)
                 .clamp_existing_to_range(false)
                 .custom_formatter(move |n, _| if n < 0.5 { no_limit.clone() } else { format!("{n:.0}") }),
         );

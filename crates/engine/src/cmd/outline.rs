@@ -209,7 +209,7 @@ fn selected_blocks(s: &Session) -> Option<(usize, usize)> {
 fn targets(s: &Session, v: &Value) -> Vec<usize> {
     let levels = ol::levels(&s.doc);
     let heading = |i: usize| levels.get(i).is_some_and(|l| *l < BODY);
-    if let Some(b) = v.get("block").and_then(Value::as_u64) {
+    if let Some(b) = p::u64(v, "block") {
         let b = usize::try_from(b).unwrap_or(usize::MAX);
         return if heading(b) { vec![b] } else { Vec::new() };
     }
@@ -341,7 +341,7 @@ fn block_end(doc: &Document, i: usize) -> Pos {
 
 fn select_subtree(s: &mut Session, v: &Value) -> CmdResult {
     let levels = ol::levels(&s.doc);
-    let start = match v.get("block").and_then(Value::as_u64) {
+    let start = match p::u64(v, "block") {
         Some(b) => usize::try_from(b).unwrap_or(usize::MAX),
         None => selected_blocks(s).map(|(i, _)| i).ok_or_else(|| CmdError::Failed("put the caret in the body text".into()))?,
     };

@@ -662,7 +662,7 @@ fn replace_all(s: &mut Session, v: &Value) -> CmdResult {
 
 fn goto(s: &mut Session, v: &Value) -> CmdResult {
     // Relative pages, Go To's "+2" / "-1": from the page the caret is on.
-    let by = v.get("pageBy").and_then(Value::as_i64);
+    let by = p::i64(v, "pageBy");
     let rel = by.map(|by| {
         let here = s.layout().caret_on(&s.sel.focus, s.page_hint).map_or(0, |c| c.page) as i64;
         (here + 1).saturating_add(by).max(1) as u64

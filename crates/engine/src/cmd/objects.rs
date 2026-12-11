@@ -1013,6 +1013,13 @@ fn crop(s: &mut Session, v: &Value) -> CmdResult {
     let mut c = [0.0f32; 4];
     for (i, k) in ["left", "top", "right", "bottom"].into_iter().enumerate() {
         c[i] = p::f32(v, k).unwrap_or(0.0);
+        let most = super::word_limits::CROP_OUT_MAX;
+        if c[i] < -most {
+            return Err(CmdError::Params(format!(
+                "`{k}` is at least -{most} (cropped out by {most} times the picture, the most a Word file holds); it was sent as {}, so nothing was done",
+                c[i]
+            )));
+        }
     }
     let inward = |a: f32, b: f32| a.max(0.0) + b.max(0.0);
     if inward(c[0], c[2]) >= 1.0 || inward(c[1], c[3]) >= 1.0 {

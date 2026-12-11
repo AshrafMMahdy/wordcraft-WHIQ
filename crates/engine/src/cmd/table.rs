@@ -51,7 +51,7 @@ pub fn specs() -> Vec<CommandSpec> {
             let (tp, r, c) = cell(s)?;
             refuse_untracked(s, "Splitting cells", "split them", None)?;
             let t = s.doc.table_mut(s.sel.focus.story, &tp)?;
-            let before = t.rows.get(r).map_or(0, |row| row.cells.len());
+            let (before, cols_before) = (t.rows.get(r).map_or(0, |row| row.cells.len()), t.grid.len());
             t.split_cell(r, c, n);
             // Past Word's 63 columns the split makes fewer parts: refused in words (it was done short without a word)
             let made = t.rows.get(r).map_or(0, |row| row.cells.len()) + 1 - before;
@@ -59,7 +59,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 return Err(CmdError::Params(format!(
                     "splitting the cell into {n} would take the table past Word's {} columns (it has {}), so nothing was done",
                     wordcraft_doc::table::MAX_COLS,
-                    t.grid.len()
+                    cols_before
                 )));
             }
             fix_caret(s, &tp, r, c)

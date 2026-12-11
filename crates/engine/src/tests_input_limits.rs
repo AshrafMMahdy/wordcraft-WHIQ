@@ -222,3 +222,61 @@ fn a_picture_too_tall_at_the_width_asked_is_refused() {
     let h = r["height"].as_f64().unwrap() as f32;
     assert!(h <= crate::cmd::page::sect(&s).text_height() + 0.01, "{r}");
 }
+
+/// The second review's cases (item 67).
+#[test]
+fn the_second_review_cases() {
+    use wordcraft_doc::smart_art::MAX_LEVEL;
+    let mut s = s();
+    // a wrong type leaves Find's options as they were (they are set as they are read)
+    s.run("edit.find", &json!({"text": "Hello"})).unwrap();
+    let e = s.run("edit.find", &json!({"text": "gamma", "wholeWord": "yes"})).unwrap_err().to_string();
+    assert!(e.contains("`wholeWord` takes true or false"), "{e}");
+    assert_eq!(s.find.query, "Hello", "the query is as it was");
+    // an offset that is not a whole number is no position
+    let e = refused(&mut s, "caret.set", json!({"pos": {"block": 0, "off": "5"}}));
+    assert!(e.contains("`pos` is a position"), "{e}");
+    // a guide's offset may be slightly negative (one from Word reads so); a raise below the baseline is refused
+    s.run("select.all", &json!({})).unwrap();
+    s.run("format.phonetic", &json!({"ruby": "ha", "offset": -0.4})).unwrap();
+    let e = refused(&mut s, "format.phonetic", json!({"ruby": "ha", "offset": -500}));
+    assert!(e.contains("below the text's baseline"), "{e}");
+    // turning the page says when an exact margin becomes an ordinary one
+    s.run("layout.margins", &json!({"top": -50})).unwrap();
+    let r = s.run("layout.orientation", &json!({"value": "landscape"})).unwrap();
+    assert!(r["note"].as_str().is_some_and(|n| n.contains("exact top or bottom margin")), "{r}");
+    assert!(!crate::cmd::page::sect(&s).top_exact);
+    let e = refused(&mut s, "layout.orientation", json!({"value": "sideways"}));
+    assert!(e.contains("portrait or landscape"), "{e}");
+    // a SmartArt sub-item under the deepest level
+    let items: Vec<Value> = (0..=MAX_LEVEL).map(|l| json!({"text": format!("L{l}"), "level": l})).collect();
+    s.run("insert.smartArt", &json!({"layout": "hierarchy", "items": items})).unwrap();
+    let e = refused(&mut s, "smartArt.addShape", json!({"after": MAX_LEVEL, "below": true, "text": "x"}));
+    assert!(e.contains("deepest level"), "{e}");
+    // whole paragraph objects: the rest of their fields
+    s.run("caret.set", &json!({"pos": {"block": 0, "off": 0}})).unwrap();
+    for (props, what) in [
+        (json!({"dropCap": 200}), "`props.dropCap`"),
+        (json!({"outlineLevel": 200}), "`props.outlineLevel`"),
+        (json!({"borders": {"top": {"style": "single", "width": 1000, "space": 1}}}), "`props.borders.top.width`"),
+        (json!({"tabs": [{"pos": 99999}]}), "`props.tabs[0].pos`"),
+        (json!({"indentLeftChars": 1e9}), "`props.indentLeftChars`"),
+    ] {
+        let e = refused(&mut s, "para.set", json!({"props": props}));
+        assert!(e.contains(what), "{what}: {e}");
+    }
+    let e = refused(&mut s, "format.set", json!({"props": {"border": {"style": "single", "width": 100, "space": 0}}}));
+    assert!(e.contains("`props.border.width`"), "{e}");
+}
+
+#[test]
+fn a_crop_outward_past_what_the_file_holds_is_refused() {
+    let mut s = s();
+    let img = image::RgbaImage::from_pixel(20, 10, image::Rgba([200, 0, 0, 255]));
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    s.run("insert.picture", &json!({"data": crate::cmd::insert::base64_encode(&png)})).unwrap();
+    let e = refused(&mut s, "picture.crop", json!({"left": -1e30}));
+    assert!(e.contains("is at least -21474"), "{e}");
+    s.run("picture.crop", &json!({"left": 0.97})).unwrap();
+}

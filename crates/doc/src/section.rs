@@ -846,10 +846,14 @@ impl SectionProps {
         (self.page_h - self.margin_top - self.margin_bottom).max(18.0)
     }
     /// Swap to landscape/portrait (keeps margins relative to the paper as Word does: rotates them).
-    pub fn set_landscape(&mut self, on: bool) {
+    /// Turn the page; the margins turn with it. Word's exact top / bottom margin becomes an ordinary side margin (a side margin is
+    /// never exact) — `true` when one did, so the command can say so.
+    pub fn set_landscape(&mut self, on: bool) -> bool {
         if on == self.landscape {
-            return;
+            return false;
         }
+        let was_exact = self.top_exact || self.bottom_exact;
+        (self.top_exact, self.bottom_exact) = (false, false);
         self.landscape = on;
         std::mem::swap(&mut self.page_w, &mut self.page_h);
         let (t, b, l, r) = (self.margin_top, self.margin_bottom, self.margin_left, self.margin_right);
@@ -864,6 +868,7 @@ impl SectionProps {
             self.margin_bottom = l;
             self.margin_top = r;
         }
+        was_exact
     }
     /// The line grid's pitch, points, when the section has a line grid (any grid but "no grid").
     pub fn grid_line_pitch(&self) -> Option<f32> {
