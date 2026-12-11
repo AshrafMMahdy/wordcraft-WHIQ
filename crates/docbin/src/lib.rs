@@ -323,6 +323,10 @@ pub fn read_with_password(bytes: &[u8], password: Option<&str>) -> Result<Docume
     doc.media.extend(pics.media);
     doc.body = table::assemble(paras);
     doc.revisions = revs.into_list();
+    revisions::unify_rows(&mut doc.body, &mut doc.revisions);
+    for part in doc.parts.values_mut() {
+        revisions::unify_rows(&mut part.blocks, &mut doc.revisions);
+    }
     doc.ensure_nonempty();
     // WHIQ: a text budget spent means the walk stopped short: refuse with the reason rather
     // than open part of the document in silence (legitimate files never reach it).

@@ -2366,6 +2366,9 @@ fn tracked_changes_are_read_with_their_authors_and_dates() {
     assert!(tbl.rows[0].props.del.is_none());
     let tail = doc.body.last().and_then(|b| b.as_para()).expect("tail");
     assert!(tail.runs.iter().all(|r| r.props.ins.is_none() && r.props.del.is_none()));
-    // one revision per run of neighbours: "new " (5..9), the mark with the row (12..=17), "old" (9..12)
-    assert_eq!(doc.revisions.len(), 3, "{:?}", doc.revisions);
+    // one revision per run of neighbours ("new ", "old", the paragraph mark), and the row a change of its own, with its cells' marks
+    assert_ne!(tbl.rows[0].props.ins, p.mark.ins, "the row is not the paragraph mark's change");
+    let cell_mark = |c: usize| tbl.rows[0].cells[c].blocks.iter().filter_map(|b| b.as_para()).last().and_then(|q| q.mark.ins);
+    assert_eq!((cell_mark(0), cell_mark(1)), (tbl.rows[0].props.ins, tbl.rows[0].props.ins), "the cells' marks are the row's change");
+    assert_eq!(doc.revisions.len(), 4, "{:?}", doc.revisions);
 }

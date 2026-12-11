@@ -327,7 +327,7 @@ fn nav_comment(s: &mut Session, dir: i32) -> CmdResult {
 /// Accept or reject a revision range in one paragraph; `mark` includes its paragraph mark (and
 /// the section break on it), `props` the paragraph's own formatting change.
 #[allow(clippy::too_many_arguments)]
-fn resolve_para(
+pub(crate) fn resolve_para(
     s: &mut Session,
     story: StoryRef,
     path: &wordcraft_doc::Path,
@@ -772,7 +772,7 @@ fn run_kind(doc: &wordcraft_doc::Document, ins: Option<u32>, del: Option<u32>) -
 pub fn move_changes(s: &Session) -> Vec<(Pos, String, bool)> {
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
-    for c in changes(s) {
+    for c in changes(s).into_iter().filter(|c| c.a.story == StoryRef::Body) {
         let from = match c.kind {
             "moveFrom" => true,
             "moveTo" => false,
@@ -993,9 +993,24 @@ pub(crate) fn resolve_sel_with(s: &mut Session, accept: bool, editor: bool) -> C
     sel_result(s)
 }
 
+/// The stories whose changes are listed, in the Reviewing Pane's order: the main text, headers and footers, footnotes, endnotes,
+/// comments, text boxes (each kind by part id).
+pub(crate) fn review_stories(doc: &wordcraft_doc::Document) -> Vec<StoryRef> {
+    use wordcraft_doc::PartKind;
+    let order = |k: PartKind| match k {
+        PartKind::Header | PartKind::Footer => 0,
+        PartKind::Footnote => 1,
+        PartKind::Endnote => 2,
+        PartKind::Comment => 3,
+        PartKind::TextBox => 4,
+    };
+    let mut parts: Vec<(u8, u32)> = doc.parts.iter().map(|(id, p)| (order(p.kind), *id)).collect();
+    parts.sort_unstable();
+    std::iter::once(StoryRef::Body).chain(parts.into_iter().map(|(_, id)| StoryRef::Part(id))).collect()
+}
+
 pub(crate) fn changes(s: &Session) -> Vec<Change> {
     let mut out: Vec<Change> = Vec::new();
-    let mk = |path: &wordcraft_doc::Path, off| Pos { story: StoryRef::Body, path: path.clone(), off };
     // Style-definition changes sit at the start of the document, as Word shows them.
     let start = s.doc.start_of(StoryRef::Body);
     for st in &s.doc.styles.styles {
@@ -1003,101 +1018,106 @@ pub(crate) fn changes(s: &Session) -> Vec<Change> {
             out.push(Change { style: Some(st.id.clone()), ..Change::format(start.clone(), start.clone(), ch.rev, fmt_revisions::style_diff(st)) });
         }
     }
-    for path in s.doc.para_paths(StoryRef::Body) {
-        let Some(p) = s.doc.para(StoryRef::Body, &path) else { continue };
-        // A table's, row's and cell's changes sit at the start of its first paragraph (in a nested table when one comes first),
-        // the outer table's before the nested one's
-        let mut chain = Vec::new();
-        let mut q = path.clone();
-        while let Some((tp, r, c)) = q.cell() {
-            chain.push((tp.clone(), r, c));
-            q = tp;
-        }
-        for (tp, r, c) in chain.into_iter().rev() {
-            let Some(t) = s.doc.table(StoryRef::Body, &tp) else { continue };
-            let starts = |row: Option<usize>, cell: Option<usize>| edge_para(t, &tp, row, cell, true).as_ref() == Some(&path);
-            let (at_table, at_row, at_cell) = (starts(None, None), starts(Some(r), None), starts(Some(r), Some(c)));
-            let row = t.rows.get(r);
-            let cell = row.and_then(|x| x.cells.get(c));
-            // WHIQ (item 66): the row's own insertion and deletion, each over the whole row (its first paragraph's start to its
-            // last one's end)
-            if at_row && let Some(x) = row {
-                for (rev, kind, mark) in [(x.props.ins, "insert", RowMark::Ins), (x.props.del, "delete", RowMark::Del)] {
-                    // A nested table's row marked with its outer row is part of that row's change
-                    let Some(rev) = rev.filter(|r| row_of(&s.doc, StoryRef::Body, &tp, Some(*r)).is_none()) else { continue };
-                    let end = edge_para(t, &tp, Some(r), None, false)
-                        .map(|q| mk(&q, s.doc.para(StoryRef::Body, &q).map_or(0, Paragraph::len)))
-                        .unwrap_or_else(|| mk(&path, 0));
-                    out.push(Change {
-                        a: mk(&path, 0),
-                        b: end,
-                        kind,
-                        rev: Some(rev),
-                        props: Vec::new(),
-                        style: None,
-                        part: Some(Part::Row(tp.clone(), r, mark)),
-                    });
+    // WHIQ (item 70): every story, as Word's Reviewing Pane lists them — the main text, then headers and footers, footnotes,
+    // endnotes, comments and text boxes (only the main text was listed, so a change in a footnote was neither listed nor resolved)
+    for story in review_stories(&s.doc) {
+        let mk = |path: &wordcraft_doc::Path, off| Pos { story, path: path.clone(), off };
+        for path in s.doc.para_paths(story) {
+            let Some(p) = s.doc.para(story, &path) else { continue };
+            // A table's, row's and cell's changes sit at the start of its first paragraph (in a nested table when one comes first),
+            // the outer table's before the nested one's
+            let mut chain = Vec::new();
+            let mut q = path.clone();
+            while let Some((tp, r, c)) = q.cell() {
+                chain.push((tp.clone(), r, c));
+                q = tp;
+            }
+            for (tp, r, c) in chain.into_iter().rev() {
+                let Some(t) = s.doc.table(story, &tp) else { continue };
+                let starts = |row: Option<usize>, cell: Option<usize>| edge_para(t, &tp, row, cell, true).as_ref() == Some(&path);
+                let (at_table, at_row, at_cell) = (starts(None, None), starts(Some(r), None), starts(Some(r), Some(c)));
+                let row = t.rows.get(r);
+                let cell = row.and_then(|x| x.cells.get(c));
+                // WHIQ (item 66): the row's own insertion and deletion, each over the whole row (its first paragraph's start to its
+                // last one's end)
+                if at_row && let Some(x) = row {
+                    for (rev, kind, mark) in [(x.props.ins, "insert", RowMark::Ins), (x.props.del, "delete", RowMark::Del)] {
+                        // A nested table's row marked with its outer row is part of that row's change
+                        let Some(rev) = rev.filter(|r| row_of(&s.doc, story, &tp, Some(*r)).is_none()) else { continue };
+                        let end = edge_para(t, &tp, Some(r), None, false)
+                            .map(|q| mk(&q, s.doc.para(StoryRef::Body, &q).map_or(0, Paragraph::len)))
+                            .unwrap_or_else(|| mk(&path, 0));
+                        out.push(Change {
+                            a: mk(&path, 0),
+                            b: end,
+                            kind,
+                            rev: Some(rev),
+                            props: Vec::new(),
+                            style: None,
+                            part: Some(Part::Row(tp.clone(), r, mark)),
+                        });
+                    }
+                }
+                let found = [
+                    at_table
+                        .then(|| t.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::table_diff(&t.props), Part::TableFormat(tp.clone()))))
+                        .flatten(),
+                    at_row
+                        .then(|| {
+                            row.and_then(|x| {
+                                x.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::row_diff(&x.props), Part::RowFormat(tp.clone(), r)))
+                            })
+                        })
+                        .flatten(),
+                    at_cell
+                        .then(|| {
+                            cell.and_then(|x| {
+                                x.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::cell_diff(&x.props), Part::CellFormat(tp.clone(), r, c)))
+                            })
+                        })
+                        .flatten(),
+                ];
+                for (rev, props, part) in found.into_iter().flatten() {
+                    out.push(Change { part: Some(part), ..Change::format(mk(&path, 0), mk(&path, 0), rev, props) });
                 }
             }
-            let found = [
-                at_table
-                    .then(|| t.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::table_diff(&t.props), Part::TableFormat(tp.clone()))))
-                    .flatten(),
-                at_row
-                    .then(|| {
-                        row.and_then(|x| {
-                            x.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::row_diff(&x.props), Part::RowFormat(tp.clone(), r)))
-                        })
-                    })
-                    .flatten(),
-                at_cell
-                    .then(|| {
-                        cell.and_then(|x| {
-                            x.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::cell_diff(&x.props), Part::CellFormat(tp.clone(), r, c)))
-                        })
-                    })
-                    .flatten(),
-            ];
-            for (rev, props, part) in found.into_iter().flatten() {
-                out.push(Change { part: Some(part), ..Change::format(mk(&path, 0), mk(&path, 0), rev, props) });
+            if let Some(ch) = &p.props.fmt_change {
+                out.push(Change::format(mk(&path, 0), mk(&path, p.len()), ch.rev, fmt_revisions::para_diff(&p.props)));
             }
-        }
-        if let Some(ch) = &p.props.fmt_change {
-            out.push(Change::format(mk(&path, 0), mk(&path, p.len()), ch.rev, fmt_revisions::para_diff(&p.props)));
-        }
-        for (r, c) in p.run_ranges() {
-            let kind = run_kind(&s.doc, c.ins, c.del);
-            // WHIQ (item 66): text inserted or deleted with its row is that row's change, not one of its own
-            if !kind.is_empty() && row_of(&s.doc, StoryRef::Body, &path, c.ins.or(c.del)).is_none() {
-                out.push(Change {
-                    a: mk(&path, r.start),
-                    b: mk(&path, r.end),
-                    kind,
-                    rev: c.ins.or(c.del),
-                    props: Vec::new(),
-                    style: None,
-                    part: None,
-                });
+            for (r, c) in p.run_ranges() {
+                let kind = run_kind(&s.doc, c.ins, c.del);
+                // WHIQ (item 66): text inserted or deleted with its row is that row's change, not one of its own
+                if !kind.is_empty() && row_of(&s.doc, story, &path, c.ins.or(c.del)).is_none() {
+                    out.push(Change {
+                        a: mk(&path, r.start),
+                        b: mk(&path, r.end),
+                        kind,
+                        rev: c.ins.or(c.del),
+                        props: Vec::new(),
+                        style: None,
+                        part: None,
+                    });
+                }
+                let Some(ch) = &c.fmt_change else { continue };
+                let props = fmt_revisions::char_diff(c);
+                // Neighbouring runs changed the same way by the same revision are one change.
+                if let Some(last) =
+                    out.last_mut().filter(|l| l.kind == "format" && l.rev == Some(ch.rev) && l.b == mk(&path, r.start) && l.props == props)
+                {
+                    last.b = mk(&path, r.end);
+                } else {
+                    out.push(Change::format(mk(&path, r.start), mk(&path, r.end), ch.rev, props));
+                }
             }
-            let Some(ch) = &c.fmt_change else { continue };
-            let props = fmt_revisions::char_diff(c);
-            // Neighbouring runs changed the same way by the same revision are one change.
-            if let Some(last) =
-                out.last_mut().filter(|l| l.kind == "format" && l.rev == Some(ch.rev) && l.b == mk(&path, r.start) && l.props == props)
-            {
-                last.b = mk(&path, r.end);
-            } else {
-                out.push(Change::format(mk(&path, r.start), mk(&path, r.end), ch.rev, props));
+            if let Some(ch) = &p.mark.fmt_change {
+                let end = mk(&path, p.len());
+                out.push(Change::format(end.clone(), end, ch.rev, fmt_revisions::char_diff(&p.mark)));
             }
-        }
-        if let Some(ch) = &p.mark.fmt_change {
-            let end = mk(&path, p.len());
-            out.push(Change::format(end.clone(), end, ch.rev, fmt_revisions::char_diff(&p.mark)));
-        }
-        out.extend(mark_change(s, StoryRef::Body, &path).filter(|m| row_of(&s.doc, StoryRef::Body, &path, m.rev).is_none()));
-        if let Some(ch) = p.section.as_ref().and_then(|x| x.fmt_change.as_ref().map(|ch| (ch.rev, x))) {
-            let end = mk(&path, p.len());
-            out.push(Change::format(end.clone(), end, ch.0, fmt_revisions::section_diff(ch.1)));
+            out.extend(mark_change(s, story, &path).filter(|m| row_of(&s.doc, story, &path, m.rev).is_none()));
+            if let Some(ch) = p.section.as_ref().and_then(|x| x.fmt_change.as_ref().map(|ch| (ch.rev, x))) {
+                let end = mk(&path, p.len());
+                out.push(Change::format(end.clone(), end, ch.0, fmt_revisions::section_diff(ch.1)));
+            }
         }
     }
     if let Some(ch) = &s.doc.last_section.fmt_change {
@@ -1111,7 +1131,7 @@ pub(crate) fn changes(s: &Session) -> Vec<Change> {
 pub fn format_changes(s: &Session) -> Vec<(Pos, String, Vec<Value>)> {
     changes(s)
         .into_iter()
-        .filter(|c| c.kind == "format")
+        .filter(|c| c.kind == "format" && c.a.story == StoryRef::Body)
         .map(|c| {
             let author = c.rev.and_then(|r| s.doc.revisions.get(r as usize)).map(|r| r.author.clone()).unwrap_or_default();
             (c.a, author, c.props)

@@ -280,3 +280,81 @@ fn a_crop_outward_past_what_the_file_holds_is_refused() {
     assert!(e.contains("is at least -21474"), "{e}");
     s.run("picture.crop", &json!({"left": 0.97})).unwrap();
 }
+
+/// WHIQ (item 70): a paragraph mark's own change, resolved by its id, is that mark (it took the tracked text before it, so the
+/// mark stayed tracked while reported resolved), here before a table; every story's changes are listed and resolved.
+#[test]
+fn a_paragraph_marks_change_resolves_itself() {
+    use wordcraft_doc::{Revision, RevisionKind};
+    let mut s = s();
+    s.run("caret.set", &json!({"pos": {"block": 0, "off": 5}})).unwrap();
+    s.run("insert.table", &json!({"rows": 1, "cols": 2})).unwrap();
+    s.doc.revisions =
+        vec![Revision::new(RevisionKind::Insert, "Ann", "2026-12-11T09:00:00Z"), Revision::new(RevisionKind::Insert, "Ann", "2026-12-11T09:01:00Z")];
+    let p = s.doc.para_mut(wordcraft_doc::StoryRef::Body, &wordcraft_doc::Path::top(0)).unwrap();
+    for r in &mut p.runs {
+        r.props.ins = Some(0);
+    }
+    p.mark.ins = Some(1);
+    let rep = s.run("review.changeReport", &json!({})).unwrap();
+    let mark = rep["changes"].as_array().unwrap().iter().find(|c| c["text"] == "").expect("the mark's change")["id"].clone();
+    s.run("review.resolve", &json!({"accept": true, "ids": [mark]})).unwrap();
+    let p = s.doc.para(wordcraft_doc::StoryRef::Body, &wordcraft_doc::Path::top(0)).unwrap();
+    assert!(p.mark.ins.is_none(), "the mark is accepted");
+    assert!(p.runs.iter().all(|r| r.props.ins == Some(0)), "the text's own change is not");
+    let r = s.run("review.resolve", &json!({"accept": true, "all": true})).unwrap();
+    assert_eq!(r["remaining"], 0);
+    let p = s.doc.para(wordcraft_doc::StoryRef::Body, &wordcraft_doc::Path::top(0)).unwrap();
+    assert!(p.runs.iter().all(|r| r.props.ins.is_none()));
+}
+
+#[test]
+fn changes_in_a_footnote_are_listed_and_resolved() {
+    use wordcraft_doc::{Revision, RevisionKind};
+    let mut s = s();
+    s.run("caret.set", &json!({"pos": {"block": 0, "off": 5}})).unwrap();
+    s.run("references.footnote", &json!({"text": "A note"})).unwrap();
+    s.doc.revisions = vec![Revision::new(RevisionKind::Delete, "Bob", "2026-12-11T10:00:00Z")];
+    let (&id, part) = s.doc.parts.iter_mut().find(|(_, p)| p.kind == wordcraft_doc::PartKind::Footnote).expect("the footnote");
+    let p = std::sync::Arc::make_mut(part.blocks.first_mut().unwrap());
+    let wordcraft_doc::Block::Para(p) = p else { panic!("a paragraph") };
+    for r in &mut p.runs {
+        r.props.del = Some(0);
+    }
+    let rep = s.run("review.changeReport", &json!({})).unwrap();
+    let ch = &rep["changes"][0];
+    assert_eq!((ch["in"].as_str(), ch["kind"].as_str(), ch["author"].as_str()), (Some("footnote 1"), Some("delete"), Some("Bob")), "{rep}");
+    assert_eq!(ch["location"]["start"]["story"], json!({"part": id}));
+    let r = s.run("review.resolve", &json!({"accept": true, "all": true})).unwrap();
+    let listed = rep["changes"].as_array().map(Vec::len);
+    assert_eq!((r["resolved"].as_array().map(Vec::len), r["remaining"].as_u64()), (listed, Some(0)), "{r}");
+    assert!(!s.doc.plain_text(wordcraft_doc::StoryRef::Part(id)).contains("A note"), "the deletion accepted");
+}
+
+/// WHIQ (item 70): Reject All with several identical changes (empty paragraphs inserted by one author at one time): each is
+/// resolved, though their ids renumber as others go (one was left as "tried").
+#[test]
+fn identical_changes_are_all_resolved() {
+    use wordcraft_doc::{Revision, RevisionKind};
+    for accept in [false, true] {
+        let mut s = Session::new(wordcraft_doc::Document::from_text("A\n\n\n\n\nB\n\n\nC"));
+        s.doc.revisions = vec![Revision::new(RevisionKind::Insert, "Ann", "2026-12-11T09:00:00Z")];
+        for i in [1usize, 2, 3, 4, 6, 7] {
+            s.doc.para_mut(wordcraft_doc::StoryRef::Body, &wordcraft_doc::Path::top(i)).unwrap().mark.ins = Some(0);
+        }
+        let n = s.run("review.changeReport", &json!({})).unwrap()["changes"].as_array().unwrap().len();
+        let r = s.run("review.resolve", &json!({"accept": accept, "all": true})).unwrap();
+        assert_eq!(r["remaining"], 0, "accept {accept}: {r}");
+        assert_eq!(r["resolved"].as_array().map(Vec::len), Some(n), "accept {accept}: every change listed once: {r}");
+        // asked by id: only that one
+        let mut s = Session::new(wordcraft_doc::Document::from_text("A\n\n\nB"));
+        s.doc.revisions = vec![Revision::new(RevisionKind::Insert, "Ann", "2026-12-11T09:00:00Z")];
+        for i in [1usize, 2] {
+            s.doc.para_mut(wordcraft_doc::StoryRef::Body, &wordcraft_doc::Path::top(i)).unwrap().mark.ins = Some(0);
+        }
+        let rep = s.run("review.changeReport", &json!({})).unwrap();
+        let first = rep["changes"][0]["id"].clone();
+        let r = s.run("review.resolve", &json!({"accept": accept, "ids": [first]})).unwrap();
+        assert_eq!(r["remaining"], 1, "accept {accept}: only the change asked for: {r}");
+    }
+}

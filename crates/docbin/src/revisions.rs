@@ -45,7 +45,9 @@ impl Marks {
     }
 
     pub(crate) fn apply_prl(&mut self, prl: &Prl) {
-        let b8 = || prl.operand.first().is_some_and(|b| *b != 0);
+        // A ToggleOperand ([MS-DOC] §2.9.322): 0x01 on; 0x81 "opposite of the style's", which never carries a revision mark, so on
+        // (Word writes it so); 0x00 and 0x80 ("as the style's") off.
+        let b8 = || prl.operand.first().is_some_and(|b| *b == 0x01 || *b == 0x81);
         let u16_ = || match prl.operand {
             [a, b, ..] => u16::from_le_bytes([*a, *b]),
             _ => 0,
@@ -110,7 +112,8 @@ impl Revisions {
         }
         let mut list = self.list.borrow_mut();
         let id = u32::try_from(list.len()).ok()?;
-        let author = self.authors.get(by.0 as usize).cloned().unwrap_or_default();
+        // An index outside the table is [MS-DOC]'s default, 0: "Unknown" (the table's first entry); no table, no name
+        let author = self.authors.get(by.0 as usize).or(self.authors.first()).cloned().unwrap_or_default();
         list.push(Revision::new(kind, author, dttm(by.1)));
         open[slot] = Some((by, id));
         Some(id)
@@ -187,5 +190,49 @@ mod tests {
         assert_eq!(list.len(), 4);
         assert_eq!((list[0].author.as_str(), list[0].kind), ("Ann", RevisionKind::Insert));
         assert_eq!(list[3].kind, RevisionKind::Delete);
+    }
+}
+
+/// WHIQ (item 70): a row inserted or deleted with Track Changes is a change of its own — a revision of its own, as a `.docx` row's
+/// `w:ins` / `w:del` is (the walk runs a revision on from the paragraph mark before a table into its rows, so resolving one
+/// resolved the other) — and the cell marks and text in it inserted / deleted by the same author at the same time are part of it
+/// (the walk gives a cell mark after unmarked text a revision of its own, so accepting the row left them marked).
+pub(crate) fn unify_rows(blocks: &mut [std::sync::Arc<wordcraft_doc::Block>], revs: &mut Vec<Revision>) {
+    use wordcraft_doc::Block;
+    let same = |revs: &[Revision], a: Option<u32>, row: Option<u32>| match (a, row) {
+        (Some(a), Some(r)) => {
+            let (x, y) = (revs.get(a as usize), revs.get(r as usize));
+            x.zip(y).is_some_and(|(x, y)| x.kind == y.kind && x.author == y.author && x.date == y.date)
+        }
+        _ => false,
+    };
+    let fresh = |revs: &mut Vec<Revision>, r: Option<u32>| -> Option<u32> {
+        let copy = revs.get(r? as usize)?.clone();
+        let id = u32::try_from(revs.len()).ok()?;
+        revs.push(copy);
+        Some(id)
+    };
+    for b in blocks.iter_mut() {
+        let Block::Table(t) = std::sync::Arc::make_mut(b) else { continue };
+        for row in &mut t.rows {
+            let (old_i, old_d) = (row.props.ins, row.props.del);
+            let (ri, rd) = (fresh(revs, old_i), fresh(revs, old_d));
+            (row.props.ins, row.props.del) = (ri, rd);
+            for cell in &mut row.cells {
+                for cb in cell.blocks.iter_mut() {
+                    if let Block::Para(p) = std::sync::Arc::make_mut(cb) {
+                        for run in p.runs.iter_mut().map(|r| &mut r.props).chain(std::iter::once(&mut p.mark)) {
+                            if same(revs, run.ins, ri) {
+                                run.ins = ri;
+                            }
+                            if same(revs, run.del, rd) {
+                                run.del = rd;
+                            }
+                        }
+                    }
+                }
+                unify_rows(&mut cell.blocks, revs);
+            }
+        }
     }
 }

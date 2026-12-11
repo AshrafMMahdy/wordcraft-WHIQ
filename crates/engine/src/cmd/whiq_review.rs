@@ -19,7 +19,7 @@ use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("review.changeReport", "Change Report", "Agents", report)
-            .params(r#"{"author"?: string, "kind"?: "insert|delete|format|moveFrom|moveTo"} → {changes: [{id, kind, author, date, text, paragraph, location, context, row?: true (a table row inserted or deleted as a whole)}], comments: [{id, author, date, text, anchor, paragraph}], authors, counts}"#)
+            .params(r#"{"author"?: string, "kind"?: "insert|delete|format|moveFrom|moveTo"} → {changes: [{id, kind, author, date, text, in ("main text", "header", "footer", "footnote 2", "endnote 1", "comment", "text box"), paragraph (in its story), location, context, row?: true (a table row inserted or deleted as a whole)}], comments: [{id, author, date, text, anchor, paragraph}], authors, counts}"#)
             .pure(),
         CommandSpec::new("review.resolve", "Accept or Reject Changes", "Agents", resolve).params(
             r#"{"accept": bool, "ids"?: [change id from review.changeReport], "author"?: string, "kind"?: "insert|delete|format|moveFrom|moveTo", "all"?: bool} → {resolved: [ids], notFound: [ids], remaining}"#,
@@ -337,8 +337,25 @@ pub(crate) fn select_near(s: &mut Session, needle: &str, occurrence: usize, matc
     Ok(r)
 }
 
+/// A position as the commands take it (`caret.set`'s `pos`): its story too (WHIQ item 70: it always said "body").
 fn loc(p: &Pos) -> Value {
-    json!({"story": "body", "path": p.path.0, "off": p.off})
+    super::pos_json(p)
+}
+
+/// Where a change is, in words: the main text, a header, a footer, footnote n, endnote n, a comment or a text box.
+fn story_label(s: &Session, story: StoryRef) -> String {
+    use wordcraft_doc::PartKind;
+    let StoryRef::Part(id) = story else { return "main text".into() };
+    let Some(part) = s.doc.parts.get(&id) else { return "main text".into() };
+    let nth = |k: PartKind| s.doc.parts.iter().filter(|(_, p)| p.kind == k).filter(|(i, _)| **i <= id).count();
+    match part.kind {
+        PartKind::Header => "header".into(),
+        PartKind::Footer => "footer".into(),
+        PartKind::Footnote => format!("footnote {}", nth(PartKind::Footnote)),
+        PartKind::Endnote => format!("endnote {}", nth(PartKind::Endnote)),
+        PartKind::Comment => "comment".into(),
+        PartKind::TextBox => "text box".into(),
+    }
 }
 
 /// One tracked change as the report gives it.
@@ -356,7 +373,7 @@ struct Entry {
     part: Option<super::review::Part>,
 }
 
-/// Every tracked change in the body, with ids made of what the change is (kind, author, date,
+/// Every tracked change in every story (WHIQ item 70: the main text only before), with ids made of what the change is (kind, author, date,
 /// text, the n-th such change): stable while other changes are accepted or rejected.
 fn entries(s: &Session) -> Vec<Entry> {
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
@@ -421,8 +438,9 @@ fn range_text(s: &Session, a: &Pos, b: &Pos) -> String {
     out
 }
 
-fn paragraph_index(s: &Session, path: &Path) -> Option<usize> {
-    s.doc.para_paths(StoryRef::Body).iter().position(|p| p == path)
+/// The paragraph's index in its story.
+fn paragraph_index(s: &Session, story: StoryRef, path: &Path) -> Option<usize> {
+    s.doc.para_paths(story).iter().position(|p| p == path)
 }
 
 /// Up to 40 characters around a change, for people and agents to see where it is.
@@ -459,7 +477,7 @@ fn report(s: &mut Session, v: &Value) -> CmdResult {
         *counts.entry(e.kind).or_default() += 1;
         let mut item = json!({
             "id": e.id, "kind": e.kind, "author": e.author, "date": e.date, "text": e.text,
-            "paragraph": paragraph_index(s, &e.a.path), "location": {"start": loc(&e.a), "end": loc(&e.b)},
+            "in": story_label(s, e.a.story), "paragraph": paragraph_index(s, e.a.story, &e.a.path), "location": {"start": loc(&e.a), "end": loc(&e.b)},
             "context": context(s, &e.a, &e.b),
         });
         // WHIQ (item 66): a row inserted or deleted as a whole (its text is the row's, cell by cell)
@@ -477,7 +495,7 @@ fn report(s: &mut Session, v: &Value) -> CmdResult {
         .filter_map(|(id, at)| {
             let c = s.doc.comments.get(&id)?;
             let body = s.doc.parts.get(&c.part).map(|p| p.blocks.iter().filter_map(|b| b.as_para()).map(|p| p.plain_text()).collect::<Vec<_>>().join("\n")).unwrap_or_default();
-            Some(json!({"id": id, "author": c.author, "date": c.date, "text": body, "resolved": c.resolved, "parent": c.parent, "paragraph": at.as_ref().and_then(|a| paragraph_index(s, &a.path)), "location": at.as_ref().map(loc)}))
+            Some(json!({"id": id, "author": c.author, "date": c.date, "text": body, "resolved": c.resolved, "parent": c.parent, "paragraph": at.as_ref().and_then(|a| paragraph_index(s, a.story, &a.path)), "location": at.as_ref().map(loc)}))
         })
         .collect();
     Ok(json!({"changes": list, "comments": comments, "authors": authors, "counts": counts}))
@@ -503,24 +521,55 @@ fn resolve(s: &mut Session, v: &Value) -> CmdResult {
     };
     let mut done: Vec<String> = Vec::new();
     let mut tried: BTreeSet<String> = BTreeSet::new();
+    // The change resolved last and how many changes there were then: an id counts as tried only when resolving it changed
+    // nothing (WHIQ item 70: ids are made of what a change is, so after others go a different but identical change can take an
+    // id already resolved, and was then left as "tried")
+    let mut last: Option<(String, usize)> = None;
     // One change at a time, from the end of the document back, the list read again after each
     // (resolving one end of a move resolves the other).
     for _ in 0..100_000 {
         let list = entries(s);
+        if let Some((id, before)) = last.take() {
+            if list.len() >= before {
+                tried.insert(id.clone());
+                done.retain(|d| *d != id);
+            }
+        }
         let Some(e) = list.iter().rev().find(|e| wanted(e) && !tried.contains(&e.id)) else { break };
-        tried.insert(e.id.clone());
+        // Ids asked for by name are each resolved once (an identical change renumbered to that id after is not the one asked for)
+        if ids.is_empty() {
+            last = Some((e.id.clone(), list.len()));
+        } else {
+            tried.insert(e.id.clone());
+        }
         if let Some(id) = &e.style {
             if let Some(st) = s.doc.styles.styles.iter_mut().find(|x| &x.id == id) {
                 super::fmt_revisions::resolve_style(st, accept);
             }
         } else if let Some(part) = &e.part {
             super::review::resolve_part(s, e.a.story, part, accept)?;
+        } else if matches!(e.kind, "insert" | "delete")
+            && e.a == e.b
+            && s.doc.para(e.a.story, &e.a.path).is_some_and(|p| e.a.off == p.len() && (p.mark.ins.is_some() || p.mark.del.is_some()))
+        {
+            // WHIQ (item 70): a paragraph mark's own change, resolved itself (the caret at the paragraph's end took the tracked text
+            // before it instead, so the mark stayed tracked while reported resolved)
+            let len = e.a.off;
+            super::review::resolve_para(s, e.a.story, &e.a.path.clone(), len, len, true, false, accept)?;
         } else {
             s.sel = Selection { anchor: e.a.clone(), focus: e.b.clone() };
             super::review::resolve_sel_with(s, accept, false)?;
         }
         done.push(e.id.clone());
     }
+    // The last change resolved: whether it went
+    if let Some((id, before)) = last.take()
+        && entries(s).len() >= before
+    {
+        done.retain(|d| *d != id);
+    }
+    let mut seen = BTreeSet::new();
+    done.retain(|d| seen.insert(d.clone()));
     let not_found: Vec<&String> = ids.iter().filter(|i| !done.iter().any(|d| d.eq_ignore_ascii_case(i))).collect();
     let remaining = entries(s).len();
     s.clamp_selection();
