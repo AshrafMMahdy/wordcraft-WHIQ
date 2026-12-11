@@ -1189,11 +1189,25 @@ fn diff_blocks(old: &[Arc<Block>], new: &[Arc<Block>], cx: &mut DiffCx) -> (Vec<
                             out.push(Arc::new(Block::Table(t)));
                         }
                         _ => {
+                            // WHIQ (item 66): a table deleted or inserted whole is its rows deleted or inserted (Accept All takes it away
+                            // or keeps it, as in Word)
+                            let rows = |mut x: Block, del: bool| {
+                                if let Block::Table(t) = &mut x {
+                                    for r in &mut t.rows {
+                                        if del {
+                                            r.props.del = Some(cx.del);
+                                        } else {
+                                            r.props.ins = Some(cx.ins);
+                                        }
+                                    }
+                                }
+                                x
+                            };
                             if let Some(x) = a {
-                                out.push(Arc::new(mark_block(x, &|c| c.del = Some(cx.del))));
+                                out.push(Arc::new(rows(mark_block(x, &|c| c.del = Some(cx.del)), true)));
                             }
                             if let Some(x) = b {
-                                out.push(Arc::new(mark_block(x, &|c| c.ins = Some(cx.ins))));
+                                out.push(Arc::new(rows(mark_block(x, &|c| c.ins = Some(cx.ins)), false)));
                             }
                             changes += 1;
                         }
@@ -1457,7 +1471,9 @@ fn inspect_doc(s: &mut Session, v: &Value) -> CmdResult {
     let hidden = hidden_text(&s.doc);
     let report = json!({
         "comments": s.doc.comments.len(),
-        "revisions": s.doc.para_paths(StoryRef::Body).iter().filter(|p| s.doc.para(StoryRef::Body, p).is_some_and(|x| x.runs.iter().any(|r| r.props.ins.is_some() || r.props.del.is_some()))).count(),
+        // WHIQ (item 66): the tracked changes in the body, as the Reviewing Pane lists them (a table row inserted or deleted as a
+        // row is one, with its text; before, the paragraphs holding tracked text were counted and an empty row was none)
+        "revisions": super::review::changes(s).len(),
         "properties": !s.doc.core.creator.is_empty() || !s.doc.core.last_modified_by.is_empty(),
         "hiddenText": !hidden.is_empty(),
         "hiddenCount": hidden.len(),

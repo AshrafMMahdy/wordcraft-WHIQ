@@ -149,10 +149,10 @@ pub struct LayoutOptions {
     /// Transient read-only line-spacing override; ignored by print/export views.
     pub read_line_spacing: Option<f32>,
     pub show_hidden: bool,
-    /// Final text ("No Markup"): tracked deletions take no space and draw nothing.
     /// WHIQ (item 66): the markup is shown with its insertions and deletions: a table row tracked as inserted or deleted gets
     /// Word's highlight of inserted and deleted cells.
     pub row_revisions: bool,
+    /// Final text ("No Markup"): tracked deletions take no space and draw nothing.
     pub hide_deleted: bool,
     /// Show revisions in balloons: tracked deletions in the body take no space and draw nothing
     /// (the editor shows them in balloons beside the page). Headers, footers, notes and text
@@ -3845,7 +3845,9 @@ fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc::Table, bl
     }
     // A table in the text flow starts below the floating objects in its way.
     below_floats(pb, pb.col_x() + tl.x, pb.col_x() + tl.x + tl.width);
-    let header_rows: Vec<usize> = (0..t.rows.len()).take_while(|r| t.rows.get(*r).is_some_and(|row| row.props.header)).collect();
+    // WHIQ (item 66): the document's row each laid-out row is (deleted rows are left out with No Markup)
+    let doc_row = |ri: usize| tl.rows.get(ri).and_then(|x| t.rows.get(x.row));
+    let header_rows: Vec<usize> = (0..tl.rows.len()).take_while(|r| doc_row(*r).is_some_and(|row| row.props.header)).collect();
     // Header rows are re-placed on every page a table spills onto, so a table with many header
     // rows that each spill onto their own page is O(header rows × pages) placed items — a few KB
     // of document can otherwise fill memory. Once this many header rows have been repeated across
@@ -3873,7 +3875,7 @@ fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc::Table, bl
         && let Some(row) = tl.rows.get(first)
     {
         let room = pb.bottom - pb.y - tl.rows.iter().take(first).map(|r| r.height).sum::<f32>();
-        let splittable = !t.rows.get(first).is_some_and(|r| r.props.cant_split);
+        let splittable = !doc_row(first).is_some_and(|r| r.props.cant_split);
         if row.height > room + 0.01 && !(splittable && table::split_row(row, room).is_some()) {
             pb.advance(block, body_top);
         }
@@ -3881,10 +3883,7 @@ fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc::Table, bl
     for (ri, row) in tl.rows.iter().enumerate() {
         // Word never splits a row of an exact height: it moves on whole.
         let splittable = !header_rows.contains(&ri)
-            && !t
-                .rows
-                .get(ri)
-                .is_some_and(|r| r.props.cant_split || (r.props.height_rule == HeightRule::Exact && r.props.height.is_some_and(|h| h > 0.0)));
+            && !doc_row(ri).is_some_and(|r| r.props.cant_split || (r.props.height_rule == HeightRule::Exact && r.props.height.is_some_and(|h| h > 0.0)));
         let mut rest: Option<table::RowLayout> = None;
         // On a new page holding only the repeated header rows.
         let mut fresh = false;
@@ -3898,7 +3897,7 @@ fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc::Table, bl
             // height is left; it starts the next page whole.
             let room = pb.bottom - pb.y;
             let short_of_min = rest.is_none()
-                && t.rows.get(ri).is_some_and(|r| {
+                && doc_row(ri).is_some_and(|r| {
                     r.props.height_rule == wordcraft_doc::props::HeightRule::AtLeast
                         && r.props.height.is_some_and(|h| h > room + 0.01 && h <= pb.bottom - body_top + 0.01)
                 });

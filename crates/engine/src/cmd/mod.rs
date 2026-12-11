@@ -231,6 +231,25 @@ pub(crate) fn track_delete(s: &mut Session, a: &Pos, b: &Pos) -> Result<Pos, Cmd
 /// [`track_delete`] marking the deleted text with revision `rid`.
 pub(crate) fn track_delete_as(s: &mut Session, a: &Pos, b: &Pos, rid: u32) -> Result<Pos, CmdError> {
     let author = s.author.clone();
+    // WHIQ (item 66): the tables this deletion takes away whole without tracking: their rows are deleted rows (of a plain
+    // deletion also when the text is one end of a move — Word tracks moves of text, not of rows); a row this author inserted
+    // goes, after the text pass (its text is this author's insertion, removed below)
+    let whole = tables_deleted_whole(s, a, b);
+    let mut own_rows = false;
+    if !whole.is_empty() {
+        let row_rid =
+            if s.doc.revisions.get(rid as usize).is_some_and(|x| x.move_name.is_some()) { new_revision(s, RevisionKind::Delete) } else { rid };
+        for tp in &whole {
+            let owns: Vec<bool> = s.doc.table(a.story, tp).map_or(Vec::new(), |t| {
+                t.rows.iter().map(|r| r.props.ins.and_then(|i| s.doc.revisions.get(i as usize)).is_some_and(|rv| rv.author == author)).collect()
+            });
+            own_rows |= owns.iter().any(|x| *x);
+            let t = s.doc.table_mut(a.story, tp)?;
+            for row in t.rows.iter_mut().filter(|r| r.props.del.is_none()) {
+                row.props.del = Some(row_rid);
+            }
+        }
+    }
     // Remove text this author inserted (it never existed for the reader); mark the rest.
     let paths = s.doc.paths_between(a, b);
     for path in paths.iter().rev() {
@@ -258,11 +277,14 @@ pub(crate) fn track_delete_as(s: &mut Session, a: &Pos, b: &Pos, rid: u32) -> Re
         // a mark this author inserted is removed (the paragraphs join again), any other is
         // marked deleted; one already deleted keeps its deletion. Done after the text so a join
         // can't pull the next paragraph's text into this one's range.
-        if *path != b.path && has_next_para(s, a.story, path) {
+        // WHIQ (item 66): before a table this deletion takes whole, the mark is in the range too (accepted, the paragraphs on
+        // either side join once the table has gone, as without tracking)
+        let before_whole = whole.contains(&path.with_last(path.last().saturating_add(1)));
+        if *path != b.path && (has_next_para(s, a.story, path) || before_whole) {
             let (ins, del) = s.doc.para(a.story, path).map(|p| (p.mark.ins, p.mark.del)).unwrap_or_default();
             if del.is_none() {
                 let own = ins.and_then(|i| s.doc.revisions.get(i as usize)).is_some_and(|rv| rv.author == author);
-                if own {
+                if own && !before_whole {
                     join_next_para(s, a.story, path)?;
                 } else {
                     let p = s.doc.para_mut(a.story, path)?;
@@ -272,7 +294,69 @@ pub(crate) fn track_delete_as(s: &mut Session, a: &Pos, b: &Pos, rid: u32) -> Re
             }
         }
     }
+    if own_rows {
+        let mine = author_revisions(&s.doc.revisions, &author);
+        drop_own_deleted_rows(s.doc.story_mut(a.story)?, &mine, 0);
+        if s.doc.story(a.story).is_some_and(|x| x.is_empty()) {
+            s.doc.story_mut(a.story)?.push(wordcraft_doc::para_block(wordcraft_doc::Paragraph::new()));
+        }
+        return Ok(s.doc.clamp(a));
+    }
     Ok(a.clone())
+}
+
+/// The indexes of the revisions `author` made.
+fn author_revisions(revs: &[wordcraft_doc::Revision], author: &str) -> Vec<u32> {
+    revs.iter().enumerate().filter(|(_, r)| r.author == author).map(|(i, _)| i as u32).collect()
+}
+
+/// WHIQ (item 66): rows inserted and deleted by the same author (`mine`: that author's revisions) go — never there for the
+/// reader — and a table left with no row goes too.
+fn drop_own_deleted_rows(blocks: &mut wordcraft_doc::Blocks, mine: &[u32], depth: usize) {
+    if depth > fmt_revisions::MAX_DEPTH {
+        return;
+    }
+    let ours = |x: Option<u32>| x.is_some_and(|i| mine.contains(&i));
+    for b in blocks.iter_mut() {
+        if !matches!(&**b, wordcraft_doc::Block::Table(_)) {
+            continue;
+        }
+        let wordcraft_doc::Block::Table(t) = std::sync::Arc::make_mut(b) else { continue };
+        if t.rows.iter().any(|r| ours(r.props.ins) && ours(r.props.del)) {
+            t.rows.retain(|r| !(ours(r.props.ins) && ours(r.props.del)));
+        }
+        for r in &mut t.rows {
+            for c in &mut r.cells {
+                drop_own_deleted_rows(&mut c.blocks, mine, depth + 1);
+            }
+        }
+    }
+    blocks.retain(|b| !matches!(&**b, wordcraft_doc::Block::Table(t) if t.rows.is_empty()));
+}
+
+/// WHIQ (item 66): the tables a deletion of `a..b` takes away whole without tracking ([`wordcraft_doc::Document::delete_range`]):
+/// the tables strictly between its two ends in one container; from a top-level paragraph into a table, the top-level tables before
+/// that one; from the very start of a top-level table to a top-level paragraph, the top-level tables from it on.
+fn tables_deleted_whole(s: &Session, a: &Pos, b: &Pos) -> Vec<wordcraft_doc::Path> {
+    let (a, b) = if a <= b { (a, b) } else { (b, a) };
+    let is_table = |path: &wordcraft_doc::Path| s.doc.container(a.story, path).is_some_and(|bl| bl.get(path.last()).is_some_and(|x| x.as_table().is_some()));
+    let mut out = Vec::new();
+    if a.path == b.path {
+        return out;
+    }
+    if a.path.parent() == b.path.parent() {
+        out.extend((a.path.last() + 1..b.path.last()).map(|k| a.path.with_last(k)).filter(|p| is_table(p)));
+    } else if a.path.depth() == 0 && b.path.depth() > 0 {
+        let first_b = b.path.0.first().copied().unwrap_or(0) as usize;
+        out.extend((a.path.last() + 1..first_b).map(wordcraft_doc::Path::top).filter(|p| is_table(p)));
+    } else if a.path.depth() > 0 && b.path.depth() == 0 && a.off == 0 {
+        let ta = a.path.0.first().copied().unwrap_or(0) as usize;
+        let first = s.doc.table(a.story, &wordcraft_doc::Path::top(ta)).and_then(|t| review::edge_para(t, &wordcraft_doc::Path::top(ta), None, None, true));
+        if first.as_ref() == Some(&a.path) {
+            out.extend((ta..b.path.last()).map(wordcraft_doc::Path::top).filter(|p| is_table(p)));
+        }
+    }
+    out
 }
 
 /// Insert typed text at the caret (replacing the selection), with pending formatting and track changes.

@@ -220,6 +220,13 @@ pub fn plan(doc: &Document, part_chars: usize, picture_budget: u64) -> Vec<Piece
 }
 
 /// How many rows at the top of `t` repeat as header rows.
+/// WHIQ (item 66): whether the cell (`ri`, `ci`) continues a vertical merge drawn in the row shown above it (`rows[pos - 1]`):
+/// not when that row has no merged cell there, as when the merge started in a row left out (tracked as deleted, No Markup).
+fn merged_above(t: &Table, rows: &[usize], pos: usize, ri: usize, ci: usize) -> bool {
+    let Some(&p) = pos.checked_sub(1).and_then(|q| rows.get(q)) else { return false };
+    t.cell_at_grid(p, t.grid_col(ri, ci)).and_then(|k| t.rows.get(p).and_then(|r| r.cells.get(k))).is_some_and(|c| c.props.vmerge != VMerge::None)
+}
+
 fn header_rows(t: &Table) -> usize {
     t.rows.iter().take_while(|r| r.props.header).count()
 }
@@ -342,8 +349,8 @@ body{margin:0;background:#e8e6e1;font-family:Calibri,Carlito,'Segoe UI',Arial,sa
 .pgbrk{display:block;border-top:1px dashed #b9b4aa;margin:6pt 0;height:0}
 .colbrk{display:block;border-top:1px dotted #d8d4cc;margin:4pt 0;height:0}
 ins.rv-ins{color:#1a5fb4;text-decoration:underline}
-tr.rv-row-ins>td{background:#cce5ff}
-tr.rv-row-del>td{background:#ffcce5}
+tr.rv-row-ins>td{background:#cce5ff!important}
+tr.rv-row-del>td{background:#ffcce5!important}
 del.rv-del{color:#c01c28;text-decoration:line-through}
 ins.rv-mv{color:#26a269;text-decoration:underline double}
 del.rv-mv{color:#26a269;text-decoration:line-through double}
@@ -1453,7 +1460,6 @@ impl<'a> Walker<'a> {
 
     fn table_html(&mut self, t: &Table, window: Option<(usize, usize)>, depth: usize, out: &mut String) {
         let doc = self.doc;
-        self.stats.tables += 1;
         let ts: Option<TableStyleProps> = t.props.style.as_deref().and_then(|s| doc.styles.table_style(s));
         let ncols = t.cols().max(1);
         let nrows = t.rows.len();
@@ -1461,6 +1467,11 @@ impl<'a> Walker<'a> {
         let heads = if r0 > 0 { header_rows(t).min(r0) } else { 0 };
         // WHIQ (item 66): without the markup a row tracked as deleted is not drawn (the final text, as Word's No Markup)
         let rows: Vec<usize> = (0..heads).chain(r0..r1).filter(|ri| self.markup || t.rows.get(*ri).is_none_or(|r| r.props.del.is_none())).collect();
+        if rows.is_empty() {
+            // Every row tracked as deleted: no table in the final text
+            return;
+        }
+        self.stats.tables += 1;
         // Table-level borders: the style's whole-table borders under the table's own.
         let mut tb = ts.as_ref().and_then(|s| s.parts.borders).unwrap_or_default();
         if let Some(own) = &t.props.borders {
@@ -1499,6 +1510,7 @@ impl<'a> Walker<'a> {
         }
         let band = ts.as_ref().and_then(|s| s.parts.band_size).unwrap_or(1);
         let last = rows.last().copied().unwrap_or(0);
+        let above_merged = |pos: usize, ri: usize, ci: usize| merged_above(t, &rows, pos, ri, ci);
         for (pos, &ri) in rows.iter().enumerate() {
             let Some(row) = t.rows.get(ri) else { continue };
             let mut rcss = String::new();
@@ -1524,7 +1536,8 @@ impl<'a> Walker<'a> {
                 let span = cell.span();
                 // A cell continuing a vertical merge is drawn by the cell above (unless that one is
                 // in an earlier part).
-                if cell.props.vmerge == VMerge::Continue && pos > 0 && pos != heads {
+                // WHIQ (item 66): one whose merge started in a row left out (tracked as deleted) starts it here
+                if cell.props.vmerge == VMerge::Continue && pos > 0 && pos != heads && above_merged(pos, ri, ci) {
                     g += span;
                     continue;
                 }
@@ -1985,7 +1998,6 @@ impl<'a> Walker<'a> {
     }
 
     fn table_md(&mut self, t: &Table, window: Option<(usize, usize)>, depth: usize) -> String {
-        self.stats.tables += 1;
         let nrows = t.rows.len();
         let ncols = t.cols().max(1);
         let (r0, r1) = window.map_or((0, nrows), |(a, b)| (a.min(nrows), b.min(nrows)));
@@ -1993,6 +2005,11 @@ impl<'a> Walker<'a> {
         // WHIQ (item 66): without the markup a row tracked as deleted is left out; with it, the rows inserted or deleted as a whole
         // are noted under the table (Markdown has no mark for a row)
         let rows: Vec<usize> = (0..heads).chain(r0..r1).filter(|ri| self.markup || t.rows.get(*ri).is_none_or(|r| r.props.del.is_none())).collect();
+        if rows.is_empty() {
+            // Every row tracked as deleted: no table in the final text
+            return String::new();
+        }
+        self.stats.tables += 1;
         let mut tracked_rows = Vec::new();
         let mut grid: Vec<Vec<String>> = Vec::new();
         let mut merges = Vec::new();
@@ -2012,11 +2029,11 @@ impl<'a> Walker<'a> {
             let mut g = row.props.grid_before as usize;
             for (ci, cell) in row.cells.iter().enumerate() {
                 let span = cell.span();
-                if cell.props.vmerge == VMerge::Continue && pos > 0 {
+                if cell.props.vmerge == VMerge::Continue && merged_above(t, &rows, pos, ri, ci) {
                     g += span;
                     continue;
                 }
-                if cell.props.vmerge == VMerge::Restart {
+                if cell.props.vmerge != VMerge::None {
                     let mut n = 1;
                     for &below in rows.iter().skip(pos + 1) {
                         let cont = t

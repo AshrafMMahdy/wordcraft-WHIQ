@@ -330,7 +330,15 @@ fn save(s: &mut Session, v: &Value) -> CmdResult {
         s.dirty = false;
         s.mark_saved();
     }
-    Ok(json!({"saved": true, "path": path.to_string_lossy(), "encrypted": encrypted}))
+    let mut out = json!({"saved": true, "path": path.to_string_lossy(), "encrypted": encrypted});
+    // WHIQ (item 66): said, not dropped silently — these formats have no mark for a table row inserted or deleted as a row
+    if (matches!(ext.as_str(), "odt" | "rtf") || opts.word2003) && super::review::has_row_changes(&s.doc) {
+        out["notKept"] = json!(format!(
+            "Table rows inserted or deleted with Track Changes: {} has no mark for a row, so they are saved as plain rows (their text keeps its tracked marks). Save as .docx to keep them.",
+            if opts.word2003 { "Word 2003 XML".to_string() } else { format!(".{ext}") }
+        ));
+    }
+    Ok(out)
 }
 
 /// Does `path` hold a Word 2003 XML Document already (so a plain save keeps that format)?
@@ -497,7 +505,21 @@ fn inspect(s: &mut Session, v: &Value) -> CmdResult {
                             .collect()
                     })
                     .collect();
-                blocks.push(json!({"index": i, "type": "table", "rows": t.rows.len(), "cols": t.cols(), "style": t.props.style, "cells": cells}));
+                let mut o = json!({"index": i, "type": "table", "rows": t.rows.len(), "cols": t.cols(), "style": t.props.style, "cells": cells});
+                // WHIQ (item 66): the rows inserted or deleted as rows with Track Changes on (0-based, as `cells`)
+                let mut tracked = Vec::new();
+                for (r, x) in t.rows.iter().enumerate() {
+                    for (rev, kind) in [(x.props.ins, "insert"), (x.props.del, "delete")] {
+                        if let Some(i) = rev {
+                            let author = s.doc.revisions.get(i as usize).map(|v| v.author.clone()).unwrap_or_default();
+                            tracked.push(json!({"row": r, "kind": kind, "author": author}));
+                        }
+                    }
+                }
+                if !tracked.is_empty() {
+                    o["trackedRows"] = json!(tracked);
+                }
+                blocks.push(o);
             }
         }
     }

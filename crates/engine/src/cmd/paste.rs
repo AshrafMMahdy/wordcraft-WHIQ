@@ -257,6 +257,13 @@ pub fn insert(s: &mut Session, mut frag: Fragment) -> Result<(), CmdError> {
             None => super::new_revision(s, wordcraft_doc::RevisionKind::Insert),
         };
         rid = Some(r);
+        // WHIQ (item 66): a table's rows are inserted rows of their own revision, also when the text comes as one end of a move
+        // (Word tracks moves of text, not of rows)
+        let row_rev = if s.doc.revisions.get(r as usize).is_some_and(|x| x.move_name.is_some()) {
+            super::new_revision(s, wordcraft_doc::RevisionKind::Insert)
+        } else {
+            r
+        };
         for b in &mut frag.blocks {
             each_para(b, 0, &mut |p| {
                 for run in &mut p.runs {
@@ -271,7 +278,7 @@ pub fn insert(s: &mut Session, mut frag: Fragment) -> Result<(), CmdError> {
             // table's rows go in with the row that holds them)
             if let wordcraft_doc::Block::Table(t) = b {
                 for row in &mut t.rows {
-                    (row.props.ins, row.props.del) = (Some(r), None);
+                    (row.props.ins, row.props.del) = (Some(row_rev), None);
                 }
             }
         }

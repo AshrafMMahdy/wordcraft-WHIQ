@@ -843,6 +843,8 @@ impl Session {
             view: ViewMode::Print,
             comment_balloons: markup && self.prefs.markup.comments,
             row_revisions: markup && self.prefs.markup.insertions_deletions,
+            // WHIQ (item 66): without Print Markup the final text is printed (as the PDF export does): deletions take no room
+            hide_deleted: !markup,
             ..Default::default()
         };
         Arc::new(wordcraft_layout::layout(&self.doc, &mut LayoutCache::new(), &opts))
@@ -859,6 +861,7 @@ impl Session {
             view: ViewMode::Print,
             comment_balloons: markup && self.prefs.markup.comments,
             row_revisions: markup && self.prefs.markup.insertions_deletions,
+            hide_deleted: !markup,
             window: Some(window),
             ..Default::default()
         };

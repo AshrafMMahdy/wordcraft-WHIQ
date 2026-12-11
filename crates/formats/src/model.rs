@@ -951,7 +951,11 @@ fn flow_blocks(doc: &Document, bl: &Blocks, depth: usize, tracked: bool) -> Vec<
     for b in bl {
         match &**b {
             Block::Para(p) => out.extend(flow_paras_in(doc, p, tracked).into_iter().map(FBlock::Para)),
-            Block::Table(t) if depth < MAX_DEPTH => out.push(FBlock::Table(flow_table(doc, t, depth, tracked))),
+            // WHIQ (item 66): a table whose every row is tracked as deleted is not in the final text
+            Block::Table(t) if depth < MAX_DEPTH && (tracked || t.rows.iter().any(|r| r.props.del.is_none())) => {
+                out.push(FBlock::Table(flow_table(doc, t, depth, tracked)))
+            }
+            Block::Table(_) if depth < MAX_DEPTH => {}
             Block::Table(t) => {
                 for r in &t.rows {
                     for c in &r.cells {
@@ -966,13 +970,16 @@ fn flow_blocks(doc: &Document, bl: &Blocks, depth: usize, tracked: bool) -> Vec<
 
 fn flow_table(doc: &Document, t: &Table, depth: usize, tracked: bool) -> FTable {
     let mut rows = Vec::new();
-    // WHIQ (item 66): the final text has no row tracked as deleted (as Word's No Markup); a flow that keeps the changes keeps the
-    // row with its text marked deleted
-    let gone = |r: &wordcraft_doc::table::Row| !tracked && r.props.del.is_some();
+    // WHIQ (item 66): the final text has no row tracked as deleted (as Word's No Markup; a merge that started in one starts at
+    // the next row kept); a flow that keeps the changes keeps the row with its text marked deleted
+    let kept;
+    let t = if !tracked && t.rows.iter().any(|r| r.props.del.is_some()) {
+        kept = t.kept_rows(|r| r.props.del.is_none());
+        &kept
+    } else {
+        t
+    };
     for (ri, r) in t.rows.iter().enumerate() {
-        if gone(r) {
-            continue;
-        }
         let header = r.props.header || (ri == 0 && t.props.look.header_row && t.rows.len() > 1);
         let mut cells = Vec::new();
         for (ci, c) in r.cells.iter().enumerate() {
@@ -984,9 +991,7 @@ fn flow_table(doc: &Document, t: &Table, depth: usize, tracked: bool) -> FTable 
                     if !cont {
                         break;
                     }
-                    if !gone(below) {
-                        rowspan += 1;
-                    }
+                    rowspan += 1;
                 }
             }
             cells.push(Cell {

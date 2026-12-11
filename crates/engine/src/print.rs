@@ -150,6 +150,8 @@ impl Session {
             view: wordcraft_layout::ViewMode::Print,
             comment_balloons: markup.markup && self.prefs.markup.comments,
             row_revisions: markup.markup && self.prefs.markup.insertions_deletions,
+            // WHIQ (item 66): without Print Markup the final text is printed (as the PDF export does): deletions take no room
+            hide_deleted: !markup.markup,
             ..Default::default()
         };
         if !wordcraft_layout::can_stream(&self.doc, &lo) {

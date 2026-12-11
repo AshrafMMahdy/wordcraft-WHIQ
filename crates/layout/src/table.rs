@@ -23,6 +23,8 @@ pub struct RowLayout {
     pub bottom: f32,
     /// The row's cells: the items each one owns and where its content ends.
     pub cells: Vec<CellPart>,
+    /// WHIQ (item 66): the document's row this lays out (the same index unless deleted rows are left out, No Markup).
+    pub row: usize,
 }
 
 /// A cell of a [`RowLayout`].
@@ -359,7 +361,7 @@ pub fn layout_table(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], ava
         if keep.is_empty() {
             return TableLayout { x: 0.0, width: 0.0, rows: Vec::new() };
         }
-        let shown = Table { rows: keep.iter().map(|i| t.rows[*i].clone()).collect(), ..t.clone() };
+        let shown = t.kept_rows(|r| r.props.del.is_none());
         return layout_table_in(ctx, story, &shown, path, avail, depth, &keep);
     }
     layout_table_in(ctx, story, t, path, avail, depth, &[])
@@ -779,7 +781,7 @@ fn layout_table_in(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], avai
             });
             parts.push(CellPart { items: first..items.len(), end });
         }
-        out.push(RowLayout { height: rh, items, bottom: bottoms.get(ri).copied().unwrap_or(0.0), cells: parts });
+        out.push(RowLayout { height: rh, items, bottom: bottoms.get(ri).copied().unwrap_or(0.0), cells: parts, row: doc_row(ri) });
     }
     TableLayout { x, width: total, rows: out }
 }
@@ -991,8 +993,8 @@ pub fn split_row(row: &RowLayout, cut: f32) -> Option<(RowLayout, RowLayout)> {
     }
     // The part left on the page is placed and never split again.
     Some((
-        RowLayout { height: cut, items: a, bottom: row.bottom, cells: Vec::new() },
-        RowLayout { height, items: b, bottom: row.bottom, cells: parts },
+        RowLayout { height: cut, items: a, bottom: row.bottom, cells: Vec::new(), row: row.row },
+        RowLayout { height, items: b, bottom: row.bottom, cells: parts, row: row.row },
     ))
 }
 

@@ -598,6 +598,10 @@ fn tab(s: &mut Session, _: &Value) -> CmdResult {
         let row_len = t.rows.get(r).map(|x| x.cells.len()).unwrap_or(0);
         let (nr, nc) = if c + 1 < row_len { (r, c + 1) } else { (r + 1, 0) };
         if nr >= t.rows.len() {
+            if t.rows.len() >= wordcraft_doc::table::MAX_ROWS {
+                let have = t.rows.len();
+                return Err(super::table::rows_full(s, have));
+            }
             // WHIQ (item 66): with Track Changes on the new row is a tracked insertion, as Word marks it
             let rid = s.doc.settings.track_changes.then(|| super::new_revision(s, wordcraft_doc::RevisionKind::Insert));
             let t = s.doc.table_mut(story, &tpath)?;

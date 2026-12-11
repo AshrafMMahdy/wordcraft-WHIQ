@@ -326,7 +326,8 @@ fn delete_columns_leaves_a_merged_cell_that_keeps_a_column_alone() {
 
 #[test]
 fn tracked_row_deletes_over_tracked_changes_reject_back_to_the_original() {
-    for id in ["table.deleteRow"] {
+    {
+        let id = "table.deleteRow";
         let mut s = table_session();
         run(&mut s, "review.trackChanges", json!({"value": true}));
         caret_in(&mut s, 0, 0, 2);

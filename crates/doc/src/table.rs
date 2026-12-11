@@ -99,6 +99,8 @@ pub struct WrapTag {
 }
 
 /// Hard limits that keep hostile input from exhausting memory.
+// AGREED LIMIT (owner, 2026-11-28): 32,767 rows a table (Word's own) — Insert Rows and Tab past it are refused in words — why:
+// item 26 rule 6, "Necessary limits - agreed" — necessary (Word's own limit).
 pub const MAX_ROWS: usize = 32_767;
 pub const MAX_COLS: usize = 63;
 
@@ -135,6 +137,26 @@ impl Table {
     /// Grid column where cell `c` of row `r` starts.
     pub fn grid_col(&self, r: usize, c: usize) -> usize {
         self.rows.get(r).map(|row| row.cells.iter().take(c).map(Cell::span).sum()).unwrap_or(0)
+    }
+
+    /// WHIQ (item 66): this table with only the rows `keep` takes (the final text leaves rows tracked as deleted out); a
+    /// vertical merge that started in a row left out starts at its first row kept, as Word's No Markup shows it.
+    pub fn kept_rows(&self, keep: impl Fn(&Row) -> bool) -> Table {
+        let mut t = self.clone();
+        t.rows.retain(|r| keep(r));
+        for r in 0..t.rows.len() {
+            for c in 0..t.rows[r].cells.len() {
+                if t.rows[r].cells[c].props.vmerge != VMerge::Continue {
+                    continue;
+                }
+                let g = t.grid_col(r, c);
+                let above = r.checked_sub(1).and_then(|p| t.cell_at_grid(p, g).and_then(|k| t.rows[p].cells.get(k))).map(|x| x.props.vmerge);
+                if !matches!(above, Some(VMerge::Restart | VMerge::Continue)) {
+                    t.rows[r].cells[c].props.vmerge = VMerge::Restart;
+                }
+            }
+        }
+        t
     }
 
     /// Cell index in row `r` that covers grid column `g`.

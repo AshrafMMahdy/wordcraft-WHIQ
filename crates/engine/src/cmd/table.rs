@@ -505,6 +505,10 @@ pub(super) fn row(s: &mut Session, below: bool) -> CmdResult {
     let cells = selected_cells(s);
     let n = cells.iter().map(|x| x.0).collect::<std::collections::BTreeSet<_>>().len().max(1);
     // WHIQ (item 66): with Track Changes on the new rows are tracked insertions, as Word marks them
+    let have = s.doc.table(s.sel.focus.story, &tp).map_or(0, |t| t.rows.len());
+    if have + n > wordcraft_doc::table::MAX_ROWS {
+        return Err(rows_full(s, have));
+    }
     let rid = s.doc.settings.track_changes.then(|| super::new_revision(s, RevisionKind::Insert));
     let t = s.doc.table_mut(s.sel.focus.story, &tp)?;
     let at = if below { r + 1 } else { r };
@@ -515,6 +519,16 @@ pub(super) fn row(s: &mut Session, below: bool) -> CmdResult {
         }
     }
     fix_caret(s, &tp, if below { r + 1 } else { r }, c)
+}
+
+/// A table at Word's row limit: refused in words (Insert Rows, Tab in the last cell).
+pub(crate) fn rows_full(s: &mut Session, have: usize) -> CmdError {
+    let msg = format!(
+        "This table has {have} rows; a table holds at most {} (Word's limit). Start a new table below it (Split Table, or Insert Table after it).",
+        wordcraft_doc::table::MAX_ROWS
+    );
+    s.status = msg.clone();
+    CmdError::Failed(msg)
 }
 
 /// Insert Left / Right: a column beside the caret's cell; the caret goes into it.
