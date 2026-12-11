@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
-use wordcraft_doc::freeform::{FreePath, Freeform, InkTool, MAX_INK_PER_PAGE, MAX_POINTS};
+use wordcraft_doc::freeform::{FreePath, Freeform, InkTool, MAX_POINTS};
 use wordcraft_doc::para::{Anchor, Float, InlineObject, OBJ, ShapeKind, Wrap};
 use wordcraft_doc::props::Rgb;
 use wordcraft_doc::{CharProps, Pos, StoryRef};
@@ -180,8 +180,8 @@ impl DrawState {
     }
 }
 
-/// Thinnest and thickest ink, points. WHIQ (item 67): a width outside is refused in words (it was moved into range without a word);
-/// the range is one of our own (Word's Draw tab offers five pen thicknesses, 0.25 to 3.5 mm), put to the owner.
+// AGREED LIMIT (owner, 2026-12-11): 0.25 to 72 pt — an ink stroke's width; outside, refused in words — why: item 67.6, the owner kept it (it
+// takes in Word's five pen thicknesses, 0.25 to 3.5 mm) — arbitrary by agreement.
 const MIN_WIDTH: f32 = 0.25;
 const MAX_WIDTH: f32 = 72.0;
 /// How far from a stroke (beyond its half width) the eraser still takes it, points.
@@ -448,9 +448,6 @@ fn stroke(s: &mut Session, v: &Value) -> CmdResult {
     let (pw, ph) = (pg.w.max(1.0), pg.h.clamp(1.0, 1e5));
     let (pts, off_page) = points_param(v, MAX_POINTS, pw, ph)?;
     let first = *pts.first().ok_or_else(|| CmdError::Params("`points` has no usable point".into()))?;
-    if ink_on(s, &layout, page).len() >= MAX_INK_PER_PAGE {
-        return Err(CmdError::Failed(format!("page {page} already has {MAX_INK_PER_PAGE} ink strokes")));
-    }
     // The frame: the points' bounds, grown by half the width so the stroke's ends fit.
     let pad = width / 2.0;
     let (mut x0, mut y0, mut x1, mut y1) = (first[0], first[1], first[0], first[1]);

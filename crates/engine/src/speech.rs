@@ -22,6 +22,8 @@ const MAX_SENTENCE: usize = 600;
 /// Most sentences in one queue.
 const MAX_SENTENCES: usize = 20_000;
 /// Speed limits (1.0 = the normal speed).
+// AGREED LIMIT (owner, 2026-12-11): 0.5 to 3 times — Read Aloud's voice speed (the desktop app's text to speech); outside, refused in words —
+// why: item 67.6, the owner kept it (Word's slider range is not published) — arbitrary by agreement.
 pub const MIN_RATE: f32 = 0.5;
 pub const MAX_RATE: f32 = 3.0;
 /// Words per minute at speed 1.0 (`say` and `espeak` both default to about this).

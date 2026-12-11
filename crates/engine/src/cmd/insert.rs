@@ -164,7 +164,7 @@ fn table(s: &mut Session, v: &Value) -> CmdResult {
     // A table style only; a built-in one the file does not hold yet (Table Grid without one) is added on first use, as in Word
     t.props.style = match p::str(v, "style") {
         Some(st) => {
-            Some(s.doc.styles.use_style(st, wordcraft_doc::StyleKind::Table).ok_or_else(|| CmdError::Params(format!("no table style `{st}`")))?)
+            Some(s.doc.styles.use_style(st, wordcraft_doc::StyleKind::Table).ok_or_else(|| super::table_style::no_table_style(&s.doc.styles, st))?)
         }
         None => super::table_style::grid_style(s),
     };

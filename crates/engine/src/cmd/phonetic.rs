@@ -7,9 +7,6 @@ use wordcraft_doc::{InlineObject, Pos};
 
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
-/// Longest base or ruby text, characters: longer is refused in words. WHIQ (item 67): a number of our own, put to the owner.
-const MAX_CHARS: usize = 255;
-
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("format.phonetic", "Phonetic Guide", "Home › Font", phonetic).params(
@@ -28,14 +25,8 @@ fn phonetic(s: &mut Session, v: &Value) -> CmdResult {
     };
     let text: String = match rv {
         Value::Null => String::new(),
-        Value::String(t) => {
-            // WHIQ (item 67): refused in words past the length (it was cut without a word)
-            let t: String = t.chars().filter(|c| !c.is_control() && *c != OBJ).collect();
-            if t.chars().count() > MAX_CHARS {
-                return Err(CmdError::Params(format!("`ruby` is at most {MAX_CHARS} characters; it has {}, so nothing was done", t.chars().count())));
-            }
-            t
-        }
+        // WHIQ (item 67): whole (it was cut at 255 characters without a word; the owner removed the length, 67.6)
+        Value::String(t) => t.chars().filter(|c| !c.is_control() && *c != OBJ).collect(),
         _ => return Err(CmdError::Params("`ruby` must be a string or null".into())),
     };
     let text = text.trim().to_string();
@@ -104,9 +95,6 @@ fn phonetic(s: &mut Session, v: &Value) -> CmdResult {
     if base.is_empty() || base.chars().any(|c| c == OBJ || c.is_control()) {
         return Err(CmdError::Failed("a phonetic guide goes over plain text (no objects, tabs or breaks)".into()));
     }
-    if base.chars().count() > MAX_CHARS {
-        return Err(CmdError::Failed(format!("a phonetic guide covers at most {MAX_CHARS} characters")));
-    }
     let props = para.props_of_char(a.off).clone();
     let bsz = base_size(s, &a);
     let size = size.unwrap_or_else(|| default_size(bsz));
@@ -163,7 +151,7 @@ pub fn state(s: &Session) -> Value {
     }
     let (a, b) = s.sel.ordered();
     let base = if a.story == b.story && a.path == b.path { s.selected_text() } else { String::new() };
-    let base: String = base.chars().filter(|c| !c.is_control() && *c != OBJ).take(MAX_CHARS).collect();
+    let base: String = base.chars().filter(|c| !c.is_control() && *c != OBJ).collect();
     json!({"base": base, "ruby": "", "align": "center", "size": default_size(base_size(s, &a)), "offset": 0.0, "existing": false})
 }
 

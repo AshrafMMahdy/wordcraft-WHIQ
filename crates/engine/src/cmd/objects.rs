@@ -212,8 +212,8 @@ pub fn specs() -> Vec<CommandSpec> {
         .params(r#"{"tolerance"?: 0..255}"#)
         .when(has_picture),
         CommandSpec::new("picture.compress", "Compress Pictures", "Picture Format › Adjust", |s, v| {
-            // WHIQ (item 67): refused in words outside 32 to 20,000 px (it was moved into range without a word); the range is one of
-            // our own, put to the owner (Word's Compress Pictures picks a resolution in ppi)
+            // WHIQ (item 67): refused in words outside 32 to 20,000 px (it was moved into range without a word); to be rebuilt as Word's
+            // Compress Pictures (a resolution in ppi) — ledger item 72, the owner's 67.6
             let max = p::u64_in(v, "maxPixels", 32, 20_000)?.unwrap_or(1600) as u32;
             adjust(s, move |img| if img.width().max(img.height()) > max { img.resize(max, max, image::imageops::FilterType::Lanczos3) } else { img })
         })
@@ -246,7 +246,7 @@ pub fn specs() -> Vec<CommandSpec> {
         .when(has_picture),
         CommandSpec::new("picture.border", "Picture Border", "Picture Format › Picture Styles", |s, v| {
             // WHIQ (item 67): a colour that is not RRGGBB, or a width outside 1 to 200 px, is refused in words (read as black, or
-            // moved into range, without a word); the pixel range is one of our own, put to the owner
+            // moved into range, without a word); to be rebuilt as Word's picture outline — ledger item 72, the owner's 67.6
             let c = super::word_limits::color(v, "color")?.unwrap_or(Rgb::BLACK);
             let w = p::u64_in(v, "width", 1, 200)?.unwrap_or(4) as u32;
             adjust(s, move |img| frame(img, w, [c.0, c.1, c.2, 255]))

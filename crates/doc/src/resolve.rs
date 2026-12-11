@@ -270,6 +270,8 @@ impl ResolvedPara {
 }
 
 /// The largest indent in characters (Word allows indents up to 22").
+// AGREED LIMIT (owner, 2026-11-28): 1584 characters — an indent in character units drawn within it (para.set refuses more in words)
+// — why: item 26 rule 6 — necessary because the file keeps it in 1/100ths of a character, written within 1584 characters.
 const MAX_CHARS: f32 = 1584.0;
 
 impl StyleSheet {

@@ -13,8 +13,6 @@ use wordcraft_doc::{Cell, Table};
 
 use crate::CmdError;
 
-/// The longest formula accepted, in bytes: longer is refused in words. WHIQ (item 67): a number of our own, put to the owner.
-pub const MAX_FORMULA: usize = 512;
 /// The deepest nesting of parentheses, function calls, unary signs and `^` chains.
 const MAX_DEPTH: usize = 32;
 /// The most cells one evaluation reads; past it the formula is too complex to work out, so a
@@ -34,9 +32,6 @@ pub fn evaluate_with(
     c: usize,
     formula: &str,
 ) -> Result<f64, CmdError> {
-    if formula.len() > MAX_FORMULA {
-        return Err(syntax(format!("the formula is longer than {MAX_FORMULA} characters")));
-    }
     let body = formula.trim();
     let body = body.strip_prefix('=').unwrap_or(body);
     let mut parser = Parser { toks: tokenize(body)?, pos: 0, depth: 0 };
@@ -907,7 +902,6 @@ mod tests {
         // Forty ranges reaching to the last possible row and column would be about 80 million
         // grid positions; clamped to the table they are 6 numbers each, well inside the budget.
         let f = format!("=SUM({})", ["A1:BK32767"; 40].join(","));
-        assert!(f.len() <= MAX_FORMULA);
         assert_eq!(ev(&t, 2, 0, &f).unwrap(), 21.0 * 40.0);
     }
 

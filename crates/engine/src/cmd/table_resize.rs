@@ -18,6 +18,10 @@ use crate::{CmdError, CmdResult, CommandSpec, Session, p};
 
 /// How near (points) a border has to be to the pointer, by default.
 pub const REACH: f32 = 3.0;
+// AGREED LIMIT (owner, 2026-12-11): 0.5 to 24 pt — how near a table border the pointer has to be to grab it (the desktop app sends it from its
+// zoom; a value outside is taken at the nearest end: pointer geometry) — why: item 67.6, the owner kept it — arbitrary by agreement.
+pub const REACH_MIN: f32 = 0.5;
+pub const REACH_MAX: f32 = 24.0;
 /// The corner handle's side (points); it sits just outside the table's bottom-right corner.
 pub const HANDLE: f32 = 6.0;
 /// The narrowest column a drag leaves (points).
@@ -434,7 +438,7 @@ pub fn table_under(l: &DocLayout, doc: &Document, page: usize, x: f32, y: f32, r
     if !x.is_finite() || !y.is_finite() {
         return None;
     }
-    let reach = if reach.is_finite() { reach.clamp(0.5, 24.0) } else { REACH };
+    let reach = if reach.is_finite() { reach.clamp(REACH_MIN, REACH_MAX) } else { REACH };
     tables_on(l, doc, page)
         .into_iter()
         .filter(|t| t.ends_here && ((x >= t.left() && x <= t.right() && y >= t.top() && y <= t.bottom()) || on_handle(t, x, y, reach)))
@@ -447,7 +451,7 @@ pub fn resize_target(l: &DocLayout, doc: &Document, page: usize, x: f32, y: f32,
     if !x.is_finite() || !y.is_finite() {
         return None;
     }
-    let reach = if reach.is_finite() { reach.clamp(0.5, 24.0) } else { REACH };
+    let reach = if reach.is_finite() { reach.clamp(REACH_MIN, REACH_MAX) } else { REACH };
     let mut best: Option<(f32, usize, ResizeTarget)> = None;
     for mut target in tables_on(l, doc, page) {
         let depth = target.table.0.len();

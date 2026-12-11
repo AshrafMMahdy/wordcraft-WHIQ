@@ -43,7 +43,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .params(r#"{"by"?: pt (default 36)}  (grows the frame right and down; at least enough to show every member)"#)
             .when(has_canvas),
         CommandSpec::new("canvas.scale", "Scale Drawing", "Shape Format › Drawing Canvas", scale)
-            .params(r#"{"factor": number (0.1–10)}  (scales the frame and every member together)"#)
+            .params(r#"{"factor": number (more than 0)}  (scales the frame and every member together; each side stays within 22 in)"#)
             .when(has_canvas),
         CommandSpec::new("canvas.member", "Canvas Member", "Shape Format › Drawing Canvas", member)
             .params(r#"{"index": n, "x"?: pt, "y"?: pt, "width"?: pt, "height"?: pt, "delete"?: bool}  (moves, resizes or removes member `index` of the selected canvas; x/y from the canvas's top-left; with no change, returns the members)"#)
@@ -175,9 +175,10 @@ fn expand(s: &mut Session, v: &Value) -> CmdResult {
 /// `canvas.scale`: the frame and the drawing scale together.
 fn scale(s: &mut Session, v: &Value) -> CmdResult {
     let k = p::req_f32(v, "factor")?;
-    // WHIQ (item 67): a range of our own, put to the owner (each side then stays in Word's range, checked by `edit_canvas`)
-    if !(0.1..=10.0).contains(&k) {
-        return Err(CmdError::Params(format!("`factor` is from 0.1 to 10; it was sent as {k}, so nothing was done")));
+    // WHIQ (item 67): any factor above 0 (the 0.1–10 range was removed by the owner, 67.6); the sides it gives are checked against
+    // Word's 22 in by `edit_canvas`
+    if k <= 0.0 {
+        return Err(CmdError::Params(format!("`factor` is more than 0; it was sent as {k}, so nothing was done")));
     }
     let pos = canvas_pos(s)?;
     let o = edit_canvas(s, &pos, |w, h, children| {

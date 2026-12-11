@@ -84,8 +84,7 @@ fn stop(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 fn speed(s: &mut Session, v: &Value) -> CmdResult {
-    // WHIQ (item 67): outside 0.5 to 3 refused in words (it was moved into range without a word); the range is one of our own, put
-    // to the owner
+    // WHIQ (item 67): outside 0.5 to 3 refused in words (it was moved into range without a word); the agreed range (speech.rs)
     let (lo, hi) = (crate::speech::MIN_RATE, crate::speech::MAX_RATE);
     let r = p::req_f32_in(v, "value", lo, hi, "×")?;
     s.read_aloud.set_rate(r);

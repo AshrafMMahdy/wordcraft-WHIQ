@@ -81,6 +81,19 @@ fn style_id_in(sheet: &StyleSheet, name: &str) -> Option<String> {
         .map(|x| x.id.clone())
 }
 
+/// WHIQ (item 67, rule 2): the refusal for a table style name that is neither the file's nor a built-in one, naming the ones there
+/// are (it said only "no table style").
+pub fn no_table_style(sheet: &StyleSheet, name: &str) -> CmdError {
+    let builtin = StyleSheet::builtin();
+    let mut names: Vec<String> = sheet.styles.iter().filter(|x| x.kind == StyleKind::Table && !x.hidden).map(|x| x.name.clone()).collect();
+    for b in builtin.styles.iter().filter(|x| x.kind == StyleKind::Table && !x.hidden) {
+        if !names.iter().any(|n| n.eq_ignore_ascii_case(&b.name)) {
+            names.push(b.name.clone());
+        }
+    }
+    CmdError::Params(format!("no table style `{name}`, so nothing was done; the table styles are: {}", names.join(", ")))
+}
+
 /// The style a new table takes, Table Grid (added to the file on first use, as in Word, when the file lacks it); `None` when the
 /// file holds another kind of style under its name.
 pub fn grid_style(s: &mut Session) -> Option<String> {
@@ -113,7 +126,7 @@ fn build_new(sheet: &StyleSheet, v: &Value) -> Result<Style, CmdError> {
         return Err(CmdError::Failed(format!("a style named `{name}` already exists")));
     }
     let based_on = match p::str(v, "basedOn") {
-        Some(b) => Some(style_id_in(sheet, b).ok_or_else(|| CmdError::Params(format!("no table style `{b}`")))?),
+        Some(b) => Some(style_id_in(sheet, b).ok_or_else(|| no_table_style(sheet, b))?),
         None => style_id_in(sheet, "TableGrid").or_else(|| style_id_in(sheet, "TableNormal")),
     };
     let id = sheet.new_id(&name);
@@ -137,7 +150,7 @@ fn new_style(s: &mut Session, v: &Value) -> CmdResult {
 /// The table style `v` names (`style`) in `sheet`, else the current table's (`current`).
 fn target(sheet: &StyleSheet, current: Option<String>, v: &Value) -> Result<String, CmdError> {
     match p::str(v, "style") {
-        Some(n) => style_id_in(sheet, n).ok_or_else(|| CmdError::Params(format!("no table style `{n}`"))),
+        Some(n) => style_id_in(sheet, n).ok_or_else(|| no_table_style(sheet, n)),
         None => current.ok_or_else(|| CmdError::Disabled("the cursor isn't in a table with a style".into())),
     }
 }
@@ -165,7 +178,7 @@ fn build_modified(sheet: &StyleSheet, current: Option<String>, v: &Value) -> Res
     }
     let based_on = match p::str(v, "basedOn") {
         Some(b) => {
-            let b = style_id_in(sheet, b).ok_or_else(|| CmdError::Params(format!("no table style `{b}`")))?;
+            let b = style_id_in(sheet, b).ok_or_else(|| no_table_style(sheet, b))?;
             // A style can't be based on itself or on a style based on it.
             if sheet.chain(&b).iter().any(|x| x.id == id) {
                 return Err(CmdError::Params("a style can't be based on itself".into()));

@@ -69,7 +69,7 @@ pub fn specs() -> Vec<CommandSpec> {
         t(CommandSpec::new("table.style", "Table Styles", "Table Design › Table Styles", |s, v| {
             let st = p::req_str(v, "style")?;
             // A built-in table style the file does not hold yet is added on first use, as in Word
-            let id = s.doc.styles.use_style(st, StyleKind::Table).ok_or_else(|| CmdError::Params(format!("no table style `{st}`")))?;
+            let id = s.doc.styles.use_style(st, StyleKind::Table).ok_or_else(|| super::table_style::no_table_style(&s.doc.styles, st))?;
             with_table(s, |t| t.props.style = Some(id.clone()))
         })
         .params(r#"{"style": string}"#)),

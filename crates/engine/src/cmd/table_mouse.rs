@@ -108,7 +108,7 @@ fn on_handle(geom: &ResizeTarget, x: f32, y: f32, reach: f32) -> bool {
 }
 
 fn clean_reach(reach: f32) -> f32 {
-    if reach.is_finite() { reach.clamp(0.5, 24.0) } else { REACH }
+    if reach.is_finite() { reach.clamp(super::table_resize::REACH_MIN, super::table_resize::REACH_MAX) } else { REACH }
 }
 
 /// Of `lines` (index, position), the one nearest `at` within `reach`.

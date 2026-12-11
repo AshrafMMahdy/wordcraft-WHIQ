@@ -164,7 +164,8 @@ fn read_text_size(s: &mut Session, v: &Value) -> CmdResult {
     let Some(pct) = v.get("value").and_then(Value::as_f64) else {
         return Err(CmdError::Params("reading text size must be a percentage".into()));
     };
-    // WHIQ (item 67): a range of our own, put to the owner
+    // AGREED LIMIT (owner, 2026-12-11): 75 to 150 % — Read Mode's text size; outside, refused in words — why: item 67.6, the owner kept it —
+    // arbitrary by agreement.
     if !pct.is_finite() || !(75.0..=150.0).contains(&pct) {
         return Err(CmdError::Params(format!("`value` (the reading text size) is from 75 to 150 %; it was sent as {pct}, so nothing was done")));
     }

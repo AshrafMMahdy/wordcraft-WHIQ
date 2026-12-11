@@ -74,7 +74,7 @@ fn a_built_in_table_style_the_file_lacks_is_added_on_first_use() {
     assert!(e.contains("no table style `Normal`"), "{e}");
     // A name that is neither the file's nor Word's is still refused
     let e = refused(&mut s, "table.style", json!({"style": "No Such Style"}));
-    assert!(e.contains("no table style"), "{e}");
+    assert!(e.contains("no table style") && e.contains("the table styles are:") && e.contains("Grid Table 1 Light"), "{e}");
     // New Table Style based on a built-in the file lacks
     s.doc.styles.styles.retain(|x| x.id != "ListTable3AccentBlue");
     s.run("table.newStyle", &json!({"name": "Mine", "basedOn": "List Table 3 – Blue", "apply": false})).unwrap();
