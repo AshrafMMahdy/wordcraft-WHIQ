@@ -376,6 +376,8 @@ pub(crate) fn assemble(paras: Vec<ParaOut>) -> Blocks {
             // column over. A TTP mark with content, or one short of the TDefTable's
             // columns, still ends a real cell (rows without a TDefTable keep today's
             // shape: the count is unknowable, so the mark always flushes).
+            // WHIQ (item 70): a row inserted or deleted with Track Changes carries it on its row-end mark
+            let row_marks = (p.para.mark.ins, p.para.mark.del);
             let row_end_only = info.ttp && p.para.text.is_empty() && cell.is_empty() && !info.edges.is_empty() && cells.len() + 1 >= info.edges.len();
             // ...but a row-end mark with no cells before it still makes a (one-cell) row.
             let row_end_only = row_end_only && !cells.is_empty();
@@ -386,7 +388,8 @@ pub(crate) fn assemble(paras: Vec<ParaOut>) -> Blocks {
                 flush_cell(&mut cells, &mut cell);
             }
             if info.ttp {
-                let row = build_row(std::mem::take(&mut cells), &info);
+                let mut row = build_row(std::mem::take(&mut cells), &info);
+                (row.props.ins, row.props.del) = row_marks;
                 rows.push(row);
             }
         } else {

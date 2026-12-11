@@ -2285,3 +2285,87 @@ fn second_table_gets_its_own_grid() {
     assert_eq!(tables[1].props.align, None, "alignment reset");
     assert_eq!(tables[1].props.indent, None, "indent reset");
 }
+
+// ---------------------------------------------------------------------------------------------
+// WHIQ (item 70): tracked changes.
+
+/// An `SttbfRMark`: the authors of the tracked changes (extended STTB, no extra data).
+fn sttbf_rmark(names: &[&str]) -> Vec<u8> {
+    let mut v = vec![0xFF, 0xFF];
+    v.extend_from_slice(&(names.len() as u16).to_le_bytes());
+    v.extend_from_slice(&0u16.to_le_bytes());
+    for n in names {
+        let units: Vec<u16> = n.encode_utf16().collect();
+        v.extend_from_slice(&(units.len() as u16).to_le_bytes());
+        for u in units {
+            v.extend_from_slice(&u.to_le_bytes());
+        }
+    }
+    v
+}
+
+/// A DTTM for the given date and time ([MS-DOC] §2.9.75).
+fn dttm(y: u32, mo: u32, d: u32, h: u32, mi: u32) -> [u8; 4] {
+    (mi | (h << 6) | (d << 11) | (mo << 16) | ((y - 1900) << 20)).to_le_bytes()
+}
+
+#[test]
+fn tracked_changes_are_read_with_their_authors_and_dates() {
+    use wordcraft_doc::RevisionKind;
+    // "Keep new old" + mark, then a one-row table "a|b" + row end, then "tail".
+    let text = "Keep new old\ra\u{7}b\u{7}\u{7}tail\r";
+    let (t1, t2) = (dttm(2026, 12, 11, 9, 30), dttm(2026, 12, 11, 10, 5));
+    // Ann inserts (Word 97 style: sprmCIbstRMark / sprmCDttmRMark); Bob deletes (Word 2000+: the deletion's own sprms).
+    let ins = grpprl(&[(0x0801, &[0x01]), (0x4804, &[0x01, 0x00]), (0x6805, &t1)]);
+    let del = grpprl(&[(0x0800, &[0x01]), (0x4863, &[0x02, 0x00]), (0x6864, &t2)]);
+    let in_tbl = grpprl(&[(0x2416, &[0x01])]);
+    let ttp: Vec<u8> = [grpprl(&[(0x2416, &[0x01]), (0x2417, &[0x01])]), t_def_table(&[0, 2880, 5760])].concat();
+    let spec = StructSpec {
+        text,
+        header_stories: vec![],
+        sections: vec![(text.chars().count() as u32, Vec::new())],
+        chpx_runs: vec![
+            (0, Vec::new()),
+            (5, ins.clone()),  // "new "
+            (9, del),          // "old"
+            (12, ins.clone()), // the paragraph mark, and the inserted row (13..=17)
+            (18, Vec::new()),  // "tail"
+        ],
+        papx_entries: vec![(0, 0, Vec::new()), (13, 0, in_tbl.clone()), (15, 0, in_tbl), (17, 0, ttp), (18, 0, Vec::new())],
+        plf_lst: Vec::new(),
+        plf_lfo: Vec::new(),
+        note_stories: vec![],
+        endnote_stories: vec![],
+        extra_pairs: vec![(51, sttbf_rmark(&["Unknown", "Ann", "Bob"]))],
+        data_stream: Vec::new(),
+    };
+    let doc = read(&struct_doc(&spec)).expect("opens");
+    let p = para0(&doc);
+    assert_eq!(p.text, "Keep new old", "the deleted text is kept, marked deleted");
+    let run_at = |off: usize| {
+        p.runs
+            .iter()
+            .scan(0, |at, r| {
+                let s = *at;
+                *at += r.len;
+                Some((s, r))
+            })
+            .find(|(s, r)| off >= *s && off < s + r.len)
+            .map(|(_, r)| r.props.clone())
+            .expect("run")
+    };
+    let rev = |id: Option<u32>| id.and_then(|i| doc.revisions.get(i as usize)).expect("revision");
+    let (n, o) = (run_at(5), run_at(9));
+    assert!(run_at(0).ins.is_none() && run_at(0).del.is_none());
+    assert_eq!((rev(n.ins).kind, rev(n.ins).author.as_str(), rev(n.ins).date.as_str()), (RevisionKind::Insert, "Ann", "2026-12-11T09:30:00Z"));
+    assert_eq!((rev(o.del).kind, rev(o.del).author.as_str(), rev(o.del).date.as_str()), (RevisionKind::Delete, "Bob", "2026-12-11T10:05:00Z"));
+    assert!(n.del.is_none() && o.ins.is_none());
+    assert_eq!(rev(p.mark.ins).author, "Ann", "the inserted paragraph mark");
+    let tbl = doc.body.iter().find_map(|b| b.as_table()).expect("table");
+    assert_eq!(rev(tbl.rows[0].props.ins).kind, RevisionKind::Insert, "the inserted row");
+    assert!(tbl.rows[0].props.del.is_none());
+    let tail = doc.body.last().and_then(|b| b.as_para()).expect("tail");
+    assert!(tail.runs.iter().all(|r| r.props.ins.is_none() && r.props.del.is_none()));
+    // one revision per run of neighbours: "new " (5..9), the mark with the row (12..=17), "old" (9..12)
+    assert_eq!(doc.revisions.len(), 3, "{:?}", doc.revisions);
+}
