@@ -760,3 +760,21 @@ desktop app only, as before.
   {items, total, offset}, as the five engines now do. A batch whose command fails is undone whole (the document as it was before
   the call), as GridCraft's is, unless keepGoing — a review sent as one batch lands whole or not at all, as review_edit did. Tests:
   `a_failed_batch_command_undoes_the_batch`, the contract's list_commands paging.
+
+## Item 66 (2026-12-11): table rows tracked as rows
+
+With Track Changes on, a table row inserted or deleted is marked as a row (`w:trPr/w:ins|del`), listed once in the change list,
+accepted or rejected per row, tinted with markup and left out of the final text. Deleting columns or cells, merging and splitting
+are refused in words while tracking is on (Word does not track them). See the platform's ledger, item 66.
+
+## Item 67 (2026-12-11): what the agent sends is taken, or refused in words — Word's ranges
+
+- A parameter sent as another type stops the command where it is read, before it acts, refused naming its path; whatever it set
+  meanwhile (Find's options, the view, customizations) is put back. Before, it was read as absent and the default ran silently.
+- Numbers are checked against Word's own ranges (`cmd/word_limits.rs`, each marked AGREED LIMIT) and refused in words outside
+  them, whole formatting objects (`format.set`, `para.set`, `styles.modify`) included; text is no longer cut. Numbers of our own
+  were put to the owner (67.6): kept and marked, or removed.
+- Faults fixed beside it: a built-in table style the file lacks is added on first use (it was refused, so `insert.spreadsheet`
+  failed on files from other producers) and an unknown one is refused naming those there are; Word's exact (negative) top and
+  bottom margins and its crop outward are kept and drawn; the app's numeric fields no longer change a value lying outside their
+  range when drawn, and take Word's ranges in the unit shown.
