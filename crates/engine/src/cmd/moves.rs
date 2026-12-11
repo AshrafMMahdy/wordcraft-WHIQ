@@ -153,8 +153,12 @@ pub fn resolve(s: &mut Session, names: &BTreeSet<String>, accept: bool) -> Resul
             if !mark_ins && !mark_del {
                 continue;
             }
-            // A moved paragraph mark that goes away joins the next paragraph to this one.
-            if ((mark_del && accept) || (mark_ins && !accept)) && super::join_next_para(s, st, &path)? {
+            // A moved paragraph mark that goes away joins the next paragraph to this one, or takes this one away when it is left
+            // empty, so the next keeps its own style and numbering, as Accept All does (WHIQ item 70: it always joined, and the
+            // paragraph after a moved one took the moved one's style)
+            if ((mark_del && accept) || (mark_ins && !accept))
+                && (super::remove_empty_para(s, st, &path)? || super::join_next_para(s, st, &path)?)
+            {
                 continue;
             }
             let para = s.doc.para_mut(st, &path)?;

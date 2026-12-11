@@ -22,7 +22,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .params(r#"{"author"?: string, "kind"?: "insert|delete|format|moveFrom|moveTo"} → {changes: [{id, kind, author, date, text, in ("main text", "comment 3" (the comment with id 3 in comments), "Header -Section 1-", "First Page Footer -Section 2-", "text box 1", "footnote 2" (the second footnote the main text refers to), "endnote 1"), paragraph (in its story), location, context, row?: true (a table row inserted or deleted as a whole)}], comments: [{id, author, date, text, in, paragraph, location}], authors, counts}"#)
             .pure(),
         CommandSpec::new("review.resolve", "Accept or Reject Changes", "Agents", resolve).params(
-            r#"{"accept": bool, "ids"?: [change id from review.changeReport], "author"?: string, "kind"?: "insert|delete|format|moveFrom|moveTo", "all"?: bool} → {resolved: [ids], notFound: [ids], alsoGone: [ids of listed changes not asked for that went with them: on text deleted, in a row taken away], remaining}"#,
+            r#"{"accept": bool, "ids"?: [change id from review.changeReport], "author"?: string, "kind"?: "insert|delete|format|moveFrom|moveTo", "all"?: bool} → {resolved: [ids], notFound: [ids asked for and not resolved], remaining, note?: (ids of identical changes renumbered)}"#,
         ),
     ]
 }
@@ -354,7 +354,8 @@ struct Entry {
 }
 
 /// Every tracked change in every story (WHIQ item 70: the main text only before), with ids made of what the change is (kind, author, date,
-/// text, the n-th such change): stable while other changes are accepted or rejected.
+/// text, the n-th such change): stable while other changes are accepted or rejected, except that resolving one of several identical
+/// changes renumbers those after it (`review.resolve` says so).
 fn entries(s: &Session) -> Vec<Entry> {
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     let mut out = Vec::new();
@@ -509,23 +510,33 @@ fn resolve(s: &mut Session, v: &Value) -> CmdResult {
     let chosen: Vec<&Entry> = list.iter().filter(|e| wanted(e)).collect();
     let changes: Vec<&super::review::Change> = chosen.iter().map(|e| &e.c).collect();
     let done: Vec<String> = super::review::resolve_changes(s, &changes, accept)?.into_iter().map(|i| chosen[i].id.clone()).collect();
-    let not_found: Vec<&String> = ids.iter().filter(|i| !list.iter().any(|e| e.id.eq_ignore_ascii_case(i))).collect();
-    let after = entries(s);
-    // The changes not asked for that are gone with them: of each kind of change (ids `chg-x`, `chg-x-2`, …), as many as are fewer
-    // now, the last ids of that kind
-    let base = |id: &str| id.splitn(3, '-').take(2).collect::<Vec<_>>().join("-");
-    let mut left: BTreeMap<String, usize> = BTreeMap::new();
-    for e in &after {
-        *left.entry(base(&e.id)).or_default() += 1;
-    }
-    let mut kept: BTreeMap<String, Vec<&String>> = BTreeMap::new();
-    for e in list.iter().filter(|e| !done.contains(&e.id)) {
-        kept.entry(base(&e.id)).or_default().push(&e.id);
-    }
-    let also_gone: Vec<&String> =
-        kept.iter().flat_map(|(b, v)| v.iter().skip(left.get(b).copied().unwrap_or(0).min(v.len())).copied()).collect();
+    // An id asked for and not resolved: not in the list, or left out by `author` / `kind`
+    let lower: BTreeSet<String> = done.iter().map(|d| d.to_ascii_lowercase()).collect();
+    let not_found: Vec<&String> = ids.iter().filter(|i| !lower.contains(i.as_str())).collect();
+    let remaining = entries(s).len();
     s.clamp_selection();
-    Ok(json!({"accepted": accept, "resolved": done, "notFound": not_found, "alsoGone": also_gone, "remaining": after.len()}))
+    let mut out = json!({"accepted": accept, "resolved": done, "notFound": not_found, "remaining": remaining});
+    // Identical changes (the same kind, author, date and text) are told apart by their order, `chg-x`, `chg-x-2`, …: one resolved
+    // before others of its kind renumbers those after it, so an id from an earlier report can now name another change (WHIQ item
+    // 70: said nowhere, so a second call with the earlier report's ids resolved the wrong one)
+    let base = |id: &str| id.splitn(3, '-').take(2).collect::<Vec<_>>().join("-");
+    let resolved: BTreeSet<&str> = done.iter().map(String::as_str).collect();
+    let mut before: BTreeSet<String> = BTreeSet::new();
+    let mut renumbered = false;
+    for e in &list {
+        if resolved.contains(e.id.as_str()) {
+            before.insert(base(&e.id));
+        } else if before.contains(&base(&e.id)) {
+            renumbered = true;
+            break;
+        }
+    }
+    if renumbered {
+        out["note"] = json!(
+            "identical changes are told apart by their order (chg-x, chg-x-2, …): resolving one renumbered those after it, so ids from the earlier report may now name other changes — read review.changeReport again before resolving more by id"
+        );
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

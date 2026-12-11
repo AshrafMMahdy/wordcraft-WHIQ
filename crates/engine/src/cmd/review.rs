@@ -926,8 +926,7 @@ pub(crate) fn resolve_sel_with(s: &mut Session, accept: bool, editor: bool) -> C
                 return Some(start..end);
             }
             // Comment anchors split a revision's text into several runs; the revision goes on past them.
-            let is_anchor =
-                |k: usize| matches!(p.object_at(runs[k].0.start), Some(InlineObject::CommentStart { .. } | InlineObject::CommentEnd { .. }));
+            let is_anchor = |k: usize| markers_only(p, &runs[k].0);
             let same = |k: usize| (runs[k].1.ins, runs[k].1.del) == key;
             let mut k = i;
             while k > 0 {
@@ -1015,6 +1014,25 @@ pub(crate) fn resolve_sel_with(s: &mut Session, accept: bool, editor: bool) -> C
     sel_result(s)
 }
 
+/// Whether `r` of `p` holds only the ends of comments and bookmarks: marks of a place, not text, so a change runs on across them
+/// (WHIQ item 70: a bookmark inside one insertion — Word adds `_GoBack` and `_Ref` ones anywhere — listed it as several).
+fn markers_only(p: &Paragraph, r: &std::ops::Range<usize>) -> bool {
+    p.text.get(r.clone()).is_some_and(|t| {
+        !t.is_empty()
+            && t.char_indices().all(|(i, _)| {
+                matches!(
+                    p.object_at(r.start + i),
+                    Some(
+                        InlineObject::CommentStart { .. }
+                            | InlineObject::CommentEnd { .. }
+                            | InlineObject::BookmarkStart { .. }
+                            | InlineObject::BookmarkEnd { .. }
+                    )
+                )
+            })
+    })
+}
+
 /// WHIQ (item 70): accept or reject exactly these changes (from [`changes`], read once): each on its own text, paragraph mark,
 /// row or formatting, by its revision — text inserted by one author and deleted by another keeps the change not asked for, and
 /// resolving an insertion leaves a formatting change on the same text. One pass from the end of each story back, a paragraph's
@@ -1075,15 +1093,11 @@ pub(crate) fn resolve_changes(s: &mut Session, list: &[&Change], accept: bool) -
             let key = (story, path);
             let here = at.remove(&key).unwrap_or_default();
             let path = key.1;
-            // The text's changes, from the end of the paragraph back
-            let mut text: Vec<usize> = here.iter().copied().filter(|i| list[*i].on == On::Text).collect();
-            text.sort_by_key(|i| std::cmp::Reverse(list[*i].a.off));
-            for i in text {
-                let c = list[i];
-                if resolve_text(s, story, &path, c, accept)? {
-                    done.push(i);
-                }
-            }
+            // The text's changes: what each run does, read from the runs as they are before any of them changes, then done from
+            // the end of the paragraph back (a deletion earlier in the pass moved the text under a later range: it resolved text
+            // of a change not asked for)
+            let text: Vec<usize> = here.iter().copied().filter(|i| list[*i].on == On::Text).collect();
+            done.extend(resolve_text(s, story, &path, list, &text, accept)?);
             for i in here.iter().copied().filter(|i| matches!(list[*i].on, On::Para | On::Section) || (list[*i].on == On::Mark && list[*i].kind == "format")) {
                 let c = list[i];
                 let para = s.doc.para_mut(story, &path)?;
@@ -1099,11 +1113,8 @@ pub(crate) fn resolve_changes(s: &mut Session, list: &[&Change], accept: bool) -
                 para.touch();
                 done.push(i);
             }
-            for i in here.iter().copied().filter(|i| list[*i].on == On::Mark && list[*i].kind != "format") {
-                if resolve_mark(s, story, &path, list[i], accept)? {
-                    done.push(i);
-                }
-            }
+            let marks: Vec<usize> = here.iter().copied().filter(|i| list[*i].on == On::Mark && list[*i].kind != "format").collect();
+            done.extend(resolve_mark(s, story, &path, list, &marks, accept)?);
             for i in rows.remove(&(story, path.clone())).unwrap_or_default() {
                 if let Some(Part::Row(tp, r, mark)) = &list[i].part
                     && resolve_row(s, story, tp, *r, accept, Some(*mark))?
@@ -1118,66 +1129,111 @@ pub(crate) fn resolve_changes(s: &mut Session, list: &[&Change], accept: bool) -
     Ok(done)
 }
 
-/// [`resolve_changes`]: a run of text's insertion, deletion or formatting change by its revision, in its range.
-fn resolve_text(s: &mut Session, story: StoryRef, path: &wordcraft_doc::Path, c: &Change, accept: bool) -> Result<bool, CmdError> {
-    let Some(rev) = c.rev else { return Ok(false) };
-    let para = s.doc.para_mut(story, path)?;
-    let (from, to) = (c.a.off, c.b.off);
-    let on = |x: &wordcraft_doc::CharProps| match c.kind {
-        "insert" => x.ins == Some(rev),
-        "delete" => x.del == Some(rev),
-        _ => x.fmt_change.as_ref().is_some_and(|f| f.rev == rev),
-    };
-    let ranges: Vec<(usize, usize)> = para.run_ranges().filter(|(r, x)| r.end > from && r.start < to && on(x)).map(|(r, _)| (r.start.max(from), r.end.min(to))).collect();
-    if ranges.is_empty() {
-        return Ok(false);
+/// [`resolve_changes`]: the text changes `chosen` (indices into `list`) of one paragraph — each run's insertion, deletion or
+/// formatting change by its revision, in its range. What each run becomes is read from the runs as they are first (a run goes
+/// when any chosen change takes it away: a rejected insertion, an accepted deletion), then done from the end back. Returns the
+/// indices of the changes that marked some run.
+fn resolve_text(s: &mut Session, story: StoryRef, path: &wordcraft_doc::Path, list: &[&Change], chosen: &[usize], accept: bool) -> Result<Vec<usize>, CmdError> {
+    if chosen.is_empty() {
+        return Ok(Vec::new());
     }
-    for (a, b) in ranges.into_iter().rev() {
-        match c.kind {
-            "insert" if !accept => para.delete(a, b)?,
-            "delete" if accept => para.delete(a, b)?,
-            "insert" => para.format(a, b, &|x| {
-                if x.ins == Some(rev) {
-                    x.ins = None;
+    let para = s.doc.para_mut(story, path)?;
+    let runs: Vec<(std::ops::Range<usize>, wordcraft_doc::CharProps)> = para.run_ranges().map(|(r, c)| (r, c.clone())).collect();
+    let mut hit = vec![false; chosen.len()];
+    // Per run: goes, and the revisions whose insertion / deletion / formatting is resolved on it
+    let mut plan: Vec<(std::ops::Range<usize>, bool, Option<u32>, Option<u32>, Option<u32>)> = Vec::new();
+    for (r, c) in &runs {
+        let (mut goes, mut ins, mut del, mut fmt) = (false, None, None, None);
+        for (k, i) in chosen.iter().enumerate() {
+            let ch = list[*i];
+            let Some(rev) = ch.rev else { continue };
+            if r.end <= ch.a.off || r.start >= ch.b.off {
+                continue;
+            }
+            match ch.kind {
+                "insert" if c.ins == Some(rev) => {
+                    hit[k] = true;
+                    goes |= !accept;
+                    ins = Some(rev);
                 }
-            })?,
-            "delete" => para.format(a, b, &|x| {
-                if x.del == Some(rev) {
-                    x.del = None;
-                    x.moved_from = None;
+                "delete" if c.del == Some(rev) => {
+                    hit[k] = true;
+                    goes |= accept;
+                    del = Some(rev);
                 }
-            })?,
-            _ => para.format(a, b, &|x| {
-                if x.fmt_change.as_ref().is_some_and(|f| f.rev == rev) {
-                    fmt_revisions::resolve_char(x, accept);
+                "format" if c.fmt_change.as_ref().is_some_and(|f| f.rev == rev) => {
+                    hit[k] = true;
+                    fmt = Some(rev);
                 }
-            })?,
+                _ => {}
+            }
+        }
+        if goes || ins.is_some() || del.is_some() || fmt.is_some() {
+            plan.push((r.clone(), goes, ins, del, fmt));
         }
     }
+    for (r, goes, ins, del, fmt) in plan.into_iter().rev() {
+        if goes {
+            para.delete(r.start, r.end)?;
+            continue;
+        }
+        para.format(r.start, r.end, &|x| {
+            if ins.is_some() && x.ins == ins {
+                x.ins = None;
+            }
+            if del.is_some() && x.del == del {
+                x.del = None;
+                x.moved_from = None;
+            }
+            if fmt.is_some() && x.fmt_change.as_ref().map(|f| f.rev) == fmt {
+                fmt_revisions::resolve_char(x, accept);
+            }
+        })?;
+    }
     para.touch();
-    Ok(true)
+    Ok(chosen.iter().zip(hit).filter(|(_, h)| *h).map(|(i, _)| *i).collect())
 }
 
-/// [`resolve_changes`]: a paragraph mark's insertion or deletion. A mark that goes (an accepted deletion, a rejected insertion)
-/// joins the next paragraph to this one, or takes this one away when it is left empty; the mark at the end of a story or cell
+/// [`resolve_changes`]: the insertion and / or deletion of a paragraph's mark, together (`chosen`: indices into `list`). A mark
+/// that goes (an accepted deletion, a rejected insertion) joins the next paragraph to this one, or takes this one away when it is
+/// left empty — the next paragraph's own marks then come to this one and are not touched; the mark at the end of a story or cell
 /// cannot go, so it stops being that change.
-fn resolve_mark(s: &mut Session, story: StoryRef, path: &wordcraft_doc::Path, c: &Change, accept: bool) -> Result<bool, CmdError> {
-    let ins = c.kind == "insert";
-    let Some(p) = s.doc.para(story, path) else { return Ok(false) };
-    if c.rev.is_none() || (if ins { p.mark.ins } else { p.mark.del }) != c.rev {
-        return Ok(false);
+fn resolve_mark(s: &mut Session, story: StoryRef, path: &wordcraft_doc::Path, list: &[&Change], chosen: &[usize], accept: bool) -> Result<Vec<usize>, CmdError> {
+    let Some(p) = s.doc.para(story, path) else { return Ok(Vec::new()) };
+    let (mi, md) = (p.mark.ins, p.mark.del);
+    let mut hit = Vec::new();
+    let (mut goes, mut clear_ins, mut clear_del) = (false, false, false);
+    for i in chosen {
+        let c = list[*i];
+        match c.kind {
+            "insert" if c.rev.is_some() && mi == c.rev => {
+                hit.push(*i);
+                goes |= !accept;
+                clear_ins = true;
+            }
+            "delete" if c.rev.is_some() && md == c.rev => {
+                hit.push(*i);
+                goes |= accept;
+                clear_del = true;
+            }
+            _ => {}
+        }
     }
-    if (ins != accept) && (super::remove_empty_para(s, story, path)? || super::join_next_para(s, story, path)?) {
-        return Ok(true);
+    if hit.is_empty() {
+        return Ok(hit);
+    }
+    if goes && (super::remove_empty_para(s, story, path)? || super::join_next_para(s, story, path)?) {
+        return Ok(hit);
     }
     let para = s.doc.para_mut(story, path)?;
-    if ins {
+    if clear_ins {
         para.mark.ins = None;
-    } else {
+    }
+    if clear_del {
         para.mark.del = None;
     }
     para.touch();
-    Ok(true)
+    Ok(hit)
 }
 
 /// The stories whose changes are listed, in the order of Word's Reviewing Pane (main document and comments, headers and footers,
@@ -1325,6 +1381,11 @@ pub(crate) fn changes(s: &Session) -> Vec<Change> {
             }
             if let Some(ch) = &p.props.fmt_change {
                 out.push(Change::format(mk(&path, 0), mk(&path, p.len()), ch.rev, fmt_revisions::para_diff(&p.props), On::Para));
+            } else if let Some(nc) = &p.props.num_change {
+                // A change of the list numbering alone (`w:numberingChange`; WHIQ item 70: it was never listed, and resolving by id
+                // or by "all" left it while Accept All took it)
+                let was = if nc.original.is_empty() { "changed".to_string() } else { format!("was {}", nc.original) };
+                out.push(Change::format(mk(&path, 0), mk(&path, p.len()), nc.rev, vec![json!({"prop": "numbering", "value": was})], On::Para));
             }
             // The change each of the paragraph's insertions, deletions and formatting changes runs on in (WHIQ item 70: one
             // revision over runs of different formatting was listed as one change per run): its index in `out`, by slot
@@ -1332,12 +1393,8 @@ pub(crate) fn changes(s: &Session) -> Vec<Change> {
             // The comment anchors just passed over: a change goes on across them
             let mut skipped: Option<(usize, usize)> = None;
             for (r, c) in p.run_ranges() {
-                // A comment's anchors sit inside a change and do not end it
-                let anchors_only = p.text.get(r.clone()).is_some_and(|t| {
-                    t.char_indices()
-                        .all(|(i, _)| matches!(p.object_at(r.start + i), Some(InlineObject::CommentStart { .. } | InlineObject::CommentEnd { .. })))
-                });
-                if c.ins.is_none() && c.del.is_none() && c.fmt_change.is_none() && anchors_only {
+                // A comment's or a bookmark's ends sit inside a change and do not end it
+                if c.ins.is_none() && c.del.is_none() && c.fmt_change.is_none() && markers_only(p, &r) {
                     skipped = Some(match skipped {
                         Some((g0, g1)) if g1 == r.start => (g0, r.end),
                         _ => (r.start, r.end),
@@ -1441,6 +1498,7 @@ pub fn has_format_changes(doc: &wordcraft_doc::Document) -> bool {
     doc.para_paths(StoryRef::Body).iter().any(|path| {
         doc.para(StoryRef::Body, path).is_some_and(|p| {
             p.props.fmt_change.is_some()
+                || p.props.num_change.is_some()
                 || p.mark.fmt_change.is_some()
                 || p.runs.iter().any(|r| r.props.fmt_change.is_some())
                 || p.section.as_ref().is_some_and(|x| x.fmt_change.is_some())
@@ -1538,15 +1596,29 @@ pub fn has_deletions(doc: &wordcraft_doc::Document) -> bool {
 
 fn nav_change(s: &mut Session, dir: i32) -> CmdResult {
     let list = changes(s);
+    // Word: "The document contains no comments or tracked changes." (WHIQ item 70: the selection stayed, without a word)
+    if list.is_empty() {
+        let mut r = sel_result(s)?;
+        r["note"] = json!("the document has no tracked changes: the selection stays where it was");
+        return Ok(r);
+    }
     // Positions compared in the list's order of stories (WHIQ item 70: compared by part id, Next and Previous never reached the
     // stories the two orders disagree on)
     let order: Vec<StoryRef> = review_stories(&s.doc).into_iter().map(|(st, _)| st).collect();
     let key = |p: &Pos| (order.iter().position(|x| *x == p.story).unwrap_or(order.len()), p.path.clone(), p.off);
-    let (k0, k1) = (key(&s.sel.ordered().0), key(&s.sel.ordered().1));
-    let t = if dir > 0 {
-        list.iter().find(|c| key(&c.a) >= k1 && (key(&c.a) > k0 || key(&c.b) > k1)).or(list.first())
-    } else {
-        list.iter().rev().find(|c| key(&c.b) <= k0 && (key(&c.b) < k1 || key(&c.a) < k0)).or(list.last())
+    let (a, b) = s.sel.ordered();
+    let (k0, k1) = (key(&a), key(&b));
+    // The selection is a listed change: the one after (before) it in the list with another range, so a change inside a larger
+    // one (text in a paragraph whose formatting changed) and a change with no width are reached too (WHIQ item 70: Next went to
+    // the first change starting after the selection, past every change inside it)
+    // (changes with the same range — text inserted by one author and deleted by another — are one place to go to)
+    let mut seen: BTreeSet<(&Pos, &Pos)> = BTreeSet::new();
+    let places: Vec<&Change> = list.iter().filter(|c| seen.insert((&c.a, &c.b))).collect();
+    let t = match places.iter().position(|c| c.a == a && c.b == b) {
+        Some(i) if dir > 0 => places.get(i + 1).or(places.first()),
+        Some(i) => i.checked_sub(1).and_then(|j| places.get(j)).or(places.last()),
+        None if dir > 0 => places.iter().find(|c| key(&c.a) >= k1).or(places.first()),
+        None => places.iter().rev().find(|c| key(&c.a) < k0).or(places.last()),
     };
     if let Some(c) = t {
         s.sel = Selection { anchor: c.a.clone(), focus: c.b.clone() };

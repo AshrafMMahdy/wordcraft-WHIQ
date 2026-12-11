@@ -397,7 +397,7 @@ fn text_inserted_by_one_and_deleted_by_another_is_two_changes() {
     let mut s = two_authors("Keep NEW end");
     para(&mut s, 0).format(5, 8, &|c| (c.ins, c.del) = (Some(0), Some(1))).unwrap();
     let r = s.run("review.resolve", &json!({"accept": true, "author": "Bob"})).unwrap();
-    assert_eq!((r["alsoGone"].as_array().map(Vec::len), r["remaining"].as_u64()), (Some(1), Some(0)), "{r}");
+    assert_eq!((r["resolved"].as_array().map(Vec::len), r["remaining"].as_u64()), (Some(1), Some(0)), "{r}");
     assert_eq!(para(&mut s, 0).text, "Keep  end");
 }
 
@@ -590,4 +590,141 @@ fn a_comment_in_a_footnote_is_found_there() {
     let c = &rep["comments"][0];
     assert_eq!(c["in"], "footnote 1", "{rep}");
     assert_eq!(c["location"]["story"], json!({"part": id}), "{rep}");
+}
+
+#[test]
+fn one_call_reads_every_range_before_it_changes_anything() {
+    // Ann inserted "0123456789" and later "ABC" (one revision), Bob deleted "345" inside the first: accepting Ann's first insertion
+    // and Bob's deletion together moved "ABC" under the first insertion's old range, and accepted it too
+    let mut s = two_authors("0123456789 ABC end");
+    let p = para(&mut s, 0);
+    p.format(0, 10, &|c| c.ins = Some(0)).unwrap();
+    p.format(11, 14, &|c| c.ins = Some(0)).unwrap();
+    p.format(3, 6, &|c| c.del = Some(1)).unwrap();
+    let rep = s.run("review.changeReport", &json!({})).unwrap();
+    let first = ids(&rep, |c| c["text"] == "0123456789");
+    let bob = ids(&rep, |c| c["author"] == "Bob");
+    let r = s.run("review.resolve", &json!({"accept": true, "ids": [first[0].clone(), bob[0].clone()]})).unwrap();
+    assert_eq!((r["resolved"].as_array().map(Vec::len), r["remaining"].as_u64()), (Some(2), Some(1)), "{r}");
+    assert_eq!(para(&mut s, 0).text, "0126789 ABC end");
+    let rep = s.run("review.changeReport", &json!({})).unwrap();
+    assert_eq!(rep["changes"][0]["text"], "ABC", "Ann's other insertion is still to decide: {rep}");
+    // Rejecting both at the same start: only those two
+    let mut s = two_authors("Keep ABCDEFGHIJ XYZ end");
+    let p = para(&mut s, 0);
+    p.format(5, 15, &|c| c.ins = Some(0)).unwrap();
+    p.format(5, 8, &|c| c.del = Some(1)).unwrap();
+    p.format(16, 19, &|c| c.del = Some(1)).unwrap();
+    let rep = s.run("review.changeReport", &json!({})).unwrap();
+    let pick = ids(&rep, |c| c["text"] == "ABCDEFGHIJ" || c["text"] == "ABC");
+    let r = s.run("review.resolve", &json!({"accept": false, "ids": pick})).unwrap();
+    assert_eq!(r["resolved"].as_array().map(Vec::len), Some(2), "{r}");
+    assert_eq!(para(&mut s, 0).text, "Keep  XYZ end");
+    assert!(para(&mut s, 0).runs.iter().any(|x| x.props.del == Some(1)), "Bob's deletion of XYZ stays");
+}
+
+#[test]
+fn a_mark_inserted_and_deleted_resolves_alone() {
+    // Paragraph 0's mark: inserted by Ann, deleted by Bob; paragraph 1's mark deleted by Bob too. Rejecting Ann's insertion joins
+    // the paragraphs; Bob's deletion of the second mark, not asked for, stays
+    let mut s = two_authors("One\nTwo\nThree");
+    para(&mut s, 0).mark.ins = Some(0);
+    para(&mut s, 0).mark.del = Some(1);
+    para(&mut s, 1).mark.del = Some(1);
+    let rep = s.run("review.changeReport", &json!({})).unwrap();
+    assert_eq!(rep["changes"].as_array().map(Vec::len), Some(3), "{rep}");
+    let first: Vec<Value> = rep["changes"].as_array().unwrap().iter().filter(|c| c["paragraph"] == 0).map(|c| c["id"].clone()).collect();
+    let r = s.run("review.resolve", &json!({"accept": false, "ids": first})).unwrap();
+    assert_eq!((r["resolved"].as_array().map(Vec::len), r["remaining"].as_u64()), (Some(2), Some(1)), "{r}");
+    assert_eq!(para(&mut s, 0).text, "OneTwo");
+    assert_eq!(para(&mut s, 0).mark.del, Some(1), "the second mark's deletion came with it, still to decide");
+}
+
+#[test]
+fn resolving_a_move_by_id_gives_what_accept_all_gives() {
+    // A moved paragraph's source left empty goes whole, so the paragraph after it keeps its own style (it joined, and took the
+    // moved paragraph's)
+    let build = || {
+        let mut s = Session::new(wordcraft_doc::Document::new());
+        s.run("document.setText", &json!({"text": "Intro\nMoved\nNext"})).unwrap();
+        s.run("caret.set", &json!({"pos": {"block": 0, "off": 0}})).unwrap();
+        s.run("para.style", &json!({"style": "Heading2"})).unwrap();
+        s.run("caret.set", &json!({"pos": {"block": 1, "off": 0}})).unwrap();
+        s.run("para.style", &json!({"style": "Heading1"})).unwrap();
+        s.run("caret.set", &json!({"pos": {"block": 2, "off": 0}})).unwrap();
+        s.run("para.style", &json!({"style": "Heading3"})).unwrap();
+        s.run("review.trackChanges", &json!({"value": true})).unwrap();
+        s.run("select.range", &json!({"anchor": {"block": 1, "off": 0}, "focus": {"block": 2, "off": 0}})).unwrap();
+        s.run("edit.cut", &json!({})).unwrap();
+        s.run("caret.set", &json!({"pos": {"block": 0, "off": 0}})).unwrap();
+        s.run("edit.paste", &json!({})).unwrap();
+        s
+    };
+    let md = |s: &mut Session| s.run("document.markdown", &json!({})).unwrap()["markdown"].as_str().unwrap().to_string();
+    for accept in [true, false] {
+        let mut one = build();
+        one.run("review.resolve", &json!({"accept": accept, "all": true})).unwrap();
+        let mut all = build();
+        all.run(if accept { "review.acceptAll" } else { "review.rejectAll" }, &json!({})).unwrap();
+        assert_eq!(md(&mut one), md(&mut all), "accept {accept}");
+    }
+}
+
+#[test]
+fn next_change_reaches_changes_inside_others_and_at_one_place() {
+    // A paragraph whose formatting changed holds an insertion and a deletion; its mark's formatting and its deletion sit at its
+    // end: Next goes through every place in the list, and round
+    use wordcraft_doc::{Revision, RevisionKind};
+    let mut s = two_authors("Bold text here\nAfter");
+    s.doc.revisions.push(Revision::new(RevisionKind::Format, "Cy", "2026-12-11T11:00:00Z"));
+    let p = para(&mut s, 0);
+    p.props.fmt_change = wordcraft_doc::props::PropChange::boxed(2, Default::default());
+    p.format(4, 9, &|c| c.ins = Some(0)).unwrap();
+    p.format(9, 14, &|c| c.del = Some(1)).unwrap();
+    p.mark.fmt_change = wordcraft_doc::props::PropChange::boxed(2, Default::default());
+    p.mark.del = Some(1);
+    let rep = s.run("review.changeReport", &json!({})).unwrap();
+    let places: std::collections::BTreeSet<String> = rep["changes"].as_array().unwrap().iter().map(|c| c["location"].to_string()).collect();
+    s.run("caret.set", &json!({"pos": {"block": 1, "off": 5}})).unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..places.len() * 2 {
+        let r = s.run("review.nextChange", &json!({})).unwrap();
+        seen.insert(json!({"end": r["focus"], "start": r["anchor"]}).to_string());
+    }
+    assert_eq!(seen, places, "{rep}");
+    // No change at all: said, the selection kept
+    let mut s = two_authors("Plain");
+    let r = s.run("review.nextChange", &json!({})).unwrap();
+    assert!(r["note"].as_str().is_some_and(|n| n.contains("no tracked changes")), "{r}");
+}
+
+#[test]
+fn ids_asked_for_and_left_out_and_identical_changes_renumbered_are_said() {
+    // Three identical comma insertions by Ann: resolving the first renumbers the others, which the answer says; an id left out by
+    // `author` is reported not found
+    let mut s = two_authors("one, two\nthree, four\nfive, six");
+    for i in 0..3 {
+        let p = para(&mut s, i);
+        let at = p.text.find(',').unwrap();
+        p.format(at, at + 1, &|c| c.ins = Some(0)).unwrap();
+    }
+    let rep = s.run("review.changeReport", &json!({})).unwrap();
+    let all = ids(&rep, |_| true);
+    let r = s.run("review.resolve", &json!({"accept": true, "ids": [all[0].clone()], "author": "Bob"})).unwrap();
+    assert_eq!((r["resolved"].as_array().map(Vec::len), r["notFound"].as_array().map(Vec::len)), (Some(0), Some(1)), "{r}");
+    let r = s.run("review.resolve", &json!({"accept": true, "ids": [all[0].clone()]})).unwrap();
+    assert!(r["note"].as_str().is_some_and(|n| n.contains("renumbered")), "{r}");
+    let r = s.run("review.resolve", &json!({"accept": true, "ids": [all[2].clone()]})).unwrap();
+    assert!(r["note"].is_null(), "the last of them renumbers nothing: {r}");
+}
+
+#[test]
+fn a_numbering_change_alone_is_listed() {
+    let mut s = two_authors("Item");
+    para(&mut s, 0).props.num_change = Some(Box::new(wordcraft_doc::props::NumChange { rev: 0, original: "1.".into() }));
+    let rep = s.run("review.changeReport", &json!({})).unwrap();
+    assert_eq!((rep["changes"][0]["kind"].as_str(), rep["changes"][0]["author"].as_str()), (Some("format"), Some("Ann")), "{rep}");
+    let r = s.run("review.resolve", &json!({"accept": true, "all": true})).unwrap();
+    assert_eq!(r["remaining"], 0, "{r}");
+    assert!(para(&mut s, 0).props.num_change.is_none());
 }

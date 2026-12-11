@@ -69,13 +69,25 @@ pub(crate) enum Mark {
 pub(crate) fn parse_bookmarks(table: &[u8], fib: &crate::fib::Fib) -> Vec<(u32, Mark)> {
     let names = fib.pair(crate::fib::pair::STTBF_BKMK).and_then(|(fc, lcb)| sttb_strings(table, fc, lcb)).unwrap_or_default();
     let starts = fib.pair(crate::fib::pair::PLCF_BKF).and_then(|(fc, lcb)| plc_of(table, fc, lcb, 4)).unwrap_or_default();
+    // WHIQ (item 70): each start's FBKF names its end — `ibkl`, an index into PlcfBkl ([MS-DOC] §2.9.71). The ends are in CP
+    // order, not the starts', so pairing start i with end i gave nested bookmarks each other's ends.
+    let ibkl: Vec<usize> = fib
+        .pair(crate::fib::pair::PLCF_BKF)
+        .and_then(|(fc, lcb)| table.get(fc as usize..(fc as usize).saturating_add(lcb as usize)))
+        .map(|plc| {
+            let n = plc.len().saturating_sub(4) / 8;
+            (0..n).map(|i| plc.get((n + 1) * 4 + i * 4..(n + 1) * 4 + i * 4 + 2).map_or(usize::MAX, |b| u16::from_le_bytes([b[0], b[1]]) as usize)).collect()
+        })
+        .unwrap_or_default();
     // WHIQ (item 70): PlcfBkl holds CPs only, no data ([MS-DOC] §2.8.13; a real file's lcbPlcfBkl is 4 × (n + 1)); read as 2-byte
     // data it counted a third fewer elements, and the last third of the bookmarks were lost.
     let ends = fib.pair(crate::fib::pair::PLCF_BKL).and_then(|(fc, lcb)| plc_of(table, fc, lcb, 0)).unwrap_or_default();
-    let n = starts.len().saturating_sub(1).min(ends.len().saturating_sub(1)).min(names.len());
+    let n = starts.len().saturating_sub(1).min(names.len());
     let mut out = Vec::with_capacity(n * 2);
     for i in 0..n {
-        let (Some(&a), Some(&b)) = (starts.get(i), ends.get(i)) else { break };
+        // An end the file does not hold: the bookmark is damaged and not read
+        let Some(&a) = starts.get(i) else { break };
+        let Some(&b) = ibkl.get(i).and_then(|e| ends.get(*e).filter(|_| *e + 1 < ends.len())) else { continue };
         if b < a {
             continue;
         }

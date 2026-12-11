@@ -1387,7 +1387,8 @@ fn every_bookmark_is_read_whole() {
         text,
         extra_pairs: vec![
             (21, sttbf_bkmk(&["one", "two\u{1F600}", &long])),
-            (22, plc(&[0, 2, 4, ccp], &[0; 12])),
+            // FBKF: ibkl 0, 1, 2 (bkc 0)
+            (22, plc(&[0, 2, 4, ccp], &[0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0])),
             (23, plc(&[1, 3, 5, ccp], &[])),
         ],
         ..structured_spec(text, ccp)
@@ -1403,6 +1404,36 @@ fn every_bookmark_is_read_whole() {
         })
         .collect();
     assert_eq!(starts, ["one", "two\u{1F600}", long.as_str()]);
+}
+
+/// WHIQ (item 70): nested bookmarks keep their own ends: Outer 0–8 holds Inner 2–4; the ends are in CP order (4, 8), so each start
+/// names its end by index (FBKF.ibkl), Outer's being the second.
+#[test]
+fn nested_bookmarks_keep_their_own_ends() {
+    let text = "abcdefghij\r";
+    let ccp = text.chars().count() as u32;
+    let spec = StructSpec {
+        text,
+        extra_pairs: vec![
+            (21, sttbf_bkmk(&["Outer", "Inner"])),
+            (22, plc(&[0, 2, ccp], &[1, 0, 0, 0, 0, 0, 0, 0])),
+            (23, plc(&[4, 8, ccp], &[])),
+        ],
+        ..structured_spec(text, ccp)
+    };
+    let doc = read(&struct_doc(&spec)).expect("opens");
+    let p0 = doc.body.first().and_then(|b| b.as_para()).expect("para");
+    use wordcraft_doc::para::InlineObject::{BookmarkEnd, BookmarkStart};
+    let order: Vec<String> = p0
+        .objects
+        .iter()
+        .filter_map(|o| match o {
+            BookmarkStart { name } => Some(format!("+{name}")),
+            BookmarkEnd { name } => Some(format!("-{name}")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, ["+Outer", "+Inner", "-Inner", "-Outer"]);
 }
 
 #[test]

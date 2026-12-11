@@ -72,7 +72,7 @@ ride along as markup).
 | Change | Where | Tested by |
 |---|---|---|
 | Engine command `review.edit`: a batch of operations located by anchor text — `replace` (one occurrence, the n-th, or `all`), `insert` (text before/after the anchor), `insert_paragraph` (before/after the anchor's paragraph, optional style; `\n` makes several), `delete_paragraph`, `delete`, `comment` — applied as tracked changes by the session's author dated now, touching nothing else. Anchors match exactly, else ignoring case, else ignoring typographic quotes/dashes/spaces, else fuzzily (words-aligned windows, score ≥ `minScore`, default 0.8); each result reports the match kind, score, text found and paragraph, the location, and the ids of the changes it made. Each operation gets revisions of its own (the engine otherwise reuses one revision per author and second), so its changes can be accepted apart from the others. All or nothing: a failed operation restores the document (the session's snapshot) and the error names it with the closest phrases; `keepGoing` applies the rest. Operation names and keys are forgiving (`insertParagraph`, `find`/`anchor`, `with`/`replace`/`text`). | `crates/engine/src/cmd/whiq_review.rs` (`review.edit`, `review.find`); visibility of `review::{Change, changes, resolve_sel}` opened to the crate | engine unit tests in `whiq_review.rs`; `hostile_params_never_panic` covers the new commands |
-| `review.changeReport`: every tracked change with a content-addressed id (kind, author, date, text, n-th such change: stable while other changes are accepted or rejected), kind, author, date, text, paragraph, location and context, the comments, the authors and counts; filter by author or kind. `review.resolve`: accept or reject by ids, author, kind or all — the changes chosen from one reading of the list, each resolved on its own text, mark, row or formatting by its revision, in one pass (a move's other end goes with it; `alsoGone` names the changes not asked for that went with them; item 70). | `whiq_review.rs` | engine unit tests |
+| `review.changeReport`: every tracked change with a content-addressed id (kind, author, date, text, n-th such change: stable while other changes are accepted or rejected), kind, author, date, text, paragraph, location and context, the comments, the authors and counts; filter by author or kind. `review.resolve`: accept or reject by ids, author, kind or all — the changes chosen from one reading of the list, each resolved on its own text, mark, row or formatting by its revision, in one pass, from the runs as they were (a move's other end goes with it; an id asked for and not resolved is in `notFound`; a `note` says when ids of identical changes were renumbered; item 70). | `whiq_review.rs` | engine unit tests |
 | MCP tools `review_edit`, `list_changes`, `accept_changes`, `reject_changes`, `find_anchor`, and `compare_documents` (the engine's compare exposed with the change report as its structured result). `caller` signs the changes. | `crates/mcp/src/whiq_review.rs`, `whiq.rs` | `review_edits_by_anchor_are_tracked_reported_and_resolvable` (contract suite), `smoke.sh` |
 
 ## 4. Markdown import of the platform's document shapes, and themes
@@ -791,9 +791,14 @@ are refused in words while tracking is on (Word does not track them). See the pl
 - `review.changeReport` / `review.resolve`, Next / Previous Change and the comment list cover every story in the order of Word's
   Reviewing Pane (main text and comments, headers and footers as Word names them, text boxes, footnotes and endnotes in the order
   the text refers to them). Text inserted by one author and deleted by another is two changes; one revision over runs of different
-  formatting is one change; resolving by id, author or kind resolves exactly those changes, a paragraph's text before its mark.
+  formatting is one change, and a comment's or bookmark's ends inside it do not split it; a change of the list numbering alone is
+  listed. Resolving by id, author or kind resolves exactly those changes, read from the text as it was before any of them, a
+  paragraph's text before its mark; one call with `all` gives exactly what Accept All / Reject All give, moves included (a moved
+  paragraph left empty goes whole). Next / Previous Change go through every place in the list, changes inside a larger one
+  included, and say so when there is none. Identical changes (same kind, author, date and text) are told apart by their order,
+  so resolving one renumbers those after it: `review.resolve` says so.
 - The views without markup (`document.preview` / `document.markdown` with `markup: false`) show the document with every change
   accepted, as Word's No Markup does.
 - Faults fixed beside it: every bookmark of a `.doc` is read (its end table was read with the wrong element size, so the last
-  third of the bookmarks were lost), and names over 40 characters or outside the BMP whole; an unmarked cap of 10,000 notes or bookmarks, which dropped all
-  of them silently, removed.
+  third of the bookmarks were lost), each with its own end (nested bookmarks got each other's), and names over 40 characters or
+  outside the BMP whole; an unmarked cap of 10,000 notes or bookmarks, which dropped all of them silently, removed.
