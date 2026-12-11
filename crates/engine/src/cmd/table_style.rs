@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use wordcraft_doc::props::{Align, Border, BorderStyle, Borders, ParaProps, Rgb, TextColor, Underline, VAlign};
-use wordcraft_doc::styles::{PartFormat, Style, StyleKind, TablePart, TableStyleParts, TableStyleProps};
+use wordcraft_doc::styles::{PartFormat, Style, StyleKind, StyleSheet, TablePart, TableStyleParts, TableStyleProps};
 use wordcraft_doc::{Block, Table};
 
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
@@ -69,7 +69,12 @@ pub fn specs() -> Vec<CommandSpec> {
 
 /// A table style's id by id or display name (case-insensitive); styles of other kinds don't count.
 pub fn table_style_id(s: &Session, name: &str) -> Option<String> {
-    let st = &s.doc.styles.styles;
+    style_id_in(&s.doc.styles, name)
+}
+
+/// [`table_style_id`] in `sheet`.
+fn style_id_in(sheet: &StyleSheet, name: &str) -> Option<String> {
+    let st = &sheet.styles;
     st.iter()
         .find(|x| x.kind == StyleKind::Table && x.id == name)
         .or_else(|| st.iter().find(|x| x.kind == StyleKind::Table && x.name.eq_ignore_ascii_case(name)))
@@ -82,27 +87,38 @@ fn current_table_style(s: &Session) -> Option<String> {
     s.doc.table(s.sel.focus.story, &tp)?.props.style.clone()
 }
 
+/// The built-in table styles `v` names (`style`, `basedOn`) that `sheet` does not hold yet, added
+/// as Word adds a built-in style to the file when it is first used.
+fn bring_in(sheet: &mut StyleSheet, v: &Value) {
+    for k in ["style", "basedOn"] {
+        if let Some(n) = p::str(v, k) {
+            sheet.use_style(n, StyleKind::Table);
+        }
+    }
+}
+
 /// The style `table.newStyle` would add for `v`, validated.
-fn build_new(s: &Session, v: &Value) -> Result<Style, CmdError> {
+fn build_new(sheet: &StyleSheet, v: &Value) -> Result<Style, CmdError> {
     let name = p::req_str(v, "name")?.trim().to_string();
     if name.is_empty() {
         return Err(CmdError::Params("name is empty".into()));
     }
-    if s.doc.styles.find(&name).is_some() {
+    if sheet.find(&name).is_some() {
         return Err(CmdError::Failed(format!("a style named `{name}` already exists")));
     }
     let based_on = match p::str(v, "basedOn") {
-        Some(b) => Some(table_style_id(s, b).ok_or_else(|| CmdError::Params(format!("no table style `{b}`")))?),
-        None => table_style_id(s, "TableGrid").or_else(|| table_style_id(s, "TableNormal")),
+        Some(b) => Some(style_id_in(sheet, b).ok_or_else(|| CmdError::Params(format!("no table style `{b}`")))?),
+        None => style_id_in(sheet, "TableGrid").or_else(|| style_id_in(sheet, "TableNormal")),
     };
-    let id = s.doc.styles.new_id(&name);
+    let id = sheet.new_id(&name);
     let mut st = Style { id, name, kind: StyleKind::Table, based_on, priority: Some(99), ..Default::default() };
     edit(&mut st, v)?;
     Ok(st)
 }
 
 fn new_style(s: &mut Session, v: &Value) -> CmdResult {
-    let st = build_new(s, v)?;
+    bring_in(&mut s.doc.styles, v);
+    let st = build_new(&s.doc.styles, v)?;
     let id = st.id.clone();
     s.doc.styles.upsert(st);
     s.dirty = true;
@@ -112,16 +128,17 @@ fn new_style(s: &mut Session, v: &Value) -> CmdResult {
     Ok(json!({"id": id}))
 }
 
-/// The table style `v` names (`style`), else the current table's.
-fn target(s: &Session, v: &Value) -> Result<String, CmdError> {
+/// The table style `v` names (`style`) in `sheet`, else the current table's (`current`).
+fn target(sheet: &StyleSheet, current: Option<String>, v: &Value) -> Result<String, CmdError> {
     match p::str(v, "style") {
-        Some(n) => table_style_id(s, n).ok_or_else(|| CmdError::Params(format!("no table style `{n}`"))),
-        None => current_table_style(s).ok_or_else(|| CmdError::Disabled("the cursor isn't in a table with a style".into())),
+        Some(n) => style_id_in(sheet, n).ok_or_else(|| CmdError::Params(format!("no table style `{n}`"))),
+        None => current.ok_or_else(|| CmdError::Disabled("the cursor isn't in a table with a style".into())),
     }
 }
 
 fn modify_style(s: &mut Session, v: &Value) -> CmdResult {
-    let st = build_modified(s, v)?;
+    bring_in(&mut s.doc.styles, v);
+    let st = build_modified(&s.doc.styles, current_table_style(s), v)?;
     let id = st.id.clone();
     s.doc.styles.upsert(st);
     s.dirty = true;
@@ -132,26 +149,26 @@ fn modify_style(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 /// The style `table.modifyStyle` would store for `v`, validated.
-fn build_modified(s: &Session, v: &Value) -> Result<Style, CmdError> {
-    let id = target(s, v)?;
+fn build_modified(sheet: &StyleSheet, current: Option<String>, v: &Value) -> Result<Style, CmdError> {
+    let id = target(sheet, current, v)?;
     let rename = p::str(v, "name").map(str::trim).filter(|n| !n.is_empty()).map(str::to_string);
     if let Some(n) = &rename
-        && s.doc.styles.find(n).is_some_and(|x| x.id != id)
+        && sheet.find(n).is_some_and(|x| x.id != id)
     {
         return Err(CmdError::Failed(format!("a style named `{n}` already exists")));
     }
     let based_on = match p::str(v, "basedOn") {
         Some(b) => {
-            let b = table_style_id(s, b).ok_or_else(|| CmdError::Params(format!("no table style `{b}`")))?;
+            let b = style_id_in(sheet, b).ok_or_else(|| CmdError::Params(format!("no table style `{b}`")))?;
             // A style can't be based on itself or on a style based on it.
-            if s.doc.styles.chain(&b).iter().any(|x| x.id == id) {
+            if sheet.chain(&b).iter().any(|x| x.id == id) {
                 return Err(CmdError::Params("a style can't be based on itself".into()));
             }
             Some(b)
         }
         None => None,
     };
-    let mut st = s.doc.styles.get(&id).cloned().ok_or_else(|| CmdError::Params("no such style".into()))?;
+    let mut st = sheet.get(&id).cloned().ok_or_else(|| CmdError::Params("no such style".into()))?;
     if let Some(n) = rename {
         st.name = n;
     }
@@ -170,18 +187,19 @@ pub fn preview(s: &Session, v: &Value) -> Option<TableStyleProps> {
         return None;
     }
     let mut v = v.clone();
+    let mut sheet = s.doc.styles.clone();
+    bring_in(&mut sheet, &v);
     let st = if p::str(&v, "style").is_some() {
         if let Some(o) = v.as_object_mut() {
             o.remove("name");
         }
-        build_modified(s, &v).ok()?
+        build_modified(&sheet, current_table_style(s), &v).ok()?
     } else {
         // A name no style has: the look doesn't depend on it.
         v["name"] = json!("\u{1}preview");
-        build_new(s, &v).ok()?
+        build_new(&sheet, &v).ok()?
     };
     let id = st.id.clone();
-    let mut sheet = s.doc.styles.clone();
     sheet.upsert(st);
     sheet.table_style(&id)
 }
@@ -190,7 +208,7 @@ pub fn preview(s: &Session, v: &Value) -> Option<TableStyleProps> {
 /// formatting folded in, so they look the same; tables using it take Table Grid (the style new
 /// tables get), or no style when the document has no Table Grid.
 fn delete_style(s: &mut Session, v: &Value) -> CmdResult {
-    let id = target(s, v)?;
+    let id = target(&s.doc.styles, current_table_style(s), v)?;
     delete(s, &id)
 }
 
@@ -305,7 +323,7 @@ fn edit(st: &mut Style, v: &Value) -> Result<(), CmdError> {
     match v.get("parts") {
         None => {}
         Some(Value::Array(list)) => {
-            for r in list.iter().take(64) {
+            for r in list {
                 let n = p::str(r, "part").ok_or_else(|| CmdError::Params("each of `parts` names its `part`".into()))?;
                 let part = part_named(n).ok_or_else(|| CmdError::Params(format!("no table style part `{n}`")))?;
                 edit_part(st, part, r)?;
@@ -315,7 +333,13 @@ fn edit(st: &mut Style, v: &Value) -> Result<(), CmdError> {
     }
     if let Some(n) = v.get("bandSize") {
         let mut parts = st.table.take().unwrap_or_default();
-        parts.band_size = n.as_u64().map(|n| n.clamp(1, 1000) as u32);
+        // WHIQ (item 67): Word's 1 to 3 rows or columns a band, refused in words otherwise (it was moved into 1–1000, or dropped)
+        // AGREED LIMIT (owner, 2026-11-28): 1 to 3 — rows (columns) a table style's band holds (Word, [MS-OI29500]
+        // tblStyleRowBandSize) — why: item 26 rule 6 — necessary (Word's own limit).
+        parts.band_size = match n {
+            Value::Null => None,
+            _ => Some(p::u64_in(v, "bandSize", 1, 3)?.unwrap_or(1) as u32),
+        };
         st.table = (parts != TableStyleParts::default()).then_some(parts);
     }
     if let Some(pp) = v.get("para") {
@@ -399,7 +423,8 @@ fn edges_param(e: &Value, b: &mut Borders) -> Result<(), CmdError> {
             .ok_or_else(|| CmdError::Params(format!("unknown border style `{n}`")))?,
         Some(_) => return Err(CmdError::Params("border `style` is a name".into())),
     };
-    let width = p::f32(e, "width").unwrap_or(0.5).clamp(0.25, 6.0);
+    // WHIQ (item 67): Word's ¼ to 6 pt, refused in words outside it (it was moved into range without a word)
+    let width = super::word_limits::border_width(e, "width", 0.5)?;
     let line = if style == BorderStyle::None { NO_LINE } else { Border { style, width, color: color_param(e, "color")?, space: 0.0 } };
     let edges = match e.get("edges") {
         None => "all",
@@ -472,15 +497,15 @@ fn region(r: &Value, f: &mut PartFormat) -> Result<(), CmdError> {
         }
         Some(_) => return Err(CmdError::Params("`underline` is a bool or a style name".into())),
     }
-    if let Some(sz) = p::f32(r, "size") {
-        chr.size = Some(sz.clamp(1.0, 1638.0));
+    if let Some(sz) = p::f32_in(r, "size", super::word_limits::FONT_MIN, super::word_limits::FONT_MAX, " pt")? {
+        chr.size = Some(sz);
         chr.size_cs = chr.size;
     }
     match r.get("font") {
         None => {}
         // Null or empty: the part's font is inherited again.
         Some(Value::Null) => chr.font = None,
-        Some(Value::String(n)) => chr.font = Some(n.trim()).filter(|n| !n.is_empty()).map(|n| n.chars().take(256).collect()),
+        Some(Value::String(n)) => chr.font = Some(n.trim()).filter(|n| !n.is_empty()).map(str::to_string),
         Some(_) => return Err(CmdError::Params("`font` is a name or null".into())),
     }
     let name = |k: &str| -> Result<Option<Option<&str>>, CmdError> {
@@ -511,14 +536,14 @@ fn region(r: &Value, f: &mut PartFormat) -> Result<(), CmdError> {
     }
     match r.get("borders") {
         Some(Value::Bool(true)) => {
-            let width = p::f32(r, "borderWidth").unwrap_or(0.5).clamp(0.25, 6.0);
+            let width = super::word_limits::border_width(r, "borderWidth", 0.5)?;
             f.borders = Some(Borders::all(Border { style: BorderStyle::Single, width, color: color_param(r, "borderColor")?, space: 0.0 }));
         }
         Some(Value::Bool(false)) => f.borders = Some(Borders::all(NO_LINE)),
         Some(Value::Null) => f.borders = None,
         Some(Value::Array(list)) => {
             let mut b = f.borders.unwrap_or_default();
-            for e in list.iter().take(64) {
+            for e in list {
                 edges_param(e, &mut b)?;
             }
             f.borders = Some(b);

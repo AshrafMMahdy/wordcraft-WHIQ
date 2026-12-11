@@ -84,10 +84,29 @@ fn parse_fill(v: Option<&Value>) -> Result<Change<TextFill>, CmdError> {
         Some(Value::String(x)) => Some(Some(TextFill::Solid { color: Rgb::parse(x).ok_or_else(bad)?, transparency: 0.0 })),
         Some(o @ Value::Object(_)) => match o.get("gradient").and_then(Value::as_array) {
             Some(cols) => {
-                let cols: Vec<Rgb> = cols.iter().filter_map(Value::as_str).filter_map(Rgb::parse).take(wordcraft_doc::wordart::MAX_STOPS).collect();
+                // WHIQ (item 67): every colour RRGGBB and at most Office's 10 stops, refused in words otherwise (a colour that was not one
+                // was dropped, and the stops past 10 cut, without a word)
+                let max = wordcraft_doc::wordart::MAX_STOPS;
+                if cols.len() > max {
+                    return Err(CmdError::Params(format!(
+                        "`fill.gradient` has {} colours; a gradient holds at most {max} stops (Office's), so nothing was done",
+                        cols.len()
+                    )));
+                }
+                let cols: Vec<Rgb> = cols
+                    .iter()
+                    .map(|c| {
+                        c.as_str().and_then(Rgb::parse).ok_or_else(|| CmdError::Params(format!("`fill.gradient`: {c} is not a colour as RRGGBB")))
+                    })
+                    .collect::<Result<_, _>>()?;
                 let n = cols.len().max(2) as f32 - 1.0;
                 let stops = cols.iter().enumerate().map(|(i, c)| GradStop { pos: 100.0 * i as f32 / n, color: *c, transparency: 0.0 }).collect();
-                Some(TextFill::Gradient { stops, angle: p::f32(o, "angle").unwrap_or(90.0) }.sanitized())
+                let sent = TextFill::Gradient { stops, angle: p::f32(o, "angle").unwrap_or(90.0) };
+                let kept = sent.sanitized();
+                if let Some(k) = &kept {
+                    super::word_limits::as_kept("fill", &sent, k)?;
+                }
+                Some(kept)
             }
             None => Some(Some(TextFill::Solid { color: color(o, "color").ok_or_else(bad)?, transparency: p::f32(o, "transparency").unwrap_or(0.0) })),
         },
@@ -135,7 +154,8 @@ fn parse_shadow(v: Option<&Value>) -> Result<Change<Shadow>, CmdError> {
             sh.blur = p::f32(o, "blur").unwrap_or(sh.blur);
             sh.distance = p::f32(o, "distance").unwrap_or(sh.distance);
             sh.angle = p::f32(o, "angle").unwrap_or(sh.angle);
-            Some(Some(sh.sanitized()))
+            super::word_limits::as_kept("shadow", &sh, &sh.sanitized())?;
+            Some(Some(sh))
         }
         Some(_) => return Err(CmdError::Params("`shadow`: a preset name, an object or null".into())),
     })
@@ -147,18 +167,20 @@ fn parse_glow(v: Option<&Value>, accent: Rgb) -> Result<Change<Glow>, CmdError> 
         None => None,
         Some(Value::Null) => Some(None),
         Some(Value::String(x)) if x == "none" => Some(None),
-        Some(n @ Value::Number(_)) => Some(Some(Glow { size: n.as_f64().unwrap_or(0.0) as f32, ..d }.sanitized()).filter(|g| g.size > 0.0)),
-        Some(o @ Value::Object(_)) => Some(
-            Some(
-                Glow {
-                    color: color(o, "color").unwrap_or(d.color),
-                    size: p::f32(o, "size").unwrap_or(d.size),
-                    transparency: p::f32(o, "transparency").unwrap_or(d.transparency),
-                }
-                .sanitized(),
-            )
-            .filter(|g| g.size > 0.0),
-        ),
+        Some(n @ Value::Number(_)) => {
+            let g = Glow { size: n.as_f64().unwrap_or(0.0) as f32, ..d };
+            super::word_limits::as_kept("glow", &g, &g.sanitized())?;
+            Some(Some(g).filter(|g| g.size > 0.0))
+        }
+        Some(o @ Value::Object(_)) => Some({
+            let g = Glow {
+                color: color(o, "color").unwrap_or(d.color),
+                size: p::f32(o, "size").unwrap_or(d.size),
+                transparency: p::f32(o, "transparency").unwrap_or(d.transparency),
+            };
+            super::word_limits::as_kept("glow", &g, &g.sanitized())?;
+            Some(g).filter(|g| g.size > 0.0)
+        }),
         Some(_) => return Err(CmdError::Params("`glow`: a size in points, an object or null".into())),
     })
 }
@@ -193,6 +215,9 @@ fn text_effects(s: &mut Session, v: &Value) -> CmdResult {
     let shadow = parse_shadow(v.get("shadow"))?;
     let glow = parse_glow(v.get("glow"), accent)?;
     let reflection = parse_reflection(v.get("reflection"))?;
+    // WHIQ (item 67): the new fill, outline and reflection inside Word's ranges, or refused in words naming each number that would move
+    let probe = TextEffects { fill: fill.clone().flatten(), outline: outline.flatten(), shadow: None, glow: None, reflection: reflection.flatten() };
+    super::word_limits::as_kept("effects", &probe, &probe.sanitized())?;
     let f = |c: &mut CharProps| {
         let mut fx = if clear { TextEffects::default() } else { c.text_effects.take().map(|b| *b).unwrap_or_default() };
         if let Some(st) = &style {
@@ -236,8 +261,19 @@ fn transform(s: &mut Session, v: &Value) -> CmdResult {
         "none" => None,
         id => {
             let mut w = TextWarp::new(id).ok_or_else(|| CmdError::Params(format!("unknown text warp `{id}`")))?;
-            if let Some(a) = v.get("adj").and_then(Value::as_f64).filter(|a| a.is_finite()) {
-                w.set_adj("adj", a.clamp(-1e12, 1e12) as i64);
+            // WHIQ (item 67): a number of the file's whole-number range, refused in words otherwise (another type was ignored, and a
+            // number moved into range, without a word)
+            match v.get("adj").filter(|a| !a.is_null()) {
+                None => {}
+                Some(a) => {
+                    let m = wordcraft_doc::wordart::MAX_ADJ_VALUE as f64;
+                    let n = a.as_f64().filter(|x| x.is_finite() && x.abs() <= m).ok_or_else(|| {
+                        CmdError::Params(format!(
+                            "`adj` is a number from −{m} to {m} (the warp's adjustment, DrawingML's units); it was sent as {a}, so nothing was done"
+                        ))
+                    })?;
+                    w.set_adj("adj", n as i64);
+                }
             }
             Some(w)
         }
@@ -264,7 +300,8 @@ fn text_width(s: &Session, text: &str, size: f32, bold: bool) -> f32 {
 /// optionally bent), centred on the column at the caret's paragraph; its text is selected so
 /// typing replaces it.
 fn insert(s: &mut Session, v: &Value) -> CmdResult {
-    let text: String = p::str(v, "text").unwrap_or("Your text here").chars().filter(|c| !c.is_control()).take(1000).collect();
+    // WHIQ (item 67): the text as sent (it was cut at 1,000 characters without a word); control characters are not drawn
+    let text: String = p::str(v, "text").unwrap_or("Your text here").chars().filter(|c| !c.is_control()).collect();
     let text = if text.trim().is_empty() { "Your text here".to_string() } else { text };
     let style = p::str(v, "style").unwrap_or("solid");
     let fx = art_style(style, &theme(s)).ok_or_else(|| CmdError::Params(format!("unknown WordArt style `{style}`")))?;

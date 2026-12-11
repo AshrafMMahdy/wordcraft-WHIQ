@@ -120,12 +120,15 @@ fn wordart_is_inserted_styled_and_bent() {
     let pdf = wordcraft_pdf::export(&s.doc, &Default::default()).unwrap();
     assert!(pdf.starts_with(b"%PDF"));
     // Effects and transforms on the selected text box's text; hostile values are refused or capped.
-    run(&mut s, "format.textEffects", json!({"outline": {"color": "C00000", "width": 1e9}, "glow": 5}));
+    // WHIQ (item 67): an outline past Word's 1584 pt is refused in words (it was cut without a word)
+    assert!(s.run("format.textEffects", &json!({"outline": {"color": "C00000", "width": 1e9}, "glow": 5})).is_err());
+    run(&mut s, "format.textEffects", json!({"outline": {"color": "C00000", "width": 1584}, "glow": 5}));
     let props = s.doc.para_at(&s.doc.start_of(StoryRef::Part(id))).unwrap().props_at(0).clone();
     let fx = props.text_effects.unwrap();
     assert_eq!(fx.outline.map(|o| o.width), Some(wordcraft_doc::wordart::MAX_OUTLINE));
     assert!(fx.glow.is_some() && fx.fill.is_some());
-    run(&mut s, "wordArt.transform", json!({"preset": "textWave1", "adj": 1e300}));
+    assert!(s.run("wordArt.transform", &json!({"preset": "textWave1", "adj": 1e300})).is_err(), "WHIQ item 67: refused");
+    run(&mut s, "wordArt.transform", json!({"preset": "textWave1", "adj": wordcraft_doc::wordart::MAX_ADJ_VALUE}));
     assert!(s.run("wordArt.transform", &json!({"preset": "textBogus"})).is_err());
     assert!(s.run("format.textEffects", &json!({"style": "word"})).is_err());
     assert!(s.run("format.textEffects", &json!({"glow": "much"})).is_err());

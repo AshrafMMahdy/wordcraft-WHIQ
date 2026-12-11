@@ -2631,6 +2631,10 @@
 # WHIQ: agent commands (review by anchor, change report, Markdown import, themes)
 	Edit by Anchor	Szerkesztés horgony szerint
 	Change Report	Változások jelentése
+	Count Pages	Oldalak megszámlálása
+	Document Text to File	Dokumentum szövege fájlba
+	Document as Markdown	Dokumentum Markdown formátumban
+	Preview Page	Előnézeti oldal
 	Accept or Reject Changes	Változások elfogadása vagy elvetése
 	Find Anchor	Horgony keresése
 	Import Markdown	Markdown importálása

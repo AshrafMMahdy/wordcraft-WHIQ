@@ -16,7 +16,6 @@ use wordcraft_doc::{Path, Pos, StoryRef};
 
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
-
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("review.changeReport", "Change Report", "Agents", report)
@@ -324,10 +323,8 @@ pub(crate) fn select_near(s: &mut Session, needle: &str, occurrence: usize, matc
     let vis = visible(s);
     let hits = locate(&vis, needle, match_case, fuzzy, min_score);
     let Some(h) = hits.get(occurrence.saturating_sub(1)) else {
-        let near: Vec<String> = closest(&vis, needle)
-            .iter()
-            .map(|c| format!("\u{201C}{}\u{201D} ({})", c["found"].as_str().unwrap_or(""), c["score"]))
-            .collect();
+        let near: Vec<String> =
+            closest(&vis, needle).iter().map(|c| format!("\u{201C}{}\u{201D} ({})", c["found"].as_str().unwrap_or(""), c["score"])).collect();
         let found = if hits.is_empty() { String::new() } else { format!(" (found {} times, occurrence {occurrence} asked)", hits.len()) };
         let tail = if near.is_empty() { String::new() } else { format!("; closest: {}", near.join(", ")) };
         return Err(CmdError::Failed(format!("`{needle}` not found{found}{tail} — nothing was selected")));
@@ -369,13 +366,19 @@ fn entries(s: &Session) -> Vec<Entry> {
         let author = rev.map(|r| r.author.clone()).unwrap_or_default();
         let date = rev.map(|r| r.date.clone()).unwrap_or_default();
         let text = range_text(s, &c.a, &c.b);
-        let key = format!("{}|{author}|{date}|{text}|{}|{}{}", c.kind, Value::Array(c.props.clone()), c.style.as_deref().unwrap_or(""), match &c.part {
-            Some(super::review::Part::Row(..)) => "|row",
-            Some(super::review::Part::TableFormat(_)) => "|table",
-            Some(super::review::Part::RowFormat(..)) => "|rowformat",
-            Some(super::review::Part::CellFormat(..)) => "|cell",
-            None => "",
-        });
+        let key = format!(
+            "{}|{author}|{date}|{text}|{}|{}{}",
+            c.kind,
+            Value::Array(c.props.clone()),
+            c.style.as_deref().unwrap_or(""),
+            match &c.part {
+                Some(super::review::Part::Row(..)) => "|row",
+                Some(super::review::Part::TableFormat(_)) => "|table",
+                Some(super::review::Part::RowFormat(..)) => "|rowformat",
+                Some(super::review::Part::CellFormat(..)) => "|cell",
+                None => "",
+            }
+        );
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         for byte in key.bytes() {
             h ^= u64::from(byte);
@@ -524,7 +527,6 @@ fn resolve(s: &mut Session, v: &Value) -> CmdResult {
     Ok(json!({"accepted": accept, "resolved": done, "notFound": not_found, "remaining": remaining}))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -597,8 +599,13 @@ mod tests {
             s.run(cmd, &v).unwrap();
         }
         let rep = s.run("review.changeReport", &json!({})).unwrap();
-        let first: Vec<Value> =
-            rep["changes"].as_array().unwrap().iter().filter(|c| matches!(c["text"].as_str(), Some("BETA" | "beta"))).map(|c| c["id"].clone()).collect();
+        let first: Vec<Value> = rep["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| matches!(c["text"].as_str(), Some("BETA" | "beta")))
+            .map(|c| c["id"].clone())
+            .collect();
         assert_eq!(first.len(), 2, "a deletion and an insertion: {rep}");
         s.run("review.resolve", &json!({"accept": true, "ids": first})).unwrap();
         let rep = s.run("review.changeReport", &json!({})).unwrap();
@@ -614,7 +621,9 @@ mod tests {
         // Changes on, as a reviewer works in Word, rejecting the style's change is not recorded
         // again as a new one.
         let mut s = session("Alpha beta.\nGamma.");
-        for (cmd, v) in [("review.trackChanges", json!({"value": true})), ("select.text", json!({"text": "Alpha"})), ("text.insert", json!({"text": "ALPHA"}))] {
+        for (cmd, v) in
+            [("review.trackChanges", json!({"value": true})), ("select.text", json!({"text": "Alpha"})), ("text.insert", json!({"text": "ALPHA"}))]
+        {
             s.run(cmd, &v).unwrap();
         }
         s.doc.revisions.push(wordcraft_doc::Revision { kind: wordcraft_doc::RevisionKind::Format, author: "Styler".into(), ..Default::default() });

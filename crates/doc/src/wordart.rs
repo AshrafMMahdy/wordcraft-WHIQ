@@ -12,14 +12,19 @@ use crate::effects::{Glow, Shadow};
 use crate::props::Rgb;
 
 /// Most gradient stops kept.
+// AGREED LIMIT (owner, 2026-11-28): 10 gradient stops (Office's), a text outline 0–1584 pt, a reflection's distance 0–100 pt (Word's
+// Format Text Effects) — a command past them is refused in words; a file's are moved into them — why: item 26 rule 6 — necessary
+// (Office's and Word's own limits).
 pub const MAX_STOPS: usize = 10;
-/// Widest text outline, points.
-pub const MAX_OUTLINE: f32 = 20.0;
+/// Widest text outline, points: Word's 22 in (WHIQ item 67: it was 20 pt of our own).
+pub const MAX_OUTLINE: f32 = 1584.0;
 /// Largest reflection gap, points.
 pub const MAX_REFLECTION_GAP: f32 = 100.0;
 /// Most adjust values a warp keeps.
 pub const MAX_ADJ: usize = 8;
 /// Largest adjust value magnitude (DrawingML angles are 60000ths of a degree, fractions 100000ths).
+// AGREED LIMIT (owner, 2026-11-28): ±100,000,000 — a text warp's adjustment, 8 of them a warp — why: item 26 rule 6 — necessary
+// (beyond any DrawingML angle or fraction; the file stores a whole number).
 pub const MAX_ADJ_VALUE: i64 = 100_000_000;
 
 /// The WordArt effects of a run. `None` fields draw the text normally (its colour, no outline).

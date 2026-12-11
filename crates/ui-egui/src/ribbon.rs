@@ -2473,6 +2473,15 @@ fn table_design(app: &mut WordApp, ui: &mut Ui) {
             .filter(|s| s.kind == wordcraft_doc::StyleKind::Table && !s.hidden)
             .map(|s| (s.builtin, s.id.clone(), crate::i18n::style_name(s)))
             .collect();
+        // Word's built-in table styles the file does not hold yet show too: the first use adds one to the file.
+        let sheet = &app.session.doc.styles;
+        styles.extend(
+            wordcraft_doc::StyleSheet::builtin()
+                .styles
+                .iter()
+                .filter(|b| b.kind == wordcraft_doc::StyleKind::Table && !b.hidden && sheet.get(&b.id).is_none() && sheet.find(&b.name).is_none())
+                .map(|b| (true, b.id.clone(), crate::i18n::style_name(b))),
+        );
         styles.sort_by_key(|(builtin, _, _)| *builtin);
         egui::ScrollArea::horizontal().max_width(420.0).show(ui, |ui| {
             ui.horizontal(|ui| {

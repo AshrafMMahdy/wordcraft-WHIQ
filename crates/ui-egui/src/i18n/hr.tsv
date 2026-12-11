@@ -2635,6 +2635,10 @@ preview	Title	Naslov
 # WHIQ: agent commands (review by anchor, change report, Markdown import, themes)
 	Edit by Anchor	Uređivanje prema sidru
 	Change Report	Izvješće o promjenama
+	Count Pages	Prebroji stranice
+	Document Text to File	Tekst dokumenta u datoteku
+	Document as Markdown	Dokument kao Markdown
+	Preview Page	Stranica pregleda
 	Accept or Reject Changes	Prihvaćanje ili odbijanje promjena
 	Find Anchor	Pronađi sidro
 	Import Markdown	Uvoz Markdowna

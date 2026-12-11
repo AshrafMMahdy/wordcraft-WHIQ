@@ -510,7 +510,10 @@ fn change_bars(doc: &Document, page: &Page, m: &MarkupOptions, alpha: f32, out: 
         let para_fmt = fmt && para.is_some_and(|p| p.props.fmt_change.is_some());
         // WHIQ (item 66): so is every line of a table row tracked as inserted or deleted
         let row_rev = text
-            && path.cell().and_then(|(tp, r, _)| doc.table(*story, &tp).and_then(|t| t.rows.get(r))).is_some_and(|x| x.props.ins.is_some() || x.props.del.is_some());
+            && path
+                .cell()
+                .and_then(|(tp, r, _)| doc.table(*story, &tp).and_then(|t| t.rows.get(r)))
+                .is_some_and(|x| x.props.ins.is_some() || x.props.del.is_some());
         for li in *l0..*l1 {
             let Some(line) = pl.lines.get(li) else { continue };
             let changed = para_fmt

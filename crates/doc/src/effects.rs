@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 use crate::props::Rgb;
 
 /// Largest blur radius, points.
+// AGREED LIMIT (owner, 2026-11-28): shadow blur 0–100 pt, distance 0–200 pt, glow 0–150 pt, soft edges 0–100 pt (Word's Format
+// Shape ranges) — a command past them is refused in words; a file's are moved into them — why: item 26 rule 6 — necessary (Word's
+// own limits).
 pub const MAX_BLUR: f32 = 100.0;
 /// Largest shadow distance, points.
 pub const MAX_DISTANCE: f32 = 200.0;

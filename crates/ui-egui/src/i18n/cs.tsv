@@ -2627,6 +2627,10 @@ preview	Title	Ukázka
 # WHIQ: agent commands (review by anchor, change report, Markdown import, themes)
 	Edit by Anchor	Úpravy podle ukotvení
 	Change Report	Přehled změn
+	Count Pages	Spočítat stránky
+	Document Text to File	Text dokumentu do souboru
+	Document as Markdown	Dokument jako Markdown
+	Preview Page	Stránka náhledu
 	Accept or Reject Changes	Přijmout nebo odmítnout změny
 	Find Anchor	Najít ukotvení
 	Import Markdown	Importovat Markdown

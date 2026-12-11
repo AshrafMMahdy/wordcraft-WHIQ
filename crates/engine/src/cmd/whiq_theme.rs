@@ -55,7 +55,8 @@ impl Theme {
         };
         let o = obj(v, "theme", &["fonts", "colors", "logo", "size"])?.unwrap_or_default();
         let fonts = obj(o.get("fonts").unwrap_or(&Value::Null), "theme.fonts", &["body", "heading"])?.unwrap_or_default();
-        let colors = obj(o.get("colors").unwrap_or(&Value::Null), "theme.colors", &["text", "primary", "accent", "tableHeader", "tableHeaderText"])?.unwrap_or_default();
+        let colors = obj(o.get("colors").unwrap_or(&Value::Null), "theme.colors", &["text", "primary", "accent", "tableHeader", "tableHeaderText"])?
+            .unwrap_or_default();
         let text = |m: &Map<String, Value>, k: &str, path: &str| -> Result<Option<String>, CmdError> {
             match m.get(k) {
                 None | Some(Value::Null) => Ok(None),
@@ -209,7 +210,10 @@ mod tests {
     fn a_theme_sets_the_fonts_and_colours_as_one_style_batch() {
         let mut s = Session::new(Document::from_text("Body text"));
         let r = s
-            .run("styles.applyTheme", &json!({"theme": {"fonts": {"body": "Noto Sans", "heading": "Noto Serif"}, "colors": {"primary": "#1F3864", "accent": "2E75B6"}}}))
+            .run(
+                "styles.applyTheme",
+                &json!({"theme": {"fonts": {"body": "Noto Sans", "heading": "Noto Serif"}, "colors": {"primary": "#1F3864", "accent": "2E75B6"}}}),
+            )
             .unwrap();
         assert!(!r["applied"].as_array().unwrap().is_empty(), "{r}");
         assert_eq!(s.doc.styles.get("Normal").unwrap().chr.font.as_deref(), Some("Noto Sans"));

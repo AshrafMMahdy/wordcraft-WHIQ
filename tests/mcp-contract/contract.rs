@@ -104,7 +104,11 @@ fn a_long_call_becomes_a_job_and_others_get_busy() {
     assert_eq!(again["result"]["slept_ms"], 2000, "the result survives being read");
     assert_eq!(text_of(&mut m), "Before the job.");
     // async: true makes any call a job at once (item 64: `background`, an older name, is refused, not read as it).
-    assert!(m.call("execute", json!({"command": "document.text", "params": {}, "background": true})).to_string().contains("is not an argument of this tool"));
+    assert!(
+        m.call("execute", json!({"command": "document.text", "params": {}, "background": true}))
+            .to_string()
+            .contains("is not an argument of this tool")
+    );
     for flag in ["async"] {
         let j = m.ok("execute", json!({"command": "document.text", "params": {}, flag: true}));
         let jid2 = j["job_id"].as_str().unwrap().to_string();
@@ -277,7 +281,11 @@ fn long_calls_report_progress_and_cancel_stops_them_cleanly() {
     let done = job_result(&mut m, &jid);
     assert_eq!(done["structuredContent"]["error"]["code"], "cancelled", "{done}");
     assert_eq!(text_of(&mut m), "alpha beta gamma delta");
-    assert_eq!(m.ok("execute", json!({"command": "review.changeReport", "params": {}}))["comments"].as_array().map_or(0, Vec::len), 0, "nothing of the batch stayed");
+    assert_eq!(
+        m.ok("execute", json!({"command": "review.changeReport", "params": {}}))["comments"].as_array().map_or(0, Vec::len),
+        0,
+        "nothing of the batch stayed"
+    );
     // An unknown job.
     m.err("cancel", json!({"job_id": "job-99"}), "not_found");
 }
@@ -872,7 +880,8 @@ fn review_edits_by_anchor_are_tracked_reported_and_resolvable() {
     assert!(list.iter().all(|c| c["author"] == "Legal Reviewer"), "{rep}");
     assert!(list.iter().all(|c| c["location"]["start"]["path"].is_array() && c["context"].is_string()));
     assert_eq!(rep["comments"][0]["author"], "Legal Reviewer");
-    let replace_ids: Vec<Value> = list.iter().filter(|c| matches!(c["text"].as_str(), Some("thirty days" | "forty-five days"))).map(|c| c["id"].clone()).collect();
+    let replace_ids: Vec<Value> =
+        list.iter().filter(|c| matches!(c["text"].as_str(), Some("thirty days" | "forty-five days"))).map(|c| c["id"].clone()).collect();
     assert_eq!(replace_ids.len(), 2, "a deletion and an insertion: {rep}");
     // A second reviewer's edit, then accept one change, reject by author.
     m.ok("batch", json!({"caller": "Second Reviewer", "commands": [{"command": "select.text", "params": {"text": "England"}}, {"command": "text.insert", "params": {"text": "England and Wales"}}]}));
@@ -910,7 +919,8 @@ fn a_theme_restyles_the_open_document() {
     let mut m = Mcp::start(&d.0, &[]);
     m.ok("new", json!({}));
     m.ok("execute", json!({"command": "text.insert", "params": {"text": "Hello"}}));
-    let t = m.ok("execute", json!({"command": "styles.applyTheme", "params": {"theme": {"fonts": {"body": "Inter"}, "colors": {"primary": "#880000"}}}}));
+    let t =
+        m.ok("execute", json!({"command": "styles.applyTheme", "params": {"theme": {"fonts": {"body": "Inter"}, "colors": {"primary": "#880000"}}}}));
     assert!(t["applied"].as_array().unwrap().iter().any(|x| x == "body font"), "{t}");
 }
 
@@ -1249,10 +1259,13 @@ fn hundreds_of_edits_go_in_one_call() {
     assert_eq!(b["ran"], 300);
     assert!(text_of(&mut m).contains("typed 298"));
     // Not tracked: a plain Replace All of 200 places.
-    let r = m.ok("batch", json!({"commands": [
-        {"command": "review.trackChanges", "params": {"value": false}},
-        {"command": "edit.replaceAll", "params": {"text": "shall deliver", "with": "delivers"}}
-    ]}));
+    let r = m.ok(
+        "batch",
+        json!({"commands": [
+            {"command": "review.trackChanges", "params": {"value": false}},
+            {"command": "edit.replaceAll", "params": {"text": "shall deliver", "with": "delivers"}}
+        ]}),
+    );
     assert_eq!(r["results"][1]["result"]["replaced"], 200, "{r}");
     let after = m.ok("export_markdown", json!({"part_size": 114_688}))["markdown"].as_str().unwrap().to_string();
     assert_eq!(after.matches("delivers ").count(), 200);
@@ -1311,11 +1324,14 @@ fn an_agent_works_a_word_document_like_a_person_in_word() {
     m.ok("execute", json!({"command": "text.newParagraph"}));
     m.ok("execute", json!({"command": "insert.table", "params": {"rows": 2, "cols": 2}}));
     // the caret is in the new table's first cell: type, Tab, type
-    m.ok("batch", json!({"commands": [
-        {"command": "text.insert", "params": {"text": "Key"}},
-        {"command": "text.tab"},
-        {"command": "text.insert", "params": {"text": "Value"}},
-    ]}));
+    m.ok(
+        "batch",
+        json!({"commands": [
+            {"command": "text.insert", "params": {"text": "Key"}},
+            {"command": "text.tab"},
+            {"command": "text.insert", "params": {"text": "Value"}},
+        ]}),
+    );
     m.ok("execute", json!({"command": "caret.docStart"}));
     m.ok("execute", json!({"command": "references.toc", "params": {}}));
     // A real Word file: saved, closed, opened again.
@@ -1350,12 +1366,15 @@ fn an_agent_works_a_word_document_like_a_person_in_word() {
     // SEARCH — find text with its locations; find and replace, tracked and not.
     let found = m.ok("execute", json!({"command": "edit.find", "params": {"text": "Office"}}));
     assert!(found["matches"].as_array().is_some_and(|v| !v.is_empty() && v[0]["start"]["path"].is_array()), "{found}");
-    let r = m.ok("batch", json!({"commands": [
-        {"command": "review.trackChanges", "params": {"value": true}},
-        {"command": "edit.replaceAll", "params": {"text": "m²", "with": "sq m"}},
-        {"command": "review.trackChanges", "params": {"value": false}},
-        {"command": "edit.replaceAll", "params": {"text": "gutter", "with": "downpipe"}},
-    ]}));
+    let r = m.ok(
+        "batch",
+        json!({"commands": [
+            {"command": "review.trackChanges", "params": {"value": true}},
+            {"command": "edit.replaceAll", "params": {"text": "m²", "with": "sq m"}},
+            {"command": "review.trackChanges", "params": {"value": false}},
+            {"command": "edit.replaceAll", "params": {"text": "gutter", "with": "downpipe"}},
+        ]}),
+    );
     assert_eq!(r["results"][1]["result"]["replaced"], 3, "tracked replace of every match: {r}");
 
     // EDIT — text, styles, tables, accept / reject, in one batch where they can be.
@@ -1394,7 +1413,11 @@ fn an_agent_works_a_word_document_like_a_person_in_word() {
     assert_eq!(dry.len(), 1, "{ch}");
     // (item 66) the row added with Track Changes on is a tracked insertion of its own, as in Word
     assert!(
-        ch["changes"].as_array().unwrap().iter().any(|c| c["row"] == json!(true) && c["kind"] == "insert" && c["text"].as_str().is_some_and(|t| t.contains("Lab"))),
+        ch["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["row"] == json!(true) && c["kind"] == "insert" && c["text"].as_str().is_some_and(|t| t.contains("Lab"))),
         "{ch}"
     );
     m.ok("execute", json!({"command": "review.resolve", "params": {"accept": false, "ids": dry}}));
@@ -1493,5 +1516,9 @@ fn a_cut_answer_is_saved_whole_in_the_write_root() {
     let root = d.0.to_string_lossy().to_string();
     let r = m.call("open", json!({"path": format!("{}.docx", "x".repeat(300_000))}));
     let path = r["structuredContent"]["result_truncated"]["full_result_path"].as_str().unwrap_or("").to_string();
-    assert!(path.starts_with(&root) && std::path::Path::new(&path).is_file(), "the cut error is saved whole in the write root: {}", &r.to_string()[..400.min(r.to_string().len())]);
+    assert!(
+        path.starts_with(&root) && std::path::Path::new(&path).is_file(),
+        "the cut error is saved whole in the write root: {}",
+        &r.to_string()[..400.min(r.to_string().len())]
+    );
 }

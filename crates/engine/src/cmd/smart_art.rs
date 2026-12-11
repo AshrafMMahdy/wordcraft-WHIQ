@@ -221,22 +221,23 @@ fn item_at(g: &SmartArtSpec, i: Option<usize>) -> Result<usize, CmdError> {
 /// `{"text", "level"}` objects.
 fn items_of(v: &Value) -> Result<Vec<SmartArtItem>, CmdError> {
     let a = v.as_array().ok_or_else(|| CmdError::Params(format!("`items`: {ITEMS}")))?;
+    // WHIQ (item 67): every item, its text and level as sent (they were cut and moved without a word; `over_limits` refuses them)
+    let clean = |t: &str| t.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string();
+    let lv = |n: u64| u8::try_from(n).unwrap_or(u8::MAX);
     let items = a
         .iter()
-        .take(MAX_ITEMS)
         .map(|it| match it {
             Value::String(t) => {
                 let tabs = t.chars().take_while(|c| *c == '\t').count();
-                Ok(SmartArtItem::new(clean_text(t), u8::try_from(tabs).unwrap_or(MAX_LEVEL).min(MAX_LEVEL)))
+                Ok(SmartArtItem::new(clean(t), lv(tabs as u64)))
             }
             Value::Object(_) => {
                 let text = match it.get("text") {
-                    Some(Value::String(t)) => clean_text(t),
+                    Some(Value::String(t)) => clean(t),
                     None | Some(Value::Null) => String::new(),
-                    Some(other) => clean_text(&other.to_string()),
+                    Some(other) => clean(&other.to_string()),
                 };
-                let level = p::u64(it, "level").unwrap_or(0).min(u64::from(MAX_LEVEL));
-                Ok(SmartArtItem::new(text, u8::try_from(level).unwrap_or(MAX_LEVEL)))
+                Ok(SmartArtItem::new(text, lv(p::u64(it, "level").unwrap_or(0))))
             }
             _ => Err(CmdError::Params(format!("`items`: {ITEMS}"))),
         })
@@ -258,8 +259,19 @@ fn insert(s: &mut Session, v: &Value) -> CmdResult {
     }
     // Fitted to the text width, as a new graphic is.
     let max_w = s.doc.sections().first().map(|(_, sp)| sp.text_width()).unwrap_or(468.0).max(36.0);
-    let w = p::f32(v, "width").unwrap_or(DEFAULT_W).clamp(36.0, 2000.0).min(max_w);
-    let h = p::f32(v, "height").unwrap_or(DEFAULT_H).clamp(36.0, 2000.0);
+    // WHIQ (item 67): the size asked, inside Word's 0 to 22 in, or refused in words (it was moved into 36–2000 pt and cut to the
+    // text width without a word); not given, the default SmartArt graphic fitted to the text width, as Word sizes a new one — the answer
+    // gives the size
+    let m = super::word_limits::MEASURE;
+    let w = match p::f32_in(v, "width", 0.0, m, " pt")? {
+        Some(w) => w,
+        None => DEFAULT_W.min(max_w),
+    };
+    let h = p::f32_in(v, "height", 0.0, m, " pt")?.unwrap_or(DEFAULT_H);
+    // WHIQ (item 67): past a SmartArt graphic's limits, refused in words (it was cut or moved without a word)
+    if let Some(why) = spec.over_limits() {
+        return Err(CmdError::Params(format!("the SmartArt graphic would have {why}, so nothing was done")));
+    }
     let graphic = smart_art_graphic(spec, &s.doc.settings.theme_colors, w, h);
     let out = json!({"smartArt": graphic.smart_art.as_deref(), "width": w, "height": h});
     let props = s.typing_props();
@@ -276,6 +288,10 @@ fn edit(s: &mut Session, f: impl Fn(&mut SmartArtSpec) -> Result<(), CmdError>) 
     let InlineObject::Graphic { w, h, graphic, .. } = obj else { return Err(CmdError::Disabled("select a SmartArt graphic first".into())) };
     let mut spec = graphic.smart_art.as_deref().cloned().ok_or_else(|| CmdError::Disabled("this SmartArt graphic can't be edited".into()))?;
     f(&mut spec)?;
+    // WHIQ (item 67): past a SmartArt graphic's limits, refused in words (it was cut or moved without a word)
+    if let Some(why) = spec.over_limits() {
+        return Err(CmdError::Params(format!("the SmartArt graphic would have {why}, so nothing was done")));
+    }
     let next = Arc::new(smart_art_graphic(spec, &s.doc.settings.theme_colors, w, h));
     let out = json!({"smartArt": next.smart_art.as_deref()});
     let para = s.doc.para_mut(pos.story, &pos.path)?;

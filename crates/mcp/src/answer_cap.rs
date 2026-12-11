@@ -175,7 +175,11 @@ pub fn cap_at(v: Value, tool: &str, dir: Option<&Path>, ask: &str, max: usize) -
             m
         }
     };
-    let what = if items > 0 { format!("lists were cut to their first {items} items and long text clipped") } else { "it was cut to its first part".to_string() };
+    let what = if items > 0 {
+        format!("lists were cut to their first {items} items and long text clipped")
+    } else {
+        "it was cut to its first part".to_string()
+    };
     let kb = (original as f64 / 1024.0).round();
     let note = match &saved {
         Ok(p) => json!({

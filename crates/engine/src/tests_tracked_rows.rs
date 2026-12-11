@@ -132,7 +132,10 @@ fn the_caret_in_a_tracked_row_accepts_or_rejects_that_row() {
     assert_eq!(rows(&g), ["A1|B1", "A3|B3"]);
     // A selection over the row accepts the text and the row together
     let mut b = Session::new(s.doc.clone());
-    b.sel = Selection { anchor: Pos { story: StoryRef::Body, path: Path(vec![0, 1, 0, 0]), off: 0 }, focus: Pos { story: StoryRef::Body, path: Path(vec![0, 1, 1, 0]), off: 2 } };
+    b.sel = Selection {
+        anchor: Pos { story: StoryRef::Body, path: Path(vec![0, 1, 0, 0]), off: 0 },
+        focus: Pos { story: StoryRef::Body, path: Path(vec![0, 1, 1, 0]), off: 2 },
+    };
     run(&mut b, "review.accept", json!({}));
     assert_eq!(rows(&b), ["A1|B1", "A3|B3"]);
 }
@@ -170,7 +173,11 @@ fn a_tracked_paste_of_a_table_inserts_its_rows() {
     s.sel = Selection::caret(end);
     crate::cmd::paste::insert(&mut s, copied).unwrap();
     let pasted = s.doc.body.iter().filter_map(|b| b.as_table()).nth(1).expect("the pasted table");
-    assert!(pasted.rows.iter().all(|r| r.props.ins.is_some() && r.props.del.is_none()), "{:?}", pasted.rows.iter().map(|r| (r.props.ins, r.props.del)).collect::<Vec<_>>());
+    assert!(
+        pasted.rows.iter().all(|r| r.props.ins.is_some() && r.props.del.is_none()),
+        "{:?}",
+        pasted.rows.iter().map(|r| (r.props.ins, r.props.del)).collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -188,7 +195,11 @@ fn row_marks_go_through_a_docx_save_and_open() {
         std::io::Read::read_to_string(&mut f, &mut x).unwrap();
         x
     };
-    assert!(xml.contains("<w:trPr><w:ins ") && xml.contains("<w:trPr><w:del ") && xml.contains("w:author=\"Reviewer\""), "{}", &xml[..xml.len().min(3000)]);
+    assert!(
+        xml.contains("<w:trPr><w:ins ") && xml.contains("<w:trPr><w:del ") && xml.contains("w:author=\"Reviewer\""),
+        "{}",
+        &xml[..xml.len().min(3000)]
+    );
     let back = wordcraft_docx::read(&bytes).unwrap();
     let mut b = Session::new(back);
     assert_eq!(rows(&b), ["A1|B1", "+|", "A2|B2", "-A3|B3"]);
@@ -209,12 +220,17 @@ fn no_markup_leaves_a_deleted_row_out_and_the_markup_highlights_both() {
     caret_in(&mut s, 3, 0);
     run(&mut s, "table.deleteRow", json!({}));
     let shown_rows = |s: &mut Session| {
-        let mut r: Vec<usize> =
-            s.layout().pages[0].items.iter().filter_map(|i| if let crate::layout::Placed::Cell { row, .. } = i { Some(*row) } else { None }).collect();
+        let mut r: Vec<usize> = s.layout().pages[0]
+            .items
+            .iter()
+            .filter_map(|i| if let crate::layout::Placed::Cell { row, .. } = i { Some(*row) } else { None })
+            .collect();
         r.dedup();
         r
     };
-    let fills = |s: &mut Session, c: wordcraft_doc::props::Rgb| s.layout().pages[0].items.iter().filter(|i| matches!(i, crate::layout::Placed::Fill { color, .. } if *color == c)).count();
+    let fills = |s: &mut Session, c: wordcraft_doc::props::Rgb| {
+        s.layout().pages[0].items.iter().filter(|i| matches!(i, crate::layout::Placed::Fill { color, .. } if *color == c)).count()
+    };
     assert_eq!(shown_rows(&mut s), [0, 1, 2, 3]);
     assert_eq!(fills(&mut s, wordcraft_layout::INSERTED_CELLS), 2, "the inserted row's two cells");
     assert_eq!(fills(&mut s, wordcraft_layout::DELETED_CELLS), 2, "the deleted row's two cells");
@@ -242,7 +258,6 @@ fn the_preview_marks_the_rows_with_markup_and_leaves_the_deleted_one_out_without
     let html = render_html(&s.doc, &without, Window::Part(1)).unwrap().text;
     assert!(!html.contains("A3") && !html.contains("class=\"rv-row-"), "no markup: the deleted row is not drawn");
 }
-
 
 #[test]
 fn a_table_inserted_with_track_changes_on_is_inserted_rows() {
@@ -376,11 +391,17 @@ fn resolving_another_authors_text_in_an_inserted_row_leaves_the_row_alone() {
         assert!(left.len() == 1 && left[0]["row"] == json!(true) && left[0]["author"] == "Alice", "{left:?}");
     }
     let mut s = setup();
-    s.sel = Selection { anchor: Pos { story: StoryRef::Body, path: Path(vec![0, 1, 0, 0]), off: 0 }, focus: Pos { story: StoryRef::Body, path: Path(vec![0, 1, 0, 0]), off: 3 } };
+    s.sel = Selection {
+        anchor: Pos { story: StoryRef::Body, path: Path(vec![0, 1, 0, 0]), off: 0 },
+        focus: Pos { story: StoryRef::Body, path: Path(vec![0, 1, 0, 0]), off: 3 },
+    };
     run(&mut s, "review.reject", json!({}));
     assert_eq!(marks(&s), ["", "+Alice", "", ""], "the editor's Reject on Bob's word keeps Alice's row");
     // A selection over the whole row takes the row too
-    s.sel = Selection { anchor: Pos { story: StoryRef::Body, path: Path(vec![0, 1, 0, 0]), off: 0 }, focus: Pos { story: StoryRef::Body, path: Path(vec![0, 1, 1, 0]), off: 0 } };
+    s.sel = Selection {
+        anchor: Pos { story: StoryRef::Body, path: Path(vec![0, 1, 0, 0]), off: 0 },
+        focus: Pos { story: StoryRef::Body, path: Path(vec![0, 1, 1, 0]), off: 0 },
+    };
     run(&mut s, "review.reject", json!({}));
     assert_eq!(rows(&s), ["A1|B1", "A2|B2", "A3|B3"]);
 }
@@ -402,7 +423,8 @@ fn a_row_inserted_by_one_author_and_deleted_by_another_is_two_changes() {
     let mut s = setup();
     assert_eq!(marks(&s), ["", "+Other-Reviewer", "", ""]);
     let ch = report(&mut s);
-    let row: Vec<(&str, &str)> = ch.iter().filter(|c| c["row"] == json!(true)).map(|c| (c["kind"].as_str().unwrap(), c["author"].as_str().unwrap())).collect();
+    let row: Vec<(&str, &str)> =
+        ch.iter().filter(|c| c["row"] == json!(true)).map(|c| (c["kind"].as_str().unwrap(), c["author"].as_str().unwrap())).collect();
     assert_eq!(row, [("insert", "Other"), ("delete", "Reviewer")], "{ch:?}");
     // Rejecting the deletion keeps the row, still Other's insertion (its text too)
     let del = ch.iter().find(|c| c["kind"] == "delete").unwrap()["id"].clone();
@@ -464,9 +486,12 @@ fn a_selection_from_text_before_the_table_into_a_deleted_row_rejects_both() {
     s2.sel = Selection { anchor: s2.doc.start_of(StoryRef::Body), focus: Pos { story: StoryRef::Body, path: Path(vec![tp, 0, 0, 0]), off: 2 } };
     run(&mut s2, "review.reject", json!({}));
     assert!(report(&mut s2).is_empty(), "{:?}", report(&mut s2));
-    assert!(s2.doc.final_text(StoryRef::Body).starts_with("Top") && s2.doc.final_text(StoryRef::Body).contains("R1"), "{}", s2.doc.final_text(StoryRef::Body));
+    assert!(
+        s2.doc.final_text(StoryRef::Body).starts_with("Top") && s2.doc.final_text(StoryRef::Body).contains("R1"),
+        "{}",
+        s2.doc.final_text(StoryRef::Body)
+    );
 }
-
 
 #[test]
 fn deleting_a_selection_over_a_whole_table_marks_its_rows_as_without_tracking_it_goes() {
@@ -478,7 +503,10 @@ fn deleting_a_selection_over_a_whole_table_marks_its_rows_as_without_tracking_it
         run(&mut s, "text.insert", json!({"text": "X"}));
         s.author = "Reviewer".into();
         run(&mut s, "review.trackChanges", json!({"value": true}));
-        s.sel = Selection { anchor: Pos { story: StoryRef::Body, path: Path(vec![0]), off: 3 }, focus: Pos { story: StoryRef::Body, path: Path(vec![2]), off: 2 } };
+        s.sel = Selection {
+            anchor: Pos { story: StoryRef::Body, path: Path(vec![0]), off: 3 },
+            focus: Pos { story: StoryRef::Body, path: Path(vec![2]), off: 2 },
+        };
         s
     };
     let mut s = mk();
@@ -514,7 +542,10 @@ fn deleting_a_selection_over_a_table_you_inserted_takes_it_away() {
     run(&mut s, "review.trackChanges", json!({"value": true}));
     s.sel = Selection::caret(Pos { story: StoryRef::Body, path: Path(vec![1]), off: 0 });
     run(&mut s, "insert.table", json!({"rows": 2, "cols": 2}));
-    s.sel = Selection { anchor: Pos { story: StoryRef::Body, path: Path(vec![0]), off: 6 }, focus: Pos { story: StoryRef::Body, path: Path(vec![2]), off: 0 } };
+    s.sel = Selection {
+        anchor: Pos { story: StoryRef::Body, path: Path(vec![0]), off: 6 },
+        focus: Pos { story: StoryRef::Body, path: Path(vec![2]), off: 0 },
+    };
     run(&mut s, "text.delete", json!({}));
     assert!(s.doc.body.iter().all(|b| b.as_table().is_none()), "the author's own inserted table just goes");
 }
@@ -559,7 +590,11 @@ fn no_markup_reads_each_rows_own_properties_after_a_hidden_row() {
     run(&mut s, "review.trackChanges", json!({"value": true}));
     caret_in(&mut s, 0, 0);
     run(&mut s, "table.deleteRow", json!({}));
-    let l = wordcraft_layout::layout(&s.doc, &mut wordcraft_layout::LayoutCache::new(), &wordcraft_layout::LayoutOptions { hide_deleted: true, ..Default::default() });
+    let l = wordcraft_layout::layout(
+        &s.doc,
+        &mut wordcraft_layout::LayoutCache::new(),
+        &wordcraft_layout::LayoutOptions { hide_deleted: true, ..Default::default() },
+    );
     assert!(l.pages.len() > 1, "the table runs onto page 2");
     let p2 = cell_rows(&l, 1);
     assert!(!p2.contains(&1) && !p2.contains(&0), "no row repeated as a header on page 2: {p2:?}");
@@ -576,7 +611,10 @@ fn a_vertical_merge_that_starts_in_a_deleted_row_starts_at_the_next_row_in_the_f
         caret_in(&mut s, r, c);
         run(&mut s, "text.insert", json!({"text": t}));
     }
-    s.sel = Selection { anchor: Pos { story: StoryRef::Body, path: Path(vec![0, 0, 0, 0]), off: 0 }, focus: Pos { story: StoryRef::Body, path: Path(vec![0, 1, 0, 0]), off: 0 } };
+    s.sel = Selection {
+        anchor: Pos { story: StoryRef::Body, path: Path(vec![0, 0, 0, 0]), off: 0 },
+        focus: Pos { story: StoryRef::Body, path: Path(vec![0, 1, 0, 0]), off: 0 },
+    };
     run(&mut s, "table.merge", json!({}));
     caret_in(&mut s, 0, 0);
     run(&mut s, "text.insert", json!({"text": "AM"}));
@@ -589,7 +627,11 @@ fn a_vertical_merge_that_starts_in_a_deleted_row_starts_at_the_next_row_in_the_f
     assert_eq!(r.matches("<td").count() + r.matches("<th").count(), 2, "B2 stays in column 2: {html}");
     assert!(!html.contains("B1") && !html.contains("AM"), "{html}");
     // The final-text layout draws a start for the merge (a cell that is not covered) in row 2
-    let l = wordcraft_layout::layout(&s.doc, &mut wordcraft_layout::LayoutCache::new(), &wordcraft_layout::LayoutOptions { hide_deleted: true, ..Default::default() });
+    let l = wordcraft_layout::layout(
+        &s.doc,
+        &mut wordcraft_layout::LayoutCache::new(),
+        &wordcraft_layout::LayoutOptions { hide_deleted: true, ..Default::default() },
+    );
     let first = l.pages[0].items.iter().find_map(|it| match it {
         wordcraft_layout::Placed::Cell { row: 1, cell: 0, covered, .. } => Some(*covered),
         _ => None,

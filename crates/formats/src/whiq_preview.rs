@@ -1522,7 +1522,13 @@ impl<'a> Walker<'a> {
             }
             // WHIQ (item 66): with the markup, a row tracked as inserted or deleted carries Word's cell highlight and who did it
             let mark = if !self.markup { None } else { row.props.del.map(|r| (r, false)).or(row.props.ins.map(|r| (r, true))) };
-            let class = mark.map_or(String::new(), |(r, ins)| format!(" class=\"{}\" title=\"{}\"", if ins { "rv-row-ins" } else { "rv-row-del" }, esc(&format!("{} (table row)", self.rev_title(r, ins)))));
+            let class = mark.map_or(String::new(), |(r, ins)| {
+                format!(
+                    " class=\"{}\" title=\"{}\"",
+                    if ins { "rv-row-ins" } else { "rv-row-del" },
+                    esc(&format!("{} (table row)", self.rev_title(r, ins)))
+                )
+            });
             if rcss.is_empty() {
                 let _ = write!(out, "<tr{class}>");
             } else {

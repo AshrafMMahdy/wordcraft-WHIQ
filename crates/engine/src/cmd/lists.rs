@@ -60,64 +60,87 @@ pub fn level_json(l: &Level) -> Value {
 }
 
 /// `base` changed by the fields `v` gives.
-pub fn level_from(mut l: Level, i: usize, v: &Value) -> Level {
-    let pt = |k: &str| p::f32(v, k).map(|x| x.clamp(-1584.0, 1584.0));
+/// WHIQ (item 67): a value outside Word's range, of another kind, or a word the field does not take is refused in words (it was
+/// moved into range, cut, or read as the first choice without a word).
+pub fn level_from(mut l: Level, i: usize, v: &Value) -> Result<Level, CmdError> {
+    let m = super::word_limits::MEASURE;
+    let pt = |k: &str| p::f32_in(v, k, -m, m, " pt");
     if let Some(f) = p::str(v, "format") {
         l.format = NumFormat::from_ooxml(f);
     }
     if let Some(t) = p::str(v, "text") {
-        l.text = t.chars().take(64).collect();
+        l.text = t.to_string();
     }
-    if let Some(s) = p::u64(v, "start") {
-        l.start = s.min(32_767) as u32;
+    if let Some(s) = p::u64_in(v, "start", 0, super::word_limits::SHORT)? {
+        l.start = s as u32;
     }
     match v.get("restartAfter") {
         Some(Value::Null) => {
             l.restart = true;
             l.restart_after = None;
         }
-        Some(r) => {
-            if let Some(k) = r.as_u64() {
+        Some(_) => {
+            // AGREED LIMIT (owner, 2026-11-28): 0 to 8 — the level a list level restarts after (0 never; Word's nine levels) — why:
+            // item 26 rule 6 — necessary (Word's own limit).
+            if let Some(k) = p::u64_in(v, "restartAfter", 0, 8)? {
                 l.restart = k != 0;
                 // Restarting after the level just above is the default.
-                l.restart_after = Some(k.min(8) as u8).filter(|k| *k != 0 && *k as usize != i);
+                l.restart_after = Some(k as u8).filter(|k| *k != 0 && *k as usize != i);
             }
         }
         None => {}
     }
     match v.get("style") {
         Some(Value::Null) => l.style = None,
-        Some(Value::String(s)) => l.style = Some(s.chars().take(253).collect()).filter(|s: &String| !s.is_empty()),
-        _ => {}
+        Some(Value::String(s)) => {
+            // AGREED LIMIT (owner, 2026-11-28): 253 characters a style's name (Word's) — why: item 26 rule 6 — necessary (Word's own
+            // limit).
+            if s.chars().count() > 253 {
+                return Err(CmdError::Params(format!(
+                    "`style` is a style's name, at most 253 characters (Word's limit); it has {}, so nothing was done",
+                    s.chars().count()
+                )));
+            }
+            l.style = Some(s.clone()).filter(|s: &String| !s.is_empty());
+        }
+        Some(_) => {
+            p::str(v, "style");
+        }
+        None => {}
     }
     if let Some(a) = p::str(v, "align") {
         l.align = match a {
+            "left" => Align::Left,
             "center" => Align::Center,
             "right" => Align::Right,
-            _ => Align::Left,
+            other => return Err(CmdError::Params(format!("`align` is left, center or right; it was sent as \"{other}\", so nothing was done"))),
         };
     }
-    let aligned = pt("alignedAt").unwrap_or(l.indent - l.hanging);
-    if let Some(ind) = pt("indentAt") {
+    let aligned = pt("alignedAt")?.unwrap_or(l.indent - l.hanging);
+    if let Some(ind) = pt("indentAt")? {
         l.indent = ind;
     }
     l.hanging = l.indent - aligned;
     if let Some(f) = p::str(v, "follow") {
         l.suffix = match f {
+            "tab" => LevelSuffix::Tab,
             "space" => LevelSuffix::Space,
             "nothing" => LevelSuffix::Nothing,
-            _ => LevelSuffix::Tab,
+            other => return Err(CmdError::Params(format!("`follow` is tab, space or nothing; it was sent as \"{other}\", so nothing was done"))),
         };
     }
     match v.get("tabAt") {
         Some(Value::Null) => l.tab = None,
-        Some(_) => l.tab = pt("tabAt").or(l.tab),
+        Some(_) => l.tab = pt("tabAt")?.or(l.tab),
         None => {}
     }
     match v.get("font") {
         Some(Value::Null) => l.chr.font = None,
-        Some(Value::String(s)) => l.chr.font = Some(s.chars().take(64).collect()).filter(|s: &String| !s.trim().is_empty()),
-        _ => {}
+        Some(Value::String(s)) => l.chr.font = Some(s.clone()).filter(|s: &String| !s.trim().is_empty()),
+        Some(_) => {
+            p::str(v, "font");
+        }
+        None => {}
     }
     if let Some(b) = p::bool(v, "bold") {
         l.chr.bold = Some(b);
@@ -127,13 +150,21 @@ pub fn level_from(mut l: Level, i: usize, v: &Value) -> Level {
     }
     match v.get("color") {
         Some(Value::Null) => l.chr.color = None,
-        Some(Value::String(s)) => l.chr.color = Rgb::parse(s).map(TextColor::Rgb).or(l.chr.color),
-        _ => {}
+        Some(Value::String(c)) => {
+            l.chr.color = Some(TextColor::Rgb(
+                Rgb::parse(c)
+                    .ok_or_else(|| CmdError::Params(format!("`color` is RRGGBB (hex) or null; it was sent as \"{c}\", so nothing was done")))?,
+            ))
+        }
+        Some(_) => {
+            p::str(v, "color");
+        }
+        None => {}
     }
     if let Some(b) = p::bool(v, "legal") {
         l.legal = b;
     }
-    l
+    Ok(l)
 }
 
 /// The caret's list, if it is in one.
@@ -172,10 +203,10 @@ fn define(s: &mut Session, v: &Value) -> CmdResult {
         .enumerate()
         .map(|(i, l)| match given.get(i) {
             Some(lv) if lv.is_object() => level_from(l, i, lv),
-            _ => l,
+            _ => Ok(l),
         })
-        .collect();
-    let name = p::str(v, "name").map(|n| n.chars().take(64).collect::<String>()).filter(|n| !n.trim().is_empty());
+        .collect::<Result<_, _>>()?;
+    let name = p::str(v, "name").map(str::to_string).filter(|n| !n.trim().is_empty());
     let num = match target {
         Some(n) => {
             // Change the list in place: every list sharing its definition follows.

@@ -144,6 +144,8 @@ pub fn format_picture(value: f64, picture: &str) -> String {
         None => (core, None),
     };
     let min_int = int_pic.matches('0').count().min(MAX_PICTURE);
+    // AGREED LIMIT (owner, 2026-11-28): 15 decimals a numeric picture shows, ROUND to ±15 digits — why: item 26 rule 6 — necessary
+    // because a number holds about 15 significant digits (Word's fields the same).
     let max_frac = frac_pic.map_or(0, |f| f.matches(['0', '#']).count()).min(15);
     let min_frac = frac_pic.map_or(0, |f| f.matches('0').count()).min(max_frac);
     let scale = 10f64.powi(max_frac as i32);

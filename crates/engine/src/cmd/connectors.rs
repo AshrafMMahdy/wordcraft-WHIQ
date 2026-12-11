@@ -17,8 +17,8 @@ use crate::{CmdError, CmdResult, CommandSpec, Session, p};
 
 /// How close (points) a dragged end must come to a connection site to glue to it.
 pub const SNAP: f32 = 12.0;
-/// Largest offset a routed connector gets, points.
-const MAX_OFFSET: f32 = 4000.0;
+/// Largest offset a routed connector gets, points: Word's 22 in (WHIQ item 67: it was 4000 pt of our own).
+const MAX_OFFSET: f32 = super::word_limits::MEASURE;
 
 fn has_connector(s: &Session) -> Option<&'static str> {
     match super::objects::selected(s) {
@@ -228,7 +228,9 @@ fn connect(s: &mut Session, v: &Value) -> CmdResult {
             };
             (Some(at), site)
         } else {
-            let (x, y) = (p::f32(e, "x").ok_or_else(|| CmdError::Params(format!("`{key}`: a shape or a point")))?, p::f32(e, "y").unwrap_or(here.1));
+            // WHIQ (item 67): a point on the page within Word's ±22 in, refused in words otherwise (it was cut at 4000 pt)
+            let x = p::f32_in(e, "x", -MAX_OFFSET, MAX_OFFSET, " pt")?.ok_or_else(|| CmdError::Params(format!("`{key}`: a shape or a point")))?;
+            let y = p::f32_in(e, "y", -MAX_OFFSET, MAX_OFFSET, " pt")?.unwrap_or(here.1);
             let page = p::u64(e, "page").map_or(hit.page, |n| usize::try_from(n).unwrap_or(usize::MAX));
             if page != hit.page {
                 return Err(CmdError::Params("a connector's ends stay on its page".into()));

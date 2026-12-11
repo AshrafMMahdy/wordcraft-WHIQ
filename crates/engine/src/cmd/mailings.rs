@@ -1112,8 +1112,10 @@ pub const ENVELOPE_SIZES: [(&str, f32, f32); 8] = [
 
 /// Envelope size by name (`Envelope DL`, or just `DL`, any case), or `width`/`height` in points.
 fn envelope_size(v: &Value) -> Result<(f32, f32), CmdError> {
-    if let (Some(w), Some(h)) = (p::f32(v, "width"), p::f32(v, "height")) {
-        let (w, h) = (w.clamp(144.0, 1584.0), h.clamp(144.0, 1584.0));
+    // WHIQ (item 67): an envelope is a page: its sides from 0.1 to 22 in (Word's), refused in words outside them (they were moved into
+    // 2–22 in without a word)
+    let (lo, hi) = (super::word_limits::PAGE_MIN, super::word_limits::MEASURE);
+    if let (Some(w), Some(h)) = (p::f32_in(v, "width", lo, hi, " pt")?, p::f32_in(v, "height", lo, hi, " pt")?) {
         return Ok((w.max(h), w.min(h)));
     }
     let name = p::str(v, "size").unwrap_or("Envelope #10").trim();
@@ -1142,8 +1144,8 @@ fn envelopes(s: &mut Session, v: &Value) -> CmdResult {
         margin_bottom: 22.0,
         ..Default::default()
     };
-    // Addresses are capped: a pasted novel is not an address.
-    let lines = |t: &str| t.split('\n').take(20).map(str::to_string).collect::<Vec<_>>();
+    // WHIQ (item 67): every line of the address (they were cut at 20 without a word)
+    let lines = |t: &str| t.split('\n').map(str::to_string).collect::<Vec<_>>();
     let mut blocks = Vec::new();
     let ret_lines = if ret.is_empty() { Vec::new() } else { lines(&ret) };
     for l in &ret_lines {
@@ -1345,12 +1347,30 @@ fn labels(s: &mut Session, v: &Value) -> CmdResult {
         Some(id) => *LabelProduct::by_id(id).ok_or_else(|| CmdError::Params(format!("unknown label product `{id}`")))?,
         None => LABEL_PRODUCTS[0],
     };
-    let rows = p::u64(v, "rows").map_or(prod.rows, |n| n.clamp(1, 40) as usize);
-    let cols = p::u64(v, "cols").map_or(prod.cols, |n| n.clamp(1, 10) as usize);
-    let single = v.get("single").filter(|x| !x.is_null()).map(|x| {
-        let at = |k: &str| x.get(k).and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
-        (at("row").min(rows), at("col").min(cols))
-    });
+    // WHIQ (item 67): as many labels across and down as fit the sheet (Word: "the number across or down values produce a page that
+    // is larger than the label page size"), refused in words otherwise (they were moved into 1–40 and 1–10 without a word); `single`
+    // names a label on the sheet, from 1 (outside it was moved to the nearest)
+    let rows = p::u64_in(v, "rows", 1, u64::MAX)?.map_or(prod.rows, |n| n as usize);
+    let cols = p::u64_in(v, "cols", 1, u64::MAX)?.map_or(prod.cols, |n| n as usize);
+    let (sheet_w, sheet_h) = if prod.paper == "A4" { (595.3, 841.9) } else { (612.0, 792.0) };
+    let need_w = prod.side + prod.h_pitch * (cols - 1) as f32 + prod.width;
+    let need_h = prod.top + prod.v_pitch * (rows - 1) as f32 + prod.height;
+    if need_w > sheet_w + 0.5 || need_h > sheet_h + 0.5 {
+        return Err(CmdError::Params(format!(
+            "{cols} across and {rows} down of this label need {need_w:.0} × {need_h:.0} pt; the sheet is {sheet_w:.0} × {sheet_h:.0} pt (this product holds {} across and {} down)",
+            prod.cols, prod.rows
+        )));
+    }
+    let single = match v.get("single").filter(|x| !x.is_null()) {
+        None => None,
+        Some(x) => {
+            let at = |k: &str, n: usize| -> Result<usize, CmdError> {
+                let i = p::u64_in(x, k, 1, n as u64)?.unwrap_or(1);
+                Ok(i as usize)
+            };
+            Some((at("row", rows)?, at("col", cols)?))
+        }
+    };
     let from_rec = single.is_none() && p::bool(v, "fromRecipients").unwrap_or(!s.merge.rows.is_empty() && p::str(v, "text").is_none());
     let text = p::str(v, "text").unwrap_or("Name\nAddress\nCity, ST 00000").to_string();
     let (page_w, page_h) = if prod.paper == "A4" { (595.3, 841.9) } else { (612.0, 792.0) };

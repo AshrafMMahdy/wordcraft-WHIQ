@@ -176,7 +176,7 @@ fn edit_comment(s: &mut Session, v: &Value) -> CmdResult {
     let id = p::u64(v, "id").and_then(|x| u32::try_from(x).ok()).ok_or_else(|| CmdError::Params("`id` required".into()))?;
     let text = p::req_str(v, "text")?;
     let part = s.doc.comments.get(&id).map(|c| c.part).ok_or_else(|| CmdError::Params("no such comment".into()))?;
-    let blocks = text.split('\n').take(10_000).map(|l| para_block(Paragraph::with_text(l.trim_end_matches('\r'), Default::default()))).collect();
+    let blocks = text.split('\n').map(|l| para_block(Paragraph::with_text(l.trim_end_matches('\r'), Default::default()))).collect();
     s.doc.set_story(StoryRef::Part(part), blocks)?;
     Ok(json!({"id": id}))
 }
@@ -490,7 +490,13 @@ fn edge_of(t: &wordcraft_doc::Table, tp: &[u32], row: Option<usize>, cell: Optio
 }
 
 /// WHIQ (item 66): the first (`first`) or last paragraph of the table at `tp`, of its row `r` (`Some(r)`), or of one cell.
-pub(crate) fn edge_para(t: &wordcraft_doc::Table, tp: &wordcraft_doc::Path, row: Option<usize>, cell: Option<usize>, first: bool) -> Option<wordcraft_doc::Path> {
+pub(crate) fn edge_para(
+    t: &wordcraft_doc::Table,
+    tp: &wordcraft_doc::Path,
+    row: Option<usize>,
+    cell: Option<usize>,
+    first: bool,
+) -> Option<wordcraft_doc::Path> {
     edge_of(t, &tp.0, row, cell, first, tp.0.len() / 3)
 }
 
@@ -509,7 +515,12 @@ pub(crate) fn table_paras(t: &wordcraft_doc::Table, tp: &wordcraft_doc::Path, ro
 
 /// WHIQ (item 66): the row around `path` (the table's path and the row) whose own insertion or deletion is `rev`: text that
 /// revision marks inside it was inserted or deleted with the row, and is the row's change, not one of its own.
-pub(crate) fn row_of(doc: &wordcraft_doc::Document, story: StoryRef, path: &wordcraft_doc::Path, rev: Option<u32>) -> Option<(wordcraft_doc::Path, usize)> {
+pub(crate) fn row_of(
+    doc: &wordcraft_doc::Document,
+    story: StoryRef,
+    path: &wordcraft_doc::Path,
+    rev: Option<u32>,
+) -> Option<(wordcraft_doc::Path, usize)> {
     let rev = rev?;
     let mut p = path.clone();
     // The outermost such row (a nested table's rows marked with it are part of its change too)
@@ -1017,7 +1028,15 @@ pub(crate) fn changes(s: &Session) -> Vec<Change> {
                     let end = edge_para(t, &tp, Some(r), None, false)
                         .map(|q| mk(&q, s.doc.para(StoryRef::Body, &q).map_or(0, Paragraph::len)))
                         .unwrap_or_else(|| mk(&path, 0));
-                    out.push(Change { a: mk(&path, 0), b: end, kind, rev: Some(rev), props: Vec::new(), style: None, part: Some(Part::Row(tp.clone(), r, mark)) });
+                    out.push(Change {
+                        a: mk(&path, 0),
+                        b: end,
+                        kind,
+                        rev: Some(rev),
+                        props: Vec::new(),
+                        style: None,
+                        part: Some(Part::Row(tp.clone(), r, mark)),
+                    });
                 }
             }
             let found = [
@@ -1025,10 +1044,18 @@ pub(crate) fn changes(s: &Session) -> Vec<Change> {
                     .then(|| t.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::table_diff(&t.props), Part::TableFormat(tp.clone()))))
                     .flatten(),
                 at_row
-                    .then(|| row.and_then(|x| x.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::row_diff(&x.props), Part::RowFormat(tp.clone(), r)))))
+                    .then(|| {
+                        row.and_then(|x| {
+                            x.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::row_diff(&x.props), Part::RowFormat(tp.clone(), r)))
+                        })
+                    })
                     .flatten(),
                 at_cell
-                    .then(|| cell.and_then(|x| x.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::cell_diff(&x.props), Part::CellFormat(tp.clone(), r, c)))))
+                    .then(|| {
+                        cell.and_then(|x| {
+                            x.props.fmt_change.as_ref().map(|ch| (ch.rev, fmt_revisions::cell_diff(&x.props), Part::CellFormat(tp.clone(), r, c)))
+                        })
+                    })
                     .flatten(),
             ];
             for (rev, props, part) in found.into_iter().flatten() {
@@ -1042,7 +1069,15 @@ pub(crate) fn changes(s: &Session) -> Vec<Change> {
             let kind = run_kind(&s.doc, c.ins, c.del);
             // WHIQ (item 66): text inserted or deleted with its row is that row's change, not one of its own
             if !kind.is_empty() && row_of(&s.doc, StoryRef::Body, &path, c.ins.or(c.del)).is_none() {
-                out.push(Change { a: mk(&path, r.start), b: mk(&path, r.end), kind, rev: c.ins.or(c.del), props: Vec::new(), style: None, part: None });
+                out.push(Change {
+                    a: mk(&path, r.start),
+                    b: mk(&path, r.end),
+                    kind,
+                    rev: c.ins.or(c.del),
+                    props: Vec::new(),
+                    style: None,
+                    part: None,
+                });
             }
             let Some(ch) = &c.fmt_change else { continue };
             let props = fmt_revisions::char_diff(c);

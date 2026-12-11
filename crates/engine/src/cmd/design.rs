@@ -204,7 +204,7 @@ fn watermark(s: &mut Session, v: &Value) -> CmdResult {
     }
     let mut wm = s.doc.settings.watermark.clone().unwrap_or_default();
     if let Some(t) = p::str(v, "text") {
-        wm.text = t.chars().take(200).collect();
+        wm.text = t.to_string();
     }
     if let Some(d) = p::bool(v, "diagonal") {
         wm.diagonal = d;
@@ -222,8 +222,9 @@ fn page_borders(s: &mut Session, v: &Value) -> CmdResult {
         Some(sides) => Some(super::para::border_sides(sides, 24.0, 24.0)?).filter(Borders::any_visible),
         None => {
             let kind = p::str(v, "kind").unwrap_or("box");
-            let width = p::f32(v, "width").unwrap_or(1.0).clamp(0.25, 6.0);
-            let color = p::str(v, "color").and_then(Rgb::parse);
+            // WHIQ (item 67): Word's ¼ to 6 pt and an RRGGBB colour, refused in words otherwise (moved into range, or read as none)
+            let width = super::word_limits::border_width(v, "width", 1.0)?;
+            let color = super::word_limits::color(v, "color")?;
             let style = p::str(v, "style").map(BorderStyle::from_ooxml).unwrap_or(BorderStyle::Single);
             (kind != "none").then(|| Borders::box_(Border { style, width, color, space: 24.0 }))
         }

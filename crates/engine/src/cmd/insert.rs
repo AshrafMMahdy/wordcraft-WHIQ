@@ -23,7 +23,8 @@ pub fn specs() -> Vec<CommandSpec> {
             sel_result(s)
         }),
         CommandSpec::new("insert.coverPage", "Cover Page", "Insert › Pages", cover_page).params(r#"{"title"?: string, "subtitle"?: string, "author"?: string}"#),
-        CommandSpec::new("insert.table", "Table", "Insert › Tables", table).params(r#"{"rows": n, "cols": n, "style"?: string}"#),
+        CommandSpec::new("insert.table", "Table", "Insert › Tables", table)
+            .params(r#"{"rows"?: n (1–32767, default 2), "cols"?: n (1–63, default 2), "style"?: string} → {table, rows, cols}"#),
         CommandSpec::new("insert.picture", "Pictures", "Insert › Illustrations", picture).params(r#"{"path"?: string, "data"?: base64, "width"?: pt, "alt"?: string}"#),
         CommandSpec::new("insert.icon", "Icons", "Insert › Illustrations", icon)
             .params(r#"{"id"?: string (omit to list the library), "color"?: "RRGGBB", "size"?: pt, "query"?: string, "category"?: string}"#),
@@ -151,12 +152,15 @@ fn insert_block_at_caret(s: &mut Session, block: Block) -> Result<Path, CmdError
 }
 
 fn table(s: &mut Session, v: &Value) -> CmdResult {
-    let rows = p::u64(v, "rows").unwrap_or(2).clamp(1, 1000) as usize;
-    let cols = p::u64(v, "cols").unwrap_or(2).clamp(1, 63) as usize;
+    // WHIQ (item 67): Word's own range, refused in words outside it (the rows were cut at 1,000 and both moved into range without a
+    // word); 2 × 2 when not given, as the description says
+    let rows = p::u64_in(v, "rows", 1, wordcraft_doc::table::MAX_ROWS as u64)?.unwrap_or(2) as usize;
+    let cols = p::u64_in(v, "cols", 1, wordcraft_doc::table::MAX_COLS as u64)?.unwrap_or(2) as usize;
     let width = s.doc.sections().first().map(|(_, sp)| sp.text_width()).unwrap_or(468.0);
     let mut t = Table::new(rows, cols, width);
     if let Some(st) = p::str(v, "style") {
-        let id = s.doc.styles.find(st).map(|x| x.id.clone()).ok_or_else(|| CmdError::Params(format!("no table style `{st}`")))?;
+        // A table style only; a built-in one the file does not hold yet is added on first use, as in Word
+        let id = s.doc.styles.use_style(st, wordcraft_doc::StyleKind::Table).ok_or_else(|| CmdError::Params(format!("no table style `{st}`")))?;
         t.props.style = Some(id);
     }
     // WHIQ (item 66): with Track Changes on, a new table's rows are tracked insertions, as Word marks them
@@ -171,7 +175,8 @@ fn table(s: &mut Session, v: &Value) -> CmdResult {
     let mut first = path.0.clone();
     first.extend([0, 0, 0]);
     s.sel = Selection::caret(Pos { story, path: Path(first), off: 0 });
-    Ok(json!({"table": path.0}))
+    // The size made, so a default used is said
+    Ok(json!({"table": path.0, "rows": rows, "cols": cols}))
 }
 
 /// Minimal base64 (standard alphabet, padding optional, whitespace ignored).
@@ -226,7 +231,9 @@ pub(crate) fn picture(s: &mut Session, v: &Value) -> CmdResult {
         s.ui_requests.push(json!({"open": "insertPicture"}));
         return sel_result(s);
     };
-    place_picture(s, bytes, p::f32(v, "width"), p::str(v, "alt").unwrap_or(""))
+    // WHIQ (item 67): Word's range for a picture's side, refused in words outside it (it was raised to 4 pt without a word)
+    let width = p::f32_in(v, "width", super::word_limits::PICTURE_MIN, super::word_limits::MEASURE, " pt")?;
+    place_picture(s, bytes, width, p::str(v, "alt").unwrap_or(""))
 }
 
 /// The media extension of an encoded image by its magic bytes, as `image_size` accepted it
@@ -261,22 +268,23 @@ fn place_picture(s: &mut Session, bytes: Vec<u8>, width: Option<f32>, alt: &str)
         return Err(CmdError::Failed("not a supported image (PNG, JPEG, GIF, WebP, BMP, WMF, EMF)".into()));
     };
     let key = s.doc.add_media(bytes, ext);
-    // Fitted to the text width.
+    // At the width asked (WHIQ item 67: it was then cut to the text width without a word), else its own size fitted to the text
+    // width, as Word inserts a large picture; the answer gives the size
     let max_w = s.doc.sections().first().map(|(_, sp)| sp.text_width()).unwrap_or(468.0);
     let (mut w, mut h) = (natural_w, natural_h);
     if let Some(want) = width {
-        let k = want.max(4.0) / w.max(1.0);
+        let k = want / w.max(1.0);
         w *= k;
         h *= k;
-    }
-    if w > max_w {
+    } else if w > max_w {
         h *= max_w / w;
         w = max_w;
     }
     let obj = InlineObject::Image { media: key.clone(), w, h, alt: alt.to_string(), float: Float::default(), crop: [0.0; 4], ole: None };
     // A selected Drawing Canvas takes it in.
-    if let Some(i) = super::canvas::add_member(s, obj.clone())? {
-        return Ok(json!({"media": key, "canvasMember": i}));
+    if let Some((i, cw, ch)) = super::canvas::add_member(s, obj.clone())? {
+        // The size it got in the canvas, so a fit is said
+        return Ok(json!({"media": key, "canvasMember": i, "width": cw, "height": ch}));
     }
     let props = s.typing_props();
     let at = delete_selection(s)?;
@@ -305,8 +313,12 @@ fn icon(s: &mut Session, v: &Value) -> CmdResult {
         Some(c) => Rgb::parse(c).ok_or_else(|| CmdError::Params(format!("bad color {c:?}: use RRGGBB")))?,
         None => Rgb::BLACK,
     };
-    let size = p::f32(v, "size").unwrap_or(72.0).clamp(4.0, 1584.0);
+    // WHIQ (item 67): Word's range for a picture's side, refused in words outside it (it was moved into 4–1584 pt without a word)
+    let size = p::f32_in(v, "size", super::word_limits::PICTURE_MIN, super::word_limits::MEASURE, " pt")?.unwrap_or(72.0);
     // About 300 pixels per inch, so it prints sharply.
+    // AGREED LIMIT (owner, 2026-11-28): 64 to 1024 px a side — the bitmap an icon is drawn into (the icon is placed at the size
+    // asked; only its sharpness follows) — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because the
+    // bitmap is held in memory (1024 × 1024 is 4 MB).
     let px = (size * 300.0 / 72.0).round().clamp(64.0, 1024.0) as u32;
     let png = icon_lib::render(icon, px, ink).to_png();
     if png.is_empty() {
@@ -320,9 +332,10 @@ fn icon(s: &mut Session, v: &Value) -> CmdResult {
 fn shape(s: &mut Session, v: &Value) -> CmdResult {
     let kind: ShapeKind =
         serde_json::from_value(v.get("kind").cloned().unwrap_or(json!("rectangle"))).map_err(|e| CmdError::Params(e.to_string()))?;
-    let w = p::f32(v, "width").unwrap_or(108.0).clamp(4.0, 2000.0);
-    let h =
-        p::f32(v, "height").unwrap_or(if kind == ShapeKind::Line { 1.0 } else { 72.0 }).clamp(if kind.is_connector() { 0.0 } else { 1.0 }, 2000.0);
+    // WHIQ (item 67): Word's range for a shape's side (0 to 22 in), refused in words outside it (it was moved into 4–2000 pt)
+    let m = super::word_limits::MEASURE;
+    let w = p::f32_in(v, "width", 0.0, m, " pt")?.unwrap_or(108.0);
+    let h = p::f32_in(v, "height", 0.0, m, " pt")?.unwrap_or(if kind == ShapeKind::Line { 1.0 } else { 72.0 });
     let fill = match p::str(v, "fill") {
         Some(c) => Rgb::parse(c),
         None if kind.is_open() => None,
@@ -359,8 +372,10 @@ fn shape(s: &mut Session, v: &Value) -> CmdResult {
 
 fn text_box(s: &mut Session, v: &Value) -> CmdResult {
     let text = p::str(v, "text").unwrap_or("").to_string();
-    let w = p::f32(v, "width").unwrap_or(144.0).clamp(18.0, 2000.0);
-    let h = p::f32(v, "height").unwrap_or(72.0).clamp(18.0, 2000.0);
+    // WHIQ (item 67): Word's range for a text box's side, refused in words outside it (it was moved into 18–2000 pt)
+    let m = super::word_limits::MEASURE;
+    let w = p::f32_in(v, "width", 0.0, m, " pt")?.unwrap_or(144.0);
+    let h = p::f32_in(v, "height", 0.0, m, " pt")?.unwrap_or(72.0);
     let id = s.doc.try_add_part(PartKind::TextBox, vec![para_block(Paragraph::with_text(&text, CharProps::default()))])?;
     let obj = InlineObject::Shape {
         kind: ShapeKind::TextBox,

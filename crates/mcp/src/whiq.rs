@@ -126,7 +126,10 @@ fn common_props(name: &str) -> Vec<(&'static str, Value)> {
         v.push(("continue_from", n("Where to resume an answer cut by size (its continue_from)")));
     } else if name == "execute" {
         // (item 29.8) a command that only reads, the change list and a check run page the same way
-        v.push(("continue_from", n("Where to resume an answer cut by size (its continue_from), for a call that only reads (a command that changes nothing)")));
+        v.push((
+            "continue_from",
+            n("Where to resume an answer cut by size (its continue_from), for a call that only reads (a command that changes nothing)"),
+        ));
     }
     if !NO_DOCUMENT.contains(&name) && !OPENS_DOCUMENT.contains(&name) {
         v.push(("document", s("The document to act on: the `document` handle open / new returned (default: the active one)")));
@@ -293,9 +296,10 @@ pub fn tool_definitions() -> Value {
 }
 
 /// The parameters a routed command reads beyond the engine's own summary (the tool it replaced read them), as list_commands shows them.
-pub const EXTRAS: &[(&str, &str)] = &[
-    ("text.insert", "paragraphs?: bool (each line of `text` its own paragraph, as typed), raw?: bool (default true: inserted as written; false applies AutoFormat and AutoCorrect as typing would)"),
-];
+pub const EXTRAS: &[(&str, &str)] = &[(
+    "text.insert",
+    "paragraphs?: bool (each line of `text` its own paragraph, as typed), raw?: bool (default true: inserted as written; false applies AutoFormat and AutoCorrect as typing would)",
+)];
 
 /// `more` inside the first `{…}` of a parameter summary (before its closing brace).
 fn with_extra(params: &str, more: &str) -> String {
@@ -641,7 +645,8 @@ fn select_text(b: &mut dyn Backend, a: &Value) -> Result<Value, ToolError> {
                 "not_found",
                 if what.contains("as occurrence") { what } else { format!("`{text}` is not in the document") },
                 if list.is_empty() {
-                    "check the text with export_markdown (markup: false), or send matchCase: false (another case) or fuzzy: true (the closest phrase)".to_string()
+                    "check the text with export_markdown (markup: false), or send matchCase: false (another case) or fuzzy: true (the closest phrase)"
+                        .to_string()
                 } else {
                     format!(
                         "select one of the closest matches: {}; or send matchCase: false (another case) or fuzzy: true (the closest phrase)",
@@ -742,7 +747,7 @@ fn reads_only(id: &str) -> bool {
 /// (item 29.8) The commands that only read: the one the read-only tool it replaced ran (get_text). The engine's own flag
 /// (`mutates: false`) is not this: it is also set on undo, styles.apply, file.saveAs and other commands that change the document
 /// or write a file.
-pub const READ_COMMANDS: &[&str] = &["document.text", "review.changeReport"];   // (item 64: the change list, as the `changes` tool's was)
+pub const READ_COMMANDS: &[&str] = &["document.text", "review.changeReport"]; // (item 64: the change list, as the `changes` tool's was)
 
 /// (item 29.8) `_meta["whiq/reads_when"]`: the values of an argument with which a call only reads (every value at the path one of
 /// them; `null`: the argument left out). The platform lets a planning chat and its read-only advisor make such a call.
@@ -1298,8 +1303,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     let max = crate::answer_cap::MAX_ANSWER_CHARS;
     // (item 29.8) a call that only reads pages a long answer by size, as the read tools the commands replaced did (get_text,
     // list_changes, find_anchor): a command that changes nothing
-    let read_only = ann(&name).read_only
-        || (name == "execute" && args.get("command").and_then(Value::as_str).is_some_and(reads_only));
+    let read_only = ann(&name).read_only || (name == "execute" && args.get("command").and_then(Value::as_str).is_some_and(reads_only));
     let from = if read_only { args.get("continue_from").and_then(Value::as_u64).unwrap_or(0) as usize } else { 0 };
     let dir = wordcraft_engine::file_access::current().and_then(|r| r.write_root().map(Path::to_path_buf));
     match out {

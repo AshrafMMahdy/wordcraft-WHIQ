@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use wordcraft_doc::chart::{ChartSeries, ChartSpec, ChartType, LegendPos, MAX_POINTS, MAX_SERIES};
+use wordcraft_doc::chart::{ChartSeries, ChartSpec, ChartType, LegendPos};
 use wordcraft_doc::graphic::{Graphic, GraphicKind};
 use wordcraft_doc::para::{Float, InlineObject};
 use wordcraft_doc::props::Rgb;
@@ -166,8 +166,19 @@ fn insert(s: &mut Session, v: &Value) -> CmdResult {
     spec.data_labels = p::bool(v, "dataLabels").unwrap_or(false);
     // Fitted to the text width, as Word sizes a new chart.
     let max_w = s.doc.sections().first().map(|(_, sp)| sp.text_width()).unwrap_or(468.0).max(36.0);
-    let w = p::f32(v, "width").unwrap_or(DEFAULT_W).clamp(36.0, 2000.0).min(max_w);
-    let h = p::f32(v, "height").unwrap_or(DEFAULT_H).clamp(36.0, 2000.0);
+    // WHIQ (item 67): the size asked, inside Word's 0 to 22 in, or refused in words (it was moved into 36–2000 pt and cut to the
+    // text width without a word); not given, the default chart fitted to the text width, as Word sizes a new one — the answer
+    // gives the size
+    let m = super::word_limits::MEASURE;
+    let w = match p::f32_in(v, "width", 0.0, m, " pt")? {
+        Some(w) => w,
+        None => DEFAULT_W.min(max_w),
+    };
+    let h = p::f32_in(v, "height", 0.0, m, " pt")?.unwrap_or(DEFAULT_H);
+    // WHIQ (item 67): past a chart's limits, refused in words (it was cut without a word)
+    if let Some(why) = spec.over_limits() {
+        return Err(CmdError::Params(format!("the chart would have {why}, so nothing was done")));
+    }
     let graphic = chart_graphic(spec, &s.doc.settings.theme_colors, w, h);
     let out = json!({"chart": graphic.chart.as_deref(), "width": w, "height": h});
     let props = s.typing_props();
@@ -184,6 +195,10 @@ fn edit(s: &mut Session, f: impl Fn(&mut ChartSpec) -> Result<(), CmdError>) -> 
     let InlineObject::Graphic { w, h, graphic, .. } = obj else { return Err(CmdError::Disabled("select a chart first".into())) };
     let mut spec = graphic.chart.as_deref().cloned().ok_or_else(|| CmdError::Disabled("this chart can't be edited".into()))?;
     f(&mut spec)?;
+    // WHIQ (item 67): past a chart's limits, refused in words (it was cut without a word)
+    if let Some(why) = spec.over_limits() {
+        return Err(CmdError::Params(format!("the chart would have {why}, so nothing was done")));
+    }
     let next = Arc::new(chart_graphic(spec, &s.doc.settings.theme_colors, w, h));
     let out = json!({"chart": next.chart.as_deref()});
     let para = s.doc.para_mut(pos.story, &pos.path)?;
@@ -206,26 +221,29 @@ pub fn redraw(o: &mut InlineObject, theme: &[Rgb]) {
 /// Category labels from JSON: strings, or numbers written as text.
 fn categories(v: &Value) -> Result<Vec<String>, CmdError> {
     let a = v.as_array().ok_or_else(|| CmdError::Params("`categories`: an array of strings".into()))?;
-    Ok(a.iter().take(MAX_POINTS).map(cell_text).collect())
+    Ok(a.iter().map(cell_text).collect())
 }
 
+/// WHIQ (item 67): the text as sent, control characters as spaces and the ends trimmed — never cut (a text past the chart's limit is
+/// refused by `over_limits`; it was cut without a word).
 fn cell_text(v: &Value) -> String {
+    let clean = |t: &str| t.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string();
     match v {
-        Value::String(t) => wordcraft_doc::chart::clean_text(t),
+        Value::String(t) => clean(t),
         Value::Null => String::new(),
-        other => wordcraft_doc::chart::clean_text(&other.to_string()),
+        other => clean(&other.to_string()),
     }
 }
 
 /// Series from JSON: `[{"name", "values": [number|null|numeric string]}]`.
 fn series_list(v: &Value) -> Result<Vec<ChartSeries>, CmdError> {
     let a = v.as_array().ok_or_else(|| CmdError::Params(format!("`series`: {DATA}")))?;
+    // WHIQ (item 67): every series and value as sent (they were cut at the chart's limits without a word; `over_limits` refuses them)
     a.iter()
-        .take(MAX_SERIES)
         .map(|s| {
             let name = s.get("name").map(cell_text).unwrap_or_default();
             let values = match s.get("values") {
-                Some(Value::Array(vals)) => vals.iter().take(MAX_POINTS).map(number).collect(),
+                Some(Value::Array(vals)) => vals.iter().map(number).collect(),
                 None | Some(Value::Null) => Vec::new(),
                 Some(_) => return Err(CmdError::Params("`values`: an array of numbers (null for none)".into())),
             };

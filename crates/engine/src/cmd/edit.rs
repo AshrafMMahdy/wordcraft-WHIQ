@@ -562,7 +562,8 @@ fn find(s: &mut Session, v: &Value) -> CmdResult {
     }
     Ok(json!({
         "count": s.find.results.len(),
-        "matches": s.find.results.iter().take(200).map(|(a, b)| json!({"start": pos_json(a), "end": pos_json(b)})).collect::<Vec<_>>(),
+        // WHIQ (item 67): every match (they were cut at 200 without a word; the platform cuts a long answer by its own rule)
+        "matches": s.find.results.iter().map(|(a, b)| json!({"start": pos_json(a), "end": pos_json(b)})).collect::<Vec<_>>(),
     }))
 }
 
@@ -589,7 +590,7 @@ fn advanced_find(s: &mut Session, v: &Value) -> CmdResult {
         s.find.highlights = None;
     }
     let n = found.len();
-    let matches: Vec<Value> = found.iter().take(200).map(|(a, b)| json!({"start": pos_json(a), "end": pos_json(b)})).collect();
+    let matches: Vec<Value> = found.iter().map(|(a, b)| json!({"start": pos_json(a), "end": pos_json(b)})).collect();
     s.find.current = 0;
     s.find.results = found;
     Ok(json!({"count": n, "matches": matches, "highlight": s.find.highlight}))

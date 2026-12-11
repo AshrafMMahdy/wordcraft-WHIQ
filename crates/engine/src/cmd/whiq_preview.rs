@@ -27,7 +27,7 @@ pub fn specs() -> Vec<CommandSpec> {
 /// The name the page shows: the file's, else the document's, else "Document".
 fn title(s: &Session, v: &Value) -> String {
     if let Some(t) = p::str(v, "title").map(str::trim).filter(|t| !t.is_empty()) {
-        return t.chars().take(200).collect();
+        return t.to_string();
     }
     if let Some(n) = s.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()) {
         return n;
@@ -92,7 +92,13 @@ fn options(s: &Session, v: &Value, default_chars: usize, most: usize) -> Result<
         Some(n) if (1..=1 << 30).contains(&n) => n,
         Some(n) => return Err(CmdError::Params(format!("pictureBudget is from 1 byte to 1 GiB (1073741824) (got {n})"))),
     };
-    Ok(wp::Options { title: title(s, v), part_chars, picture_budget, markup: p::bool(v, "markup").unwrap_or(true), pictures: p::bool(v, "pictures").unwrap_or(true) })
+    Ok(wp::Options {
+        title: title(s, v),
+        part_chars,
+        picture_budget,
+        markup: p::bool(v, "markup").unwrap_or(true),
+        pictures: p::bool(v, "pictures").unwrap_or(true),
+    })
 }
 
 /// What every answer says about the part.

@@ -511,9 +511,20 @@ pub fn specs() -> Vec<CommandSpec> {
         })
         .params(r#"{"path": string}"#),
         CommandSpec::new("insert.spreadsheet", "Spreadsheet Table", "Insert › Tables", |s, v| {
-            let csv = p::str(v, "csv").unwrap_or("A,B,C\n1,2,3\n4,5,6");
+            // WHIQ (item 67.1): the table's rows are what the caller sends (a made-up table "A,B,C / 1,2,3 / 4,5,6" went in when
+            // none were sent); a CSV wider or longer than a Word table is refused in words (the columns were cut at 63 without a word)
+            let csv = p::str(v, "csv").filter(|c| !c.trim().is_empty()).ok_or_else(|| {
+                CmdError::Params("`csv` (the table's rows, comma-separated, one line each) is required; Insert Table makes an empty table".into())
+            })?;
             let rows = super::mailings::parse_csv(csv);
-            let cols = rows.iter().map(Vec::len).max().unwrap_or(1).clamp(1, 63);
+            let cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
+            let (max_rows, max_cols) = (wordcraft_doc::table::MAX_ROWS, wordcraft_doc::table::MAX_COLS);
+            if cols > max_cols || rows.len() > max_rows {
+                return Err(CmdError::Params(format!(
+                    "this CSV has {} rows and {cols} columns; a Word table holds at most {max_rows} rows and {max_cols} columns (Word's limits), so nothing was done — split it into several tables",
+                    rows.len()
+                )));
+            }
             s.run("insert.table", &json!({"rows": rows.len().max(1), "cols": cols, "style": "GridTable1Light"}))?;
             let Some((tp, _, _)) = s.sel.focus.path.cell() else { return sel_result(s) };
             let t = s.doc.table_mut(s.sel.focus.story, &tp)?;
@@ -526,7 +537,7 @@ pub fn specs() -> Vec<CommandSpec> {
             }
             sel_result(s)
         })
-        .params(r#"{"csv"?: string}"#),
+        .params(r#"{"csv": string (the rows, comma-separated, one line each)}"#),
         CommandSpec::new("layout.linkToPrevious", "Link to Previous", "Header & Footer › Navigation", |s, v| {
             let header = p::bool(v, "footer").map(|f| !f).unwrap_or(true);
             let block = s.sel.focus.path.0.first().copied().unwrap_or(0) as usize;
@@ -543,27 +554,30 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("hf.next", "Next Section", "Header & Footer › Navigation", |s, _| hf_nav(s, 1)).pure(),
         CommandSpec::new("hf.previous", "Previous Section", "Header & Footer › Navigation", |s, _| hf_nav(s, -1)).pure(),
         CommandSpec::new("hf.position", "Header/Footer Position", "Header & Footer › Position", |s, v| {
-            let (h, f) = (p::f32(v, "header"), p::f32(v, "footer"));
+            // WHIQ (item 67): Word's 0 to 22 in, refused in words outside it (it was moved into 0–300 pt without a word)
+            let m = super::word_limits::MEASURE;
+            let (h, f) = (p::f32_in(v, "header", 0.0, m, " pt")?, p::f32_in(v, "footer", 0.0, m, " pt")?);
             let block = s.sel.focus.path.0.first().copied().unwrap_or(0) as usize;
             let sect = s.doc.section_mut(block);
             if let Some(h) = h {
-                sect.header = h.clamp(0.0, 300.0);
+                sect.header = h;
             }
             if let Some(f) = f {
-                sect.footer = f.clamp(0.0, 300.0);
+                sect.footer = f;
             }
             Ok(json!({"header": sect.header, "footer": sect.footer}))
         })
         .params(r#"{"header"?: pt, "footer"?: pt}"#),
         CommandSpec::new("table.cellMargins", "Cell Margins", "Table Layout › Alignment", |s, v| {
             let Some((tp, _, _)) = s.sel.focus.path.cell() else { return Err(CmdError::Disabled("not in a table".into())) };
+            // WHIQ (item 67): Word's 0 to 22 in, refused in words outside it (it was moved into 0–144 pt without a word)
+            let most = super::word_limits::MEASURE;
             let m = [
-                p::f32(v, "top").unwrap_or(0.0),
-                p::f32(v, "left").unwrap_or(5.4),
-                p::f32(v, "bottom").unwrap_or(0.0),
-                p::f32(v, "right").unwrap_or(5.4),
-            ]
-            .map(|x| x.clamp(0.0, 144.0));
+                p::f32_in(v, "top", 0.0, most, " pt")?.unwrap_or(0.0),
+                p::f32_in(v, "left", 0.0, most, " pt")?.unwrap_or(5.4),
+                p::f32_in(v, "bottom", 0.0, most, " pt")?.unwrap_or(0.0),
+                p::f32_in(v, "right", 0.0, most, " pt")?.unwrap_or(5.4),
+            ];
             let story = s.sel.focus.story;
             s.doc.table_mut(story, &tp)?.props.cell_margins = Some(m);
             for path in s.doc.para_paths(story).into_iter().filter(|p| p.0.starts_with(&tp.0) && p.0.len() > tp.0.len()) {
@@ -580,7 +594,8 @@ pub fn specs() -> Vec<CommandSpec> {
         })
             .params(r#"{"kind"?: "all|outside|inside|none|top|bottom|left|right" (default all), "width"?: pt (default 0.5), "color"?: "RRGGBB"}"#),
         CommandSpec::new("para.setNumberingValue", "Set Numbering Value", "Home › Paragraph › Numbering", |s, v| {
-            let value = p::u64(v, "value").unwrap_or(1).clamp(0, 100_000) as u32;
+            // WHIQ (item 67): Word's 0 to 32767, refused in words outside it (it was cut at 100,000 without a word)
+            let value = p::u64_in(v, "value", 0, super::word_limits::SHORT)?.unwrap_or(1) as u32;
             let f = s.sel.focus.clone();
             let n = s
                 .doc
@@ -742,7 +757,7 @@ fn macros(s: &mut Session, v: &Value) -> CmdResult {
     }
     if let Some(n) = p::str(v, "run") {
         let steps = s.macros.get(n).cloned().ok_or_else(|| CmdError::Params(format!("no macro `{n}`")))?;
-        for (id, params) in steps.iter().take(10_000) {
+        for (id, params) in steps.iter() {
             if id == "tools.macros" {
                 continue;
             }
@@ -1100,7 +1115,9 @@ fn compare(s: &mut Session, v: &Value) -> CmdResult {
         notes.push(format!("{by_word} paragraph(s) longer than {MAX_CHAR_DIFF} characters were compared word by word, not by character"));
     }
     if as_block > 0 {
-        notes.push(format!("{as_block} changed stretch(es) longer than {MAX_LCS} words were compared as one block (deleted and inserted whole past that)"));
+        notes.push(format!(
+            "{as_block} changed stretch(es) longer than {MAX_LCS} words were compared as one block (deleted and inserted whole past that)"
+        ));
     }
     let mut out = json!({"changes": changes, "author": author});
     if !notes.is_empty() {
@@ -1303,7 +1320,9 @@ fn same_shape(a: &wordcraft_doc::table::Table, b: &wordcraft_doc::table::Table) 
 fn block_text(b: &Block) -> String {
     match b {
         Block::Para(p) => p.plain_text(),
-        Block::Table(t) => t.rows.iter().flat_map(|r| r.cells.iter()).flat_map(|c| c.blocks.iter()).map(|x| block_text(x)).collect::<Vec<_>>().join("\t"),
+        Block::Table(t) => {
+            t.rows.iter().flat_map(|r| r.cells.iter()).flat_map(|c| c.blocks.iter()).map(|x| block_text(x)).collect::<Vec<_>>().join("\t")
+        }
     }
 }
 
@@ -1891,7 +1910,6 @@ fn search_commands(s: &mut Session, v: &Value) -> CmdResult {
                 let hay = format!("{} {} {}", c.label, c.location, c.id).to_lowercase();
                 words.iter().all(|w| hay.contains(w.as_str()))
             })
-            .take(50)
             .map(|c| json!({"id": c.id, "label": c.label, "location": c.location, "shortcut": c.shortcut}))
             .collect()
     };
@@ -1996,7 +2014,9 @@ mod tests {
     /// with it (an anchor without its comment, or none).
     #[test]
     fn compare_goes_into_a_changed_table_by_cell_and_brings_the_revised_comments() {
-        let md = |x: &str| format!("Clauses\n\n| Clause | Text |\n| --- | --- |\n| C-002 | Negotiation for {x} calendar days. |\n| C-003 | Executed in English. |\n");
+        let md = |x: &str| {
+            format!("Clauses\n\n| Clause | Text |\n| --- | --- |\n| C-002 | Negotiation for {x} calendar days. |\n| C-003 | Executed in English. |\n")
+        };
         let original = crate::io::open_bytes("o.md", md("30").as_bytes()).unwrap();
         let mut rev = Session::new(crate::io::open_bytes("r.md", md("21").as_bytes()).unwrap());
         rev.run("select.text", &json!({"text": "Executed in English"})).unwrap();
@@ -2035,7 +2055,9 @@ mod tests {
         assert_eq!(r["match"], json!({"found": "45 calendar days", "kind": "exact", "score": 1, "occurrence": 2}));
         assert_eq!(r["anchor"]["path"], json!([1]));
         // a selection inside one paragraph answers its text (select.range, select.word / sentence / paragraph)
-        let r = s.run("select.range", &json!({"anchor": {"story": "body", "path": [1], "off": 11}, "focus": {"story": "body", "path": [1], "off": 13}})).unwrap();
+        let r = s
+            .run("select.range", &json!({"anchor": {"story": "body", "path": [1], "off": 11}, "focus": {"story": "body", "path": [1], "off": 13}}))
+            .unwrap();
         assert_eq!(r["text"], "45", "{r}");
         let r = s.run("select.paragraph", &json!({})).unwrap();
         assert_eq!(r["text"], "Pay within 45 calendar days again.", "{r}");

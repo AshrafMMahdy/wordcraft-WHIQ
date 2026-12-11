@@ -190,27 +190,122 @@ impl Registry {
 
 /// Parameter helpers.
 pub mod p {
+    use std::cell::RefCell;
+
     use serde_json::Value;
 
     use crate::CmdError;
 
+    thread_local! {
+        /// WHIQ (item 67, rule A): for each command running (a nested command has its own), the parameters it looked for that were
+        /// sent as another type — read as absent before, so the command used its default or did nothing, without a word.
+        static WRONG: RefCell<Vec<Vec<(String, &'static str, String)>>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// A command starts reading its parameters ([`crate::Session::run`]).
+    pub(crate) fn begin() {
+        WRONG.with(|w| w.borrow_mut().push(Vec::new()));
+    }
+
+    /// The command is done: the first parameter it looked for that was of another type (no other read of it succeeded), as the
+    /// refusal to give.
+    pub(crate) fn end() -> Option<CmdError> {
+        let frame = WRONG.with(|w| w.borrow_mut().pop()).unwrap_or_default();
+        frame.into_iter().next().map(|(k, want, got)| CmdError::Params(format!("`{k}` takes {want}; it was sent as {got}, so nothing was done")))
+    }
+
+    fn kind(x: &Value) -> String {
+        match x {
+            Value::String(s) => format!("text (\"{}\")", s.chars().take(40).collect::<String>()),
+            Value::Bool(b) => format!("true / false ({b})"),
+            Value::Number(n) => format!("the number {n}"),
+            Value::Array(_) => "a list".to_string(),
+            Value::Object(_) => "an object".to_string(),
+            Value::Null => "null".to_string(),
+        }
+    }
+
+    /// `k` was there with another type than the reader wanted.
+    fn wrong(k: &str, want: &'static str, got: &Value) {
+        WRONG.with(|w| {
+            if let Some(f) = w.borrow_mut().last_mut()
+                && !f.iter().any(|x| x.0 == k)
+            {
+                f.push((k.to_string(), want, kind(got)));
+            }
+        });
+    }
+
+    /// `k` was read as some type: a reader of another type that missed it was a probe, not a wrong input.
+    fn read(k: &str) {
+        WRONG.with(|w| {
+            if let Some(f) = w.borrow_mut().last_mut() {
+                f.retain(|x| x.0 != k);
+            }
+        });
+    }
+
+    /// The value of `k` for a typed reader: `None` when it is absent or null; when it is of another type, noted for the refusal.
+    fn typed<'a, T>(v: &'a Value, k: &str, want: &'static str, get: impl Fn(&'a Value) -> Option<T>) -> Option<T> {
+        let x = v.get(k).filter(|x| !x.is_null())?;
+        match get(x) {
+            Some(t) => {
+                read(k);
+                Some(t)
+            }
+            None => {
+                wrong(k, want, x);
+                None
+            }
+        }
+    }
+
     pub fn str<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
-        v.get(k).and_then(Value::as_str)
+        typed(v, k, "text", Value::as_str)
     }
     pub fn req_str<'a>(v: &'a Value, k: &str) -> Result<&'a str, CmdError> {
         str(v, k).ok_or_else(|| CmdError::Params(format!("`{k}` (string) is required")))
     }
     pub fn f32(v: &Value, k: &str) -> Option<f32> {
-        v.get(k).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite())
+        typed(v, k, "a number", |x| x.as_f64().map(|x| x as f32).filter(|x| x.is_finite()))
     }
     pub fn req_f32(v: &Value, k: &str) -> Result<f32, CmdError> {
         f32(v, k).ok_or_else(|| CmdError::Params(format!("`{k}` (number) is required")))
     }
+    /// A whole number from 0 (a fraction or a number below 0 is of another type: refused, it was cut or read as absent).
     pub fn u64(v: &Value, k: &str) -> Option<u64> {
-        v.get(k).and_then(|x| x.as_u64().or_else(|| x.as_f64().filter(|f| *f >= 0.0 && f.is_finite()).map(|f| f as u64)))
+        typed(v, k, "a whole number (0 or more)", |x| {
+            x.as_u64().or_else(|| x.as_f64().filter(|f| *f >= 0.0 && f.is_finite() && f.fract() == 0.0).map(|f| f as u64))
+        })
     }
     pub fn bool(v: &Value, k: &str) -> Option<bool> {
-        v.get(k).and_then(Value::as_bool)
+        typed(v, k, "true or false", Value::as_bool)
+    }
+
+    /// WHIQ (item 67, rule A): a number of the range `lo..=hi` (`unit` after each number, e.g. " pt"): outside it, refused in
+    /// words naming the range (it was moved into the range without a word). Absent: `None`.
+    pub fn f32_in(v: &Value, k: &str, lo: f32, hi: f32, unit: &str) -> Result<Option<f32>, CmdError> {
+        match f32(v, k) {
+            Some(x) if !(lo..=hi).contains(&x) => Err(out_of(k, &x.to_string(), &lo.to_string(), &hi.to_string(), unit)),
+            x => Ok(x),
+        }
+    }
+
+    /// [`f32_in`] for a required number.
+    pub fn req_f32_in(v: &Value, k: &str, lo: f32, hi: f32, unit: &str) -> Result<f32, CmdError> {
+        f32_in(v, k, lo, hi, unit)?.ok_or_else(|| CmdError::Params(format!("`{k}` (number) is required")))
+    }
+
+    /// [`f32_in`] for a whole number.
+    pub fn u64_in(v: &Value, k: &str, lo: u64, hi: u64) -> Result<Option<u64>, CmdError> {
+        match u64(v, k) {
+            Some(x) if !(lo..=hi).contains(&x) => Err(out_of(k, &x.to_string(), &lo.to_string(), &hi.to_string(), "")),
+            x => Ok(x),
+        }
+    }
+
+    fn out_of(k: &str, x: &str, lo: &str, hi: &str, unit: &str) -> CmdError {
+        CmdError::Params(format!("`{k}` is from {lo}{unit} to {hi}{unit}; it was sent as {x}{unit}, so nothing was done"))
     }
     /// The `value` param, or the first positional-ish string.
     pub fn value(v: &Value) -> Option<&Value> {
@@ -224,6 +319,8 @@ mod tests;
 mod tests_bidi;
 #[cfg(test)]
 mod tests_fonts;
+#[cfg(test)]
+mod tests_input_limits;
 #[cfg(test)]
 mod tests_revision_checks;
 #[cfg(test)]

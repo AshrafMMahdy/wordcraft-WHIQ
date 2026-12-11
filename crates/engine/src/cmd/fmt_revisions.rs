@@ -383,7 +383,12 @@ pub fn table_diff(t: &TableProps) -> Vec<Value> {
 pub fn row_diff(r: &RowProps) -> Vec<Value> {
     r.fmt_change
         .as_ref()
-        .map(|ch| diff(&RowProps { fmt_change: None, ins: None, del: None, ..ch.old.clone() }, &RowProps { fmt_change: None, ins: None, del: None, ..r.clone() }))
+        .map(|ch| {
+            diff(
+                &RowProps { fmt_change: None, ins: None, del: None, ..ch.old.clone() },
+                &RowProps { fmt_change: None, ins: None, del: None, ..r.clone() },
+            )
+        })
         .unwrap_or_default()
 }
 pub fn cell_diff(c: &CellProps) -> Vec<Value> {

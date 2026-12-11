@@ -12,8 +12,13 @@
 use serde::{Deserialize, Serialize};
 
 /// Most series in a chart.
+// AGREED LIMIT (owner, 2026-11-28): 255 series a chart and 255 characters a title, series name or category label (Excel's own) —
+// a chart command past them is refused in words; a file's are cut — why: item 26 rule 6 — necessary (Excel's own limits).
 pub const MAX_SERIES: usize = 255;
 /// Most categories (points per series) in a chart.
+// AGREED LIMIT (owner, 2026-11-28): 4000 points a series, 100,000 cells (series × points) a chart — a chart command past them is
+// refused in words; a file's are cut — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because the chart
+// drawing reads every cell.
 pub const MAX_POINTS: usize = 4000;
 /// Most cells (series × categories) in a chart: what the chart drawing reads at most.
 pub const MAX_CELLS: usize = 100_000;
@@ -205,6 +210,24 @@ impl ChartSpec {
             s.values.resize(n, None);
         }
         self.title = self.title.as_deref().map(clean_text).filter(|t| !t.is_empty());
+    }
+
+    /// WHIQ (item 67): what of this chart (as a command sends it) is past the limits [`Self::sanitize`] would cut it to, in words;
+    /// `None` when nothing is (a command refuses the chart rather than cutting it without a word).
+    pub fn over_limits(&self) -> Option<String> {
+        let longest = self.series.iter().map(|s| s.values.len()).max().unwrap_or(0);
+        let n = self.categories.len().max(longest);
+        let long_text =
+            self.title.iter().chain(self.categories.iter()).chain(self.series.iter().map(|s| &s.name)).find(|t| t.chars().count() > MAX_TEXT);
+        if self.series.len() > MAX_SERIES {
+            Some(format!("{} series; a chart holds at most {MAX_SERIES} (Excel's limit)", self.series.len()))
+        } else if n > MAX_POINTS {
+            Some(format!("{n} points a series; a chart holds at most {MAX_POINTS}"))
+        } else if self.series.len() * n > MAX_CELLS {
+            Some(format!("{} series × {n} points = {} values; a chart holds at most {MAX_CELLS}", self.series.len(), self.series.len() * n))
+        } else {
+            long_text.map(|t| format!("a title, series name or category of {} characters; at most {MAX_TEXT} (Excel's limit)", t.chars().count()))
+        }
     }
 
     /// The chart after `sanitize`.

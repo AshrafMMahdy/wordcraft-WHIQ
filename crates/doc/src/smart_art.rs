@@ -13,6 +13,9 @@
 use serde::{Deserialize, Serialize};
 
 /// Most items in a SmartArt graphic.
+// AGREED LIMIT (owner, 2026-11-28): 100 items a SmartArt graphic, 255 characters an item, 8 levels — a command past them is refused
+// in words; a file's are cut — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because each item is laid out
+// and drawn as a shape.
 pub const MAX_ITEMS: usize = 100;
 /// Longest item text, characters.
 pub const MAX_TEXT: usize = 255;
@@ -253,6 +256,29 @@ impl SmartArtSpec {
             it.level = it.level.min(most);
             prev = Some(it.level);
         }
+    }
+
+    /// WHIQ (item 67): what of this graphic (as a command sends it) [`Self::sanitize`] would cut or move, in words; `None` when nothing.
+    pub fn over_limits(&self) -> Option<String> {
+        if self.items.len() > MAX_ITEMS {
+            return Some(format!("{} items; a SmartArt graphic holds at most {MAX_ITEMS}", self.items.len()));
+        }
+        let mut prev: Option<u8> = None;
+        for (i, it) in self.items.iter().enumerate() {
+            if it.text.chars().count() > MAX_TEXT {
+                return Some(format!("item {} of {} characters; an item holds at most {MAX_TEXT}", i + 1, it.text.chars().count()));
+            }
+            let most = prev.map_or(0, |p| p.saturating_add(1)).min(MAX_LEVEL);
+            if it.level > most {
+                return Some(format!(
+                    "item {} at level {}; an item is at most one level below the one before it (the first at 0), and at most level {MAX_LEVEL}",
+                    i + 1,
+                    it.level
+                ));
+            }
+            prev = Some(it.level);
+        }
+        None
     }
 
     /// The graphic after `sanitize`.

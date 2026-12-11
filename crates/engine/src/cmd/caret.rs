@@ -3,7 +3,7 @@
 use serde_json::Value;
 use wordcraft_doc::{Pos, StoryRef};
 
-use super::{parse_pos, sel_result};
+use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
 const EXTEND: &str = r#"{"extend"?: bool}"#;
@@ -272,8 +272,8 @@ fn page(s: &mut Session, v: &Value, dir: i32) -> CmdResult {
 
 fn set(s: &mut Session, v: &Value) -> CmdResult {
     let ext = extend(v);
-    let to = if let Some(pv) = v.get("pos") {
-        parse_pos(pv).ok_or_else(|| CmdError::Params("bad `pos`".into()))?
+    let to = if let Some(p) = super::pos_param(s, v, "pos")? {
+        p
     } else if let (Some(pg), Some(x), Some(y)) = (p::u64(v, "page"), p::f32(v, "x"), p::f32(v, "y")) {
         let story = super::story_param(s, v);
         let l = s.layout();
@@ -307,9 +307,8 @@ fn select_all(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 fn select_range(s: &mut Session, v: &Value) -> CmdResult {
-    let a = v.get("anchor").and_then(parse_pos).ok_or_else(|| CmdError::Params("bad `anchor`".into()))?;
-    let b = v.get("focus").and_then(parse_pos).ok_or_else(|| CmdError::Params("bad `focus`".into()))?;
-    s.sel = Selection { anchor: s.doc.clamp(&a), focus: s.doc.clamp(&b) };
+    let (a, b) = (super::req_pos_param(s, v, "anchor")?, super::req_pos_param(s, v, "focus")?);
+    s.sel = Selection { anchor: a, focus: b };
     sel_result_with_text(s)
 }
 
@@ -411,8 +410,8 @@ fn select_paragraph(s: &mut Session, _: &Value) -> CmdResult {
 /// A click in the selection bar (#856): the whole line at `pos` (default: the caret's), its
 /// trailing spaces and, on a paragraph's last line, the paragraph mark.
 fn select_line(s: &mut Session, v: &Value) -> CmdResult {
-    if let Some(pos) = v.get("pos").and_then(parse_pos) {
-        s.sel = Selection::caret(s.doc.clamp(&pos));
+    if let Some(pos) = super::pos_param(s, v, "pos")? {
+        s.sel = Selection::caret(pos);
     }
     select_unit(s, Unit::Line)
 }
@@ -425,8 +424,7 @@ fn drag_unit(s: &mut Session, v: &Value) -> CmdResult {
     let unit = p::str(v, "unit")
         .and_then(Unit::parse)
         .ok_or_else(|| CmdError::Params("`unit` must be word, sentence, line, paragraph or document".into()))?;
-    let get = |k: &str| v.get(k).and_then(parse_pos).ok_or_else(|| CmdError::Params(format!("bad `{k}`")));
-    let (at, start, end) = (s.doc.clamp(&get("pos")?), s.doc.clamp(&get("start")?), s.doc.clamp(&get("end")?));
+    let (at, start, end) = (super::req_pos_param(s, v, "pos")?, super::req_pos_param(s, v, "start")?, super::req_pos_param(s, v, "end")?);
     let (start, end) = if start <= end { (start, end) } else { (end, start) };
     // Only within one story (the pointer over another story keeps the selection).
     if at.story != start.story || end.story != start.story {
@@ -457,7 +455,9 @@ fn select_text(s: &mut Session, v: &Value) -> CmdResult {
     let match_case = p::bool(v, "matchCase").unwrap_or(true);
     // (review of item 64, rule A: minScore is the near match's; without fuzzy it was taken and not used)
     if !fuzzy && v.get("minScore").is_some_and(|x| !x.is_null()) {
-        return Err(CmdError::Params("`minScore` goes with `fuzzy: true` (the closest phrase scoring at least it): send fuzzy: true, or leave minScore out".into()));
+        return Err(CmdError::Params(
+            "`minScore` goes with `fuzzy: true` (the closest phrase scoring at least it): send fuzzy: true, or leave minScore out".into(),
+        ));
     }
     if fuzzy || !match_case {
         if v.get("story").is_some_and(|x| !x.is_null()) {

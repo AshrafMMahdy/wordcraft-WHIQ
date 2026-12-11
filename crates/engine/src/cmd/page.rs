@@ -2,9 +2,7 @@
 
 use serde_json::{Value, json};
 use wordcraft_doc::props::{Border, Borders};
-use wordcraft_doc::section::{
-    Columns, DocGrid, DocGridType, LineNumbering, MAX_CHAR_SPACE, MAX_GRID_PITCH, MAX_NOTE_START, MIN_GRID_PITCH, SectionProps, SectionStart,
-};
+use wordcraft_doc::section::{Columns, DocGrid, DocGridType, LineNumbering, MAX_GRID_PITCH, MIN_GRID_PITCH, SectionProps, SectionStart};
 use wordcraft_doc::{Block, Pos, StoryRef};
 
 use super::sel_result;
@@ -108,9 +106,12 @@ fn line_numbers(s: &mut Session, v: &Value) -> CmdResult {
         Some(x) => return Err(CmdError::Params(format!("unknown value `{x}`"))),
         None => None,
     };
-    let start = p::u64(v, "start").map(|n| n.clamp(1, 32_767) as u32);
-    let count_by = p::u64(v, "countBy").map(|n| n.clamp(1, 100) as u32);
-    let distance = p::f32(v, "distance").map(|d| d.clamp(0.0, 1584.0));
+    // WHIQ (item 67): Word's ranges, refused in words outside them (they were moved into range without a word)
+    let start = p::u64_in(v, "start", 1, super::word_limits::SHORT)?.map(|n| n as u32);
+    // AGREED LIMIT (owner, 2026-11-28): 1 to 100 — line numbers' Count by (Word's Line Numbers dialog) — why: item 26 rule 6 —
+    // necessary (Word's own limit).
+    let count_by = p::u64_in(v, "countBy", 1, 100)?.map(|n| n as u32);
+    let distance = p::f32_in(v, "distance", 0.0, super::word_limits::MEASURE, " pt")?;
     let options = start.is_some() || count_by.is_some() || distance.is_some();
     with_sect(s, |x| {
         // Options alone keep the current numbering's other settings; a new mode alone starts over.
@@ -144,14 +145,18 @@ fn hyphenation(s: &mut Session, v: &Value) -> CmdResult {
         None if !options => st.auto_hyphenation = !st.auto_hyphenation,
         None => {}
     }
-    if let Some(z) = p::f32(v, "zone") {
-        st.hyphenation_zone = z.clamp(0.0, 1584.0);
+    // WHIQ (item 67): Word's ranges, refused in words outside them (they were moved into range without a word)
+    let zone = p::f32_in(v, "zone", 0.0, super::word_limits::MEASURE, " pt")?;
+    let limit = p::u64_in(v, "limit", 0, super::word_limits::SHORT)?;
+    let st = &mut s.doc.settings;
+    if let Some(z) = zone {
+        st.hyphenation_zone = z;
     }
     if let Some(c) = p::bool(v, "caps") {
         st.hyphenate_caps = c;
     }
-    if let Some(n) = p::u64(v, "limit") {
-        st.consecutive_hyphen_limit = n.min(32_767) as u32;
+    if let Some(n) = limit {
+        st.consecutive_hyphen_limit = n as u32;
     }
     Ok(json!({"value": st.auto_hyphenation, "zone": st.hyphenation_zone, "caps": st.hyphenate_caps, "limit": st.consecutive_hyphen_limit}))
 }
@@ -307,11 +312,36 @@ fn document_grid(s: &mut Session, v: &Value) -> CmdResult {
         Some("none" | "default") => Some(DocGridType::Default),
         Some(t) => Some(DocGridType::from_ooxml(t).ok_or_else(|| CmdError::Params(format!("unknown grid type `{t}`")))?),
     };
-    let lines = p::u64(v, "linesPerPage").map(|n| n.clamp(1, 1000) as f32);
-    let chars = p::u64(v, "charsPerLine").map(|n| n.clamp(1, 1000) as f32);
-    let line_pitch = p::f32(v, "linePitch").map(|x| x.clamp(MIN_GRID_PITCH, MAX_GRID_PITCH));
-    let char_space =
-        v.get("charSpace").and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x.clamp(-(MAX_CHAR_SPACE as f64), MAX_CHAR_SPACE as f64) as i32);
+    // WHIQ (item 67): a count, pitch or spacing outside the range is refused in words (it was moved into range without a word).
+    // Lines per page and characters per line have no fixed range in Word: the pitch they give must be one the grid takes.
+    let lines = p::u64_in(v, "linesPerPage", 1, u64::MAX)?.map(|n| n as f32);
+    let chars = p::u64_in(v, "charsPerLine", 1, u64::MAX)?.map(|n| n as f32);
+    let line_pitch = p::f32_in(v, "linePitch", MIN_GRID_PITCH, MAX_GRID_PITCH, " pt")?;
+    let char_space = match v.get("charSpace").filter(|x| !x.is_null()) {
+        None => None,
+        Some(x) => {
+            let n = x.as_f64().filter(|f| f.is_finite() && f.fract() == 0.0).ok_or_else(|| {
+                CmdError::Params(format!("`charSpace` takes a whole number (4096ths of a point); it was sent as {x}, so nothing was done"))
+            })?;
+            let (lo, hi) = (super::word_limits::CHAR_SPACE_MIN, super::word_limits::CHAR_SPACE_MAX);
+            if !(lo as f64..=hi as f64).contains(&n) {
+                return Err(CmdError::Params(format!(
+                    "`charSpace` is from {lo} to {hi} (4096ths of a point, Word's range); it was sent as {n}, so nothing was done"
+                )));
+            }
+            Some(n as i32)
+        }
+    };
+    let text_h = sect(s).text_height();
+    if let Some(n) = lines
+        && !(MIN_GRID_PITCH..=MAX_GRID_PITCH).contains(&(text_h / n))
+    {
+        return Err(CmdError::Params(format!(
+            "{n} lines a page make lines {:.2} pt apart; the grid takes {MIN_GRID_PITCH} to {MAX_GRID_PITCH} pt (at most {} lines on this page)",
+            text_h / n,
+            (text_h / MIN_GRID_PITCH).floor()
+        )));
+    }
     let size = grid_font_size(s);
     if kind.is_none() && lines.is_none() && chars.is_none() && line_pitch.is_none() && char_space.is_none() {
         return Ok(grid_result(&sect(s), size));
@@ -322,7 +352,7 @@ fn document_grid(s: &mut Session, v: &Value) -> CmdResult {
             g.kind = k;
         }
         if let Some(n) = lines {
-            g.line_pitch = (x.text_height() / n).clamp(MIN_GRID_PITCH, MAX_GRID_PITCH);
+            g.line_pitch = x.text_height() / n;
         }
         if let Some(pt) = line_pitch {
             g.line_pitch = pt;
@@ -396,56 +426,83 @@ fn validate_section(x: &mut SectionProps) -> Result<(), CmdError> {
     if x.page_borders.as_ref().is_some_and(|b| border_sides(b).any(|d| !d.width.is_finite() || !d.space.is_finite())) {
         return Err(bad("page border widths and distances"));
     }
-    x.page_w = x.page_w.clamp(MIN_PAGE_SIDE, MAX_PAGE_SIDE);
-    x.page_h = x.page_h.clamp(MIN_PAGE_SIDE, MAX_PAGE_SIDE);
+    // WHIQ (item 67): every value inside Word's range or refused in words, naming it (each was moved into range, or cut, without a
+    // word)
+    let range = |k: &str, x: f32, lo: f32, hi: f32| -> Result<(), CmdError> {
+        if (lo..=hi).contains(&x) {
+            Ok(())
+        } else {
+            Err(CmdError::Params(format!("section: `{k}` is from {lo} to {hi} (Word's range); it was sent as {x}, so nothing was done")))
+        }
+    };
+    let m = super::word_limits::MEASURE;
+    range("pageW", x.page_w, MIN_PAGE_SIDE, MAX_PAGE_SIDE)?;
+    range("pageH", x.page_h, MIN_PAGE_SIDE, MAX_PAGE_SIDE)?;
     // Like Size, the orientation follows the sides.
     if x.page_w != x.page_h {
         x.landscape = x.page_w > x.page_h;
     }
-    x.margin_top = x.margin_top.max(0.0);
-    x.margin_bottom = x.margin_bottom.max(0.0);
-    x.margin_left = x.margin_left.max(0.0);
-    x.margin_right = x.margin_right.max(0.0);
-    x.header = x.header.clamp(0.0, x.page_h);
-    x.footer = x.footer.clamp(0.0, x.page_h);
-    x.gutter = x.gutter.clamp(0.0, MAX_PAGE_SIDE);
+    for (k, v) in [
+        ("marginTop", x.margin_top),
+        ("marginBottom", x.margin_bottom),
+        ("marginLeft", x.margin_left),
+        ("marginRight", x.margin_right),
+        ("header", x.header),
+        ("footer", x.footer),
+        ("gutter", x.gutter),
+    ] {
+        margin_in_range(k, v)?;
+    }
     // A page narrower than the usual text room (the smallest is 0.1") needs only margins that
     // leave the whole of it: zero margins, gutter included.
     let room = |side: f32| MIN_TEXT_ROOM.min(side);
     if x.margin_left + x.margin_right + x.gutter > x.page_w - room(x.page_w) || x.margin_top + x.margin_bottom > x.page_h - room(x.page_h) {
         return Err(CmdError::Params("margins leave no room for text".into()));
     }
-    x.columns.space = x.columns.space.clamp(0.0, 300.0);
-    x.columns.widths.truncate(12);
-    for (w, sp) in &mut x.columns.widths {
-        *w = w.clamp(18.0, MAX_PAGE_SIDE);
-        *sp = sp.clamp(0.0, 300.0);
+    range("columns.space", x.columns.space, 0.0, m)?;
+    for (w, sp) in &x.columns.widths {
+        range("columns.widths width", *w, super::word_limits::COLUMN_MIN, m)?;
+        range("columns.widths space", *sp, 0.0, m)?;
     }
     // As in Columns: custom widths set the count; a single width is no custom layout.
     if x.columns.widths.len() > 1 {
         x.columns.count = x.columns.widths.len() as u32;
     } else {
         x.columns.widths.clear();
-        x.columns.count = x.columns.count.clamp(1, 12);
+        let tw = x.text_width();
+        let fit = ((tw + x.columns.space) / (super::word_limits::COLUMN_MIN + x.columns.space)).floor().max(1.0) as u32;
+        if x.columns.count < 1 || x.columns.count > fit {
+            return Err(CmdError::Params(format!(
+                "section: {} columns do not fit the text width ({tw:.0} pt): at most {fit} of at least 0.5 in",
+                x.columns.count
+            )));
+        }
     }
-    if let Some(l) = &mut x.line_numbers {
-        l.start = l.start.clamp(1, 32_767);
-        l.count_by = l.count_by.clamp(1, 100);
-        l.distance = l.distance.clamp(0.0, 1584.0);
+    if let Some(l) = &x.line_numbers {
+        range("lineNumbers.start", l.start as f32, 1.0, super::word_limits::SHORT as f32)?;
+        range("lineNumbers.countBy", l.count_by as f32, 1.0, 100.0)?;
+        range("lineNumbers.distance", l.distance, 0.0, m)?;
     }
-    if let Some(g) = &mut x.doc_grid {
-        g.line_pitch = g.line_pitch.clamp(MIN_GRID_PITCH, MAX_GRID_PITCH);
-        g.char_space = g.char_space.clamp(-MAX_CHAR_SPACE, MAX_CHAR_SPACE);
+    if let Some(g) = &x.doc_grid {
+        range("docGrid.linePitch", g.line_pitch, MIN_GRID_PITCH, MAX_GRID_PITCH)?;
+        let (lo, hi) = (super::word_limits::CHAR_SPACE_MIN, super::word_limits::CHAR_SPACE_MAX);
+        if !(lo..=hi).contains(&(g.char_space as i64)) {
+            return Err(CmdError::Params(format!(
+                "section: `docGrid.charSpace` is from {lo} to {hi} (Word's range); it was sent as {}, so nothing was done",
+                g.char_space
+            )));
+        }
     }
-    x.page_num_start = x.page_num_start.map(|n| n.min(100_000));
-    for n in [&mut x.footnote_pr, &mut x.endnote_pr] {
-        n.num_start = n.num_start.map(|v| v.clamp(1, MAX_NOTE_START));
+    for (k, n) in [("footnotePr.numStart", x.footnote_pr.num_start), ("endnotePr.numStart", x.endnote_pr.num_start)] {
+        if let Some(v) = n {
+            range(k, v as f32, 1.0, super::word_limits::NOTE_START_MAX as f32)?;
+        }
     }
     // Page Borders: width 0.25–6 pt, distance from the text 0–31 pt.
-    if let Some(b) = &mut x.page_borders {
-        for d in border_sides_mut(b) {
-            d.width = d.width.clamp(0.25, 6.0);
-            d.space = d.space.clamp(0.0, 31.0);
+    if let Some(b) = &x.page_borders {
+        for d in border_sides(b) {
+            range("pageBorders width", d.width, super::word_limits::BORDER_MIN, super::word_limits::BORDER_MAX)?;
+            range("pageBorders space", d.space, 0.0, super::word_limits::PAGE_BORDER_SPACE)?;
         }
     }
     Ok(())
@@ -453,10 +510,6 @@ fn validate_section(x: &mut SectionProps) -> Result<(), CmdError> {
 
 fn border_sides(b: &Borders) -> impl Iterator<Item = &Border> {
     [&b.top, &b.left, &b.bottom, &b.right, &b.between, &b.inside_v].into_iter().flatten()
-}
-
-fn border_sides_mut(b: &mut Borders) -> impl Iterator<Item = &mut Border> {
-    [&mut b.top, &mut b.left, &mut b.bottom, &mut b.right, &mut b.between, &mut b.inside_v].into_iter().flatten()
 }
 
 fn margins(s: &mut Session, v: &Value) -> CmdResult {
@@ -477,6 +530,11 @@ fn margins(s: &mut Session, v: &Value) -> CmdResult {
         }
     };
     let gutter = p::f32(v, "gutter");
+    // WHIQ (item 67): 0 to 22 in, refused in words outside it (a negative one was raised to 0 without a word). Word reads a
+    // negative top or bottom margin as an exact one (the header never pushes the text down); WordCraft does not lay that out yet.
+    for (k, x) in [("top", t), ("bottom", b), ("left", l), ("right", r), ("gutter", gutter.unwrap_or(0.0))] {
+        margin_in_range(k, x)?;
+    }
     let cur = sect(s);
     if !margins_fit((cur.page_w, cur.page_h), (t, b, l, r), gutter.unwrap_or(cur.gutter)) {
         return Err(CmdError::Params("margins leave no room for text".into()));
@@ -487,14 +545,27 @@ fn margins(s: &mut Session, v: &Value) -> CmdResult {
         s.doc.settings.mirror_margins = on;
     }
     with_sect(s, |x| {
-        x.margin_top = t.max(0.0);
-        x.margin_bottom = b.max(0.0);
-        x.margin_left = l.max(0.0);
-        x.margin_right = r.max(0.0);
+        x.margin_top = t;
+        x.margin_bottom = b;
+        x.margin_left = l;
+        x.margin_right = r;
         if let Some(g) = gutter {
-            x.gutter = g.max(0.0);
+            x.gutter = g;
         }
     })
+}
+
+/// WHIQ (item 67): a margin, gutter, header or footer distance from 0 to 22 in; outside it, refused in words.
+fn margin_in_range(k: &str, x: f32) -> Result<(), CmdError> {
+    if (0.0..=super::word_limits::MEASURE).contains(&x) {
+        return Ok(());
+    }
+    let why = if x < 0.0 && matches!(k, "top" | "bottom" | "margin_top" | "margin_bottom" | "marginTop" | "marginBottom") {
+        " (a negative top or bottom margin is Word's exact margin, which WordCraft does not lay out yet)"
+    } else {
+        ""
+    };
+    Err(CmdError::Params(format!("`{k}` is from 0 to 1584 pt (22 inches, Word's range); it was sent as {x} pt{why}, so nothing was done")))
 }
 
 /// Why `layout.size` refuses a page its margins don't fit.
@@ -524,8 +595,14 @@ fn size(s: &mut Session, v: &Value) -> CmdResult {
     } else {
         (p::req_f32(v, "width")?, p::req_f32(v, "height")?)
     };
-    // Word's range per side is 0.1"–22" (#1433); `p::f32` already refused NaN and infinities.
-    let (w, h) = (w.clamp(MIN_PAGE_SIDE, MAX_PAGE_SIDE), h.clamp(MIN_PAGE_SIDE, MAX_PAGE_SIDE));
+    // Word's range per side is 0.1"–22" (#1433), refused in words outside it (WHIQ item 67: it was moved into range)
+    for (k, x) in [("width", w), ("height", h)] {
+        if !(MIN_PAGE_SIDE..=MAX_PAGE_SIDE).contains(&x) {
+            return Err(CmdError::Params(format!(
+                "`{k}` is from {MIN_PAGE_SIDE} pt to {MAX_PAGE_SIDE} pt (0.1 to 22 inches, Word's range); it was sent as {x} pt, so nothing was done"
+            )));
+        }
+    }
     // Each section keeps its orientation: the long side across in landscape, down in portrait.
     let oriented = |x: &SectionProps| if x.landscape { (w.max(h), w.min(h)) } else { (w.min(h), w.max(h)) };
     let sections = s.doc.sections();
@@ -543,7 +620,8 @@ fn size(s: &mut Session, v: &Value) -> CmdResult {
 
 fn columns(s: &mut Session, v: &Value) -> CmdResult {
     let preset = p::str(v, "preset");
-    let space = p::f32(v, "space").unwrap_or(36.0).clamp(0.0, 300.0);
+    // WHIQ (item 67): Word's 0 to 22 in, refused in words outside it (it was moved into 0–300 pt without a word)
+    let space = p::f32_in(v, "space", 0.0, super::word_limits::MEASURE, " pt")?.unwrap_or(36.0);
     let sep = p::bool(v, "separator").unwrap_or(false);
     let tw = sect(s).text_width();
     // Unequal columns: (width, space after) each, as the Columns dialog sends them.
@@ -558,8 +636,12 @@ fn columns(s: &mut Session, v: &Value) -> CmdResult {
             _ => 1,
         }),
     };
-    if !(1..=12).contains(&count) {
-        return Err(CmdError::Params("columns must be 1–12".into()));
+    // As Word: as many columns as fit the text width at Word's narrowest column (0.5 in); the count was capped at 12
+    let fit = ((tw + space) / (super::word_limits::COLUMN_MIN + space)).floor().max(1.0) as u64;
+    if count < 1 || (custom.is_none() && count > fit) {
+        return Err(CmdError::Params(format!(
+            "{count} columns do not fit: the text is {tw:.0} pt wide, which holds at most {fit} columns of at least 0.5 in with {space} pt between them"
+        )));
     }
     let widths = match (custom, preset) {
         (Some(c), _) if c.len() > 1 => c,
@@ -591,19 +673,22 @@ fn columns(s: &mut Session, v: &Value) -> CmdResult {
     }
 }
 
-/// `[[width, space after], …]` in points: 1–12 columns, each at least 0.25", that fit the text
-/// width (`tw`).
+/// `[[width, space after], …]` in points: columns of at least Word's 0.5", that fit the text width (`tw`).
 fn column_widths(v: &Value, tw: f32) -> Result<Vec<(f32, f32)>, CmdError> {
-    let bad = || CmdError::Params("widths: [[width, space after], …] in points, 1–12 columns".into());
-    let a = v.as_array().filter(|a| (1..=12).contains(&a.len())).ok_or_else(bad)?;
+    let bad = || CmdError::Params("widths: [[width, space after], …] in points, one pair a column".into());
+    let a = v.as_array().filter(|a| !a.is_empty()).ok_or_else(bad)?;
     let mut out = Vec::with_capacity(a.len());
     for (i, c) in a.iter().enumerate() {
         let num = |k: usize| c.get(k).and_then(Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite());
         let w = num(0).ok_or_else(bad)?;
         // The last column has no space after it.
         let sp = if i + 1 == a.len() { 0.0 } else { num(1).unwrap_or(0.0) };
-        if w < 18.0 || !(0.0..=300.0).contains(&sp) {
-            return Err(CmdError::Params("each column must be at least 0.25\" wide, with 0–300 pt after it".into()));
+        if w < super::word_limits::COLUMN_MIN || !(0.0..=super::word_limits::MEASURE).contains(&sp) {
+            return Err(CmdError::Params(format!(
+                "column {}: each column is at least {} pt (0.5 in, Word's) wide, with 0 to 1584 pt after it; it was sent as {w} pt with {sp} pt after, so nothing was done",
+                i + 1,
+                super::word_limits::COLUMN_MIN
+            )));
         }
         out.push((w, sp));
     }
@@ -719,67 +804,50 @@ mod tests {
             assert!(s.run("layout.pageSetup", &p).is_err(), "{what}");
             assert_eq!(sect(&s), before, "{what}");
         }
-        // Clamped.
-        s.run(
-            "layout.pageSetup",
-            &with_section(|v| {
-                v["pageW"] = json!(100.0);
-                v["pageH"] = json!(100.0);
-                v["marginTop"] = json!(-10.0);
-                v["marginBottom"] = json!(0.0);
-                v["marginLeft"] = json!(0.0);
-                v["marginRight"] = json!(0.0);
-                v["header"] = json!(-3.0);
-                v["footer"] = json!(1e6);
-                v["columns"]["count"] = json!(1000);
-                v["columns"]["space"] = json!(-4.0);
-                v["lineNumbers"] = json!({"countBy": 0, "start": 0, "distance": 1e6, "restart": "page"});
-                v["docGrid"] = json!({"type": "lines", "linePitch": 1e9, "charSpace": 2_000_000_000});
-                v["pageNumStart"] = json!(4_000_000_000u64);
-                v["footnotePr"] = json!({"numStart": 4_000_000_000u64});
-                v["endnotePr"] = json!({"numStart": 0});
-                v["pageBorders"] =
-                    json!({"top": {"style": "single", "width": 1e6, "space": -5.0}, "left": {"style": "single", "width": 0.0, "space": 1e6}});
-            }),
-        )
-        .unwrap();
-        let x = sect(&s);
-        assert_eq!((x.page_w, x.page_h), (100.0, 100.0));
-        assert_eq!(x.margin_top, 0.0);
-        assert_eq!(x.header, 0.0);
-        assert_eq!(x.footer, x.page_h, "a footer distance stays on the page");
-        assert_eq!(x.columns.count, 12);
-        assert_eq!(x.columns.space, 0.0);
-        let l = x.line_numbers.unwrap();
-        assert_eq!((l.count_by, l.start, l.distance), (1, 1, 1584.0));
-        let g = x.doc_grid.unwrap();
-        assert_eq!((g.line_pitch, g.char_space), (wordcraft_doc::section::MAX_GRID_PITCH, wordcraft_doc::section::MAX_CHAR_SPACE));
-        assert_eq!(x.page_num_start, Some(100_000));
-        assert_eq!(x.footnote_pr.num_start, Some(wordcraft_doc::section::MAX_NOTE_START));
-        assert_eq!(x.endnote_pr.num_start, Some(1));
-        let b = x.page_borders.unwrap();
-        let (t, lf) = (b.top.unwrap(), b.left.unwrap());
-        assert_eq!((t.width, t.space), (6.0, 0.0));
-        assert_eq!((lf.width, lf.space), (0.25, 31.0));
-        // Huge pages clamp; columns and widths agree; orientation follows the sides.
+        // WHIQ (item 67): each value outside Word's range is refused in words, naming it (each was clamped without a word)
+        type Edit = fn(&mut Value);
+        let cases: [(&str, Edit); 14] = [
+            ("pageW", |v| v["pageW"] = json!(1e5)),
+            ("marginTop", |v| v["marginTop"] = json!(-10.0)),
+            ("header", |v| v["header"] = json!(-3.0)),
+            ("footer", |v| v["footer"] = json!(1e6)),
+            ("columns do not fit", |v| v["columns"]["count"] = json!(1000)),
+            ("columns.space", |v| v["columns"]["space"] = json!(-4.0)),
+            ("lineNumbers.countBy", |v| v["lineNumbers"] = json!({"countBy": 0, "start": 1, "distance": 0.0, "restart": "page"})),
+            ("lineNumbers.distance", |v| v["lineNumbers"] = json!({"countBy": 1, "start": 1, "distance": 1e6, "restart": "page"})),
+            ("docGrid.linePitch", |v| v["docGrid"] = json!({"type": "lines", "linePitch": 1e9, "charSpace": 0})),
+            ("docGrid.charSpace", |v| v["docGrid"] = json!({"type": "lines", "linePitch": 18.0, "charSpace": 2_000_000_000})),
+            ("footnotePr.numStart", |v| v["footnotePr"] = json!({"numStart": 16_384})),
+            ("endnotePr.numStart", |v| v["endnotePr"] = json!({"numStart": 0})),
+            ("pageBorders width", |v| v["pageBorders"] = json!({"top": {"style": "single", "width": 1e6, "space": 4.0}})),
+            ("pageBorders space", |v| v["pageBorders"] = json!({"left": {"style": "single", "width": 1.0, "space": 32.0}})),
+        ];
+        for (what, edit) in cases {
+            let before = sect(&s);
+            let e = s.run("layout.pageSetup", &with_section(edit)).unwrap_err().to_string();
+            assert!(e.contains(what), "{what}: {e}");
+            assert_eq!(sect(&s), before, "{what}: nothing changed");
+        }
+        // Word's page number start is any whole number (it was cut at 100,000)
+        s.run("layout.pageSetup", &with_section(|v| v["pageNumStart"] = json!(4_000_000_000u64))).unwrap();
+        assert_eq!(sect(&s).page_num_start, Some(4_000_000_000));
+        // A 22" page holds as many 0.5" columns as fit (they were cut at 12); orientation follows the sides.
         let mut s = doc();
         s.run(
             "layout.pageSetup",
             &with_section(|v| {
-                v["pageW"] = json!(1e5);
+                v["pageW"] = json!(1584.0);
                 v["pageH"] = json!(792.0);
                 v["landscape"] = json!(false);
                 v["columns"]["count"] = json!(3);
-                v["columns"]["widths"] = json!(vec![json!([1.0, 1e5]); 40]);
+                v["columns"]["widths"] = json!(vec![json!([36.0, 0.0]); 30]);
             }),
         )
         .unwrap();
         let x = sect(&s);
         assert_eq!(x.page_w, 1584.0);
         assert!(x.landscape, "wider than tall is landscape");
-        assert_eq!(x.columns.widths.len(), 12);
-        assert_eq!(x.columns.count, 12, "the count follows the widths");
-        assert!(x.columns.widths.iter().all(|(w, sp)| *w >= 18.0 && (0.0..=300.0).contains(sp)));
+        assert_eq!(x.columns.count, 30, "the count follows the widths");
         // One width is no custom layout: equal columns.
         s.run("layout.pageSetup", &with_section(|v| v["columns"]["widths"] = json!([[200.0, 0.0]]))).unwrap();
         assert!(sect(&s).columns.widths.is_empty());
@@ -967,9 +1035,12 @@ mod tests {
         s.run("layout.lineNumbers", &json!({"value": "restartSection", "start": 5, "countBy": 2, "distance": 18})).unwrap();
         let l = s.doc.last_section.line_numbers.clone().unwrap();
         assert_eq!((l.start, l.count_by, l.distance, l.restart), (5, 2, 18.0, LineNumberRestart::Section));
-        s.run("layout.lineNumbers", &json!({"countBy": 1e9, "start": -3})).unwrap();
+        // WHIQ (item 67, rule A): a number below 0 is refused in words
+        assert!(s.run("layout.lineNumbers", &json!({"start": -3})).unwrap_err().to_string().contains("`start` takes a whole number"));
+        // WHIQ (item 67): outside Word's 1 to 100, refused in words (it was clamped)
+        assert!(s.run("layout.lineNumbers", &json!({"countBy": 1e9})).unwrap_err().to_string().contains("`countBy` is from 1 to 100"));
         let l = s.doc.last_section.line_numbers.clone().unwrap();
-        assert_eq!((l.start, l.count_by, l.restart), (5, 100, LineNumberRestart::Section), "clamped, mode kept");
+        assert_eq!((l.start, l.count_by, l.restart), (5, 2, LineNumberRestart::Section), "refused: nothing changed");
         s.run("layout.lineNumbers", &json!({"value": "none"})).unwrap();
         assert!(s.doc.last_section.line_numbers.is_none());
         assert!(s.run("layout.lineNumbers", &json!({"value": "sometimes"})).is_err());

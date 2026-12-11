@@ -446,7 +446,11 @@ impl LocalImages {
         let bytes = read_regular_file(&path, limit)?;
         // What was read is spent even when it's over the limit.
         // (item 26: a picture left out at these limits is said in the answer of the call that opened the page)
-        let said = || wordcraft_doc::notes::note(format!("picture {src} was not loaded: a picture file is read up to 256 MB, and a page's pictures up to 1 GB in all"));
+        let said = || {
+            wordcraft_doc::notes::note(format!(
+                "picture {src} was not loaded: a picture file is read up to 256 MB, and a page's pictures up to 1 GB in all"
+            ))
+        };
         if self.charge(bytes.len()).is_none() {
             said();
             return None;

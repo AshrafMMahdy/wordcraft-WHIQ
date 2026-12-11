@@ -63,7 +63,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("format.doubleStrikethrough", "Double Strikethrough", "Home › Font › Font", |s, v| {
             toggle(s, v, |r| r.double_strike, |c, on| c.double_strike = Some(on))
         })
-            .params(r#"{"value"?: bool}"#),
+        .params(r#"{"value"?: bool}"#),
         CommandSpec::new("format.subscript", "Subscript", "Home › Font", |s, v| {
             toggle(
                 s,
@@ -72,7 +72,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 |c, on| c.vert_align = Some(if on { VertAlign::Subscript } else { VertAlign::Baseline }),
             )
         })
-            .params(r#"{"value"?: bool}"#)
+        .params(r#"{"value"?: bool}"#)
         .key("Mod+="),
         CommandSpec::new("format.superscript", "Superscript", "Home › Font", |s, v| {
             toggle(
@@ -82,7 +82,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 |c, on| c.vert_align = Some(if on { VertAlign::Superscript } else { VertAlign::Baseline }),
             )
         })
-            .params(r#"{"value"?: bool}"#)
+        .params(r#"{"value"?: bool}"#)
         .key("Mod+Shift+="),
         CommandSpec::new("format.allCaps", "All Caps", "Home › Font › Font", |s, v| toggle(s, v, |r| r.caps, |c, on| c.caps = Some(on)))
             .params(r#"{"value"?: bool}"#)
@@ -90,7 +90,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("format.smallCaps", "Small Caps", "Home › Font › Font", |s, v| {
             toggle(s, v, |r| r.small_caps, |c, on| c.small_caps = Some(on))
         })
-            .params(r#"{"value"?: bool}"#)
+        .params(r#"{"value"?: bool}"#)
         .key("Mod+Shift+K"),
         CommandSpec::new("format.hidden", "Hidden", "Home › Font › Font", |s, v| toggle(s, v, |r| r.hidden, |c, on| c.hidden = Some(on)))
             .params(r#"{"value"?: bool}"#)
@@ -98,7 +98,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("format.outline", "Outline", "Home › Font › Text Effects", |s, v| {
             toggle(s, v, |r| r.outline, |c, on| c.outline = Some(on))
         })
-            .params(r#"{"value"?: bool}"#),
+        .params(r#"{"value"?: bool}"#),
         CommandSpec::new("format.shadow", "Shadow", "Home › Font › Text Effects", |s, v| toggle(s, v, |r| r.shadow, |c, on| c.shadow = Some(on)))
             .params(r#"{"value"?: bool}"#),
         CommandSpec::new("format.emboss", "Emboss", "Home › Font › Font", |s, v| toggle(s, v, |r| r.emboss, |c, on| c.emboss = Some(on)))
@@ -131,20 +131,23 @@ pub fn specs() -> Vec<CommandSpec> {
         // Word's Ctrl+Space; ⌘Space is Spotlight, so Word for Mac uses ⌃Space.
         CommandSpec::new("format.resetChar", "Reset Character Formatting", "Home › Font", reset_char).key(super::mac_or("Ctrl+Space", "Mod+Space")),
         CommandSpec::new("format.spacing", "Character Spacing", "Home › Font › Font › Advanced", |s, v| {
-            let x = p::req_f32(v, "points")?.clamp(-100.0, 100.0);
+            // WHIQ (item 67): Word's range, refused in words outside it (it was cut at ±100 pt without a word)
+            let m = super::word_limits::MEASURE;
+            let x = p::req_f32_in(v, "points", -m, m, " pt")?;
             apply(s, &|c| c.spacing = Some(x))
         })
-        .params(r#"{"points": number}"#),
+        .params(r#"{"points": number (−1584 to 1584; below 0 condensed)}"#),
         CommandSpec::new("format.scale", "Character Scale", "Home › Font › Font › Advanced", |s, v| {
-            let x = p::req_f32(v, "percent")?.clamp(1.0, 600.0);
+            let x = p::req_f32_in(v, "percent", 1.0, super::word_limits::PERCENT_MAX, " %")?;
             apply(s, &|c| c.scale = Some(x))
         })
-        .params(r#"{"percent": number}"#),
+        .params(r#"{"percent": number (1 to 600)}"#),
         CommandSpec::new("format.position", "Character Position", "Home › Font › Font › Advanced", |s, v| {
-            let x = p::req_f32(v, "points")?.clamp(-1584.0, 1584.0);
+            let m = super::word_limits::MEASURE;
+            let x = p::req_f32_in(v, "points", -m, m, " pt")?;
             apply(s, &|c| c.position = Some(x))
         })
-        .params(r#"{"points": number}"#),
+        .params(r#"{"points": number (−1584 to 1584; below 0 lowered)}"#),
         CommandSpec::new("format.charStyle", "Apply Character Style", "Home › Styles", char_style).params(r#"{"style": string}"#),
         CommandSpec::new("format.set", "Set Character Formatting", "Home › Font › Font", set).params(r#"{"props": CharProps}"#),
         CommandSpec::new("format.fontDialog", "Font Dialog", "Home › Font", |s, _| {
@@ -332,10 +335,7 @@ fn font(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 fn size(s: &mut Session, v: &Value) -> CmdResult {
-    let sz = p::req_f32(v, "size")?;
-    if !(1.0..=1638.0).contains(&sz) {
-        return Err(CmdError::Params("size must be between 1 and 1638".into()));
-    }
+    let sz = p::req_f32_in(v, "size", super::word_limits::FONT_MIN, super::word_limits::FONT_MAX, " pt")?;
     // Word rounds to half points.
     let sz = (sz * 2.0).round() / 2.0;
     apply(s, &|c| {

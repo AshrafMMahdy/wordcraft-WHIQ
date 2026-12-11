@@ -47,9 +47,10 @@ pub mod templates;
 pub mod text;
 pub mod tools;
 pub mod view;
-pub mod whiq_theme;
 pub mod whiq_preview;
 pub mod whiq_review;
+pub mod whiq_theme;
+pub mod word_limits;
 pub mod wordart;
 
 use serde_json::{Value, json};
@@ -131,6 +132,39 @@ pub fn parse_pos(v: &Value) -> Option<Pos> {
     let block = v.get("block")?.as_u64()? as usize;
     let off = v.get("off").and_then(Value::as_u64).unwrap_or(0) as usize;
     Some(Pos::body(block, off))
+}
+
+/// WHIQ (item 67, rule A): the position `key` of a command's params, checked: its paragraph must be there and its offset within it
+/// (it was moved to the nearest paragraph or the paragraph's end without a word). An offset inside a character is taken to that
+/// character's start (an offset counts bytes). `None` when not given.
+pub fn pos_param(s: &Session, v: &Value, key: &str) -> Result<Option<Pos>, CmdError> {
+    let Some(pv) = v.get(key).filter(|x| !x.is_null()) else { return Ok(None) };
+    let p = parse_pos(pv).ok_or_else(|| {
+        CmdError::Params(format!(
+            "`{key}` is a position: {{\"story\": \"body\", \"path\": [block, …], \"off\": n}} or {{\"block\": n, \"off\": n}}; it was sent as {pv}, so nothing was done"
+        ))
+    })?;
+    let Some(para) = s.doc.para_at(&p) else {
+        return Err(CmdError::Params(format!(
+            "`{key}` names no paragraph ({} {:?}); document.inspect lists the paragraphs and their blocks",
+            serde_json::to_value(p.story).unwrap_or(Value::Null),
+            p.path.0
+        )));
+    };
+    if p.off > para.len() {
+        return Err(CmdError::Params(format!(
+            "`{key}` offset {} is past the end of its paragraph ({} long); the end is off {}",
+            p.off,
+            para.len(),
+            para.len()
+        )));
+    }
+    Ok(Some(s.doc.clamp(&p)))
+}
+
+/// [`pos_param`] for a position that is required.
+pub fn req_pos_param(s: &Session, v: &Value, key: &str) -> Result<Pos, CmdError> {
+    pos_param(s, v, key)?.ok_or_else(|| CmdError::Params(format!("`{key}` (a position) is required")))
 }
 
 pub fn pos_json(p: &Pos) -> Value {
@@ -339,7 +373,8 @@ fn drop_own_deleted_rows(blocks: &mut wordcraft_doc::Blocks, mine: &[u32], depth
 /// that one; from the very start of a top-level table to a top-level paragraph, the top-level tables from it on.
 fn tables_deleted_whole(s: &Session, a: &Pos, b: &Pos) -> Vec<wordcraft_doc::Path> {
     let (a, b) = if a <= b { (a, b) } else { (b, a) };
-    let is_table = |path: &wordcraft_doc::Path| s.doc.container(a.story, path).is_some_and(|bl| bl.get(path.last()).is_some_and(|x| x.as_table().is_some()));
+    let is_table =
+        |path: &wordcraft_doc::Path| s.doc.container(a.story, path).is_some_and(|bl| bl.get(path.last()).is_some_and(|x| x.as_table().is_some()));
     let mut out = Vec::new();
     if a.path == b.path {
         return out;
@@ -351,7 +386,8 @@ fn tables_deleted_whole(s: &Session, a: &Pos, b: &Pos) -> Vec<wordcraft_doc::Pat
         out.extend((a.path.last() + 1..first_b).map(wordcraft_doc::Path::top).filter(|p| is_table(p)));
     } else if a.path.depth() > 0 && b.path.depth() == 0 && a.off == 0 {
         let ta = a.path.0.first().copied().unwrap_or(0) as usize;
-        let first = s.doc.table(a.story, &wordcraft_doc::Path::top(ta)).and_then(|t| review::edge_para(t, &wordcraft_doc::Path::top(ta), None, None, true));
+        let first =
+            s.doc.table(a.story, &wordcraft_doc::Path::top(ta)).and_then(|t| review::edge_para(t, &wordcraft_doc::Path::top(ta), None, None, true));
         if first.as_ref() == Some(&a.path) {
             out.extend((ta..b.path.last()).map(wordcraft_doc::Path::top).filter(|p| is_table(p)));
         }

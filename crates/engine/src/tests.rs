@@ -316,8 +316,9 @@ fn undo_to_rejects_bad_counts_and_leaves_the_document_alone() {
         assert!(s.run("edit.undoTo", &junk).is_err(), "{junk}");
         assert_eq!((s.doc.clone(), s.undo_depth()), before, "{junk}");
     }
-    // A fraction counts whole steps.
-    let r = run(&mut s, "edit.undoTo", json!({"count": 1.9}));
+    // WHIQ (item 67, rule A): a fraction is refused in words (it was cut to whole steps); a whole number in a float works
+    assert!(s.run("edit.undoTo", &json!({"count": 1.9})).unwrap_err().to_string().contains("whole number"));
+    let r = run(&mut s, "edit.undoTo", json!({"count": 1.0}));
     assert_eq!(r["undone"], 1);
     assert_eq!(text(&s), "Hello");
 }
@@ -1718,14 +1719,16 @@ fn layout_size_takes_a_custom_size_and_clamps_it() {
     run(&mut s, "layout.size", json!({"width": 300.0, "height": 500.0}));
     assert_eq!(size(&s), (300.0, 500.0));
     run(&mut s, "layout.margins", json!({"top": 0.0, "bottom": 0.0, "left": 0.0, "right": 0.0}));
-    run(&mut s, "layout.size", json!({"width": 40.0, "height": 5000.0}));
-    assert_eq!(size(&s), (40.0, 1584.0), "clamped to 22\"");
+    // WHIQ (item 67): past 22 in, refused in words (it was clamped)
+    assert!(s.run("layout.size", &json!({"width": 40.0, "height": 5000.0})).unwrap_err().to_string().contains("22 inches"));
+    run(&mut s, "layout.size", json!({"width": 40.0, "height": 1584.0}));
+    assert_eq!(size(&s), (40.0, 1584.0));
     for junk in [
         json!({"width": 1e300, "height": 400.0}),
         json!({"width": "NaN", "height": 400.0}),
         json!({"width": null}),
         json!({}),
-        // Clamped to 0.1", still less than the 36 pt of text room the margins need.
+        // Under 0.1": refused
         json!({"width": -50.0, "height": 400.0}),
         json!({"width": 1.0, "height": 400.0}),
     ] {
@@ -1767,7 +1770,10 @@ fn a_tiny_page_lays_out_and_exports() {
     let mut sect = s.doc.last_section.clone();
     (sect.page_w, sect.page_h) = (7.2, 40.0);
     (sect.margin_top, sect.margin_bottom, sect.margin_left, sect.margin_right, sect.gutter) = (0.0, 0.0, 0.0, 0.0, 0.0);
-    run(&mut s, "layout.pageSetup", json!({"section": serde_json::to_value(&sect).unwrap()}));
+    // WHIQ (item 67): two 0.5" columns do not fit a 0.1" page — Page Setup refuses it in words; a file can still hold it
+    let e = s.run("layout.pageSetup", &json!({"section": serde_json::to_value(&sect).unwrap()})).unwrap_err().to_string();
+    assert!(e.contains("columns do not fit"), "{e}");
+    s.doc.last_section = sect;
     assert_eq!((s.doc.last_section.page_w, s.doc.last_section.page_h), (7.2, 40.0));
     assert!(!s.layout().pages.is_empty());
     let pdf = crate::io::save_bytes("tiny.pdf", &s.doc).unwrap();
@@ -2258,8 +2264,10 @@ fn line_and_page_break_toggles_take_an_explicit_value() {
         assert_eq!(at(&s, 1), Some(true), "{id} without value toggles");
         run(&mut s, id, json!({}));
         assert_eq!(at(&s, 1), Some(false), "{id} without value toggles back");
-        run(&mut s, id, json!({"value": "yes"}));
-        assert_eq!(at(&s, 1), Some(true), "{id} ignores a value that isn't a bool and toggles, as format.bold does");
+        // WHIQ (item 67, rule A): a value that is not true / false is refused in words (it was ignored and the command toggled)
+        let e = s.run(id, &json!({"value": "yes"})).unwrap_err().to_string();
+        assert!(e.contains("`value` takes true or false"), "{id}: {e}");
+        assert_eq!(at(&s, 1), Some(false), "{id}: refused, nothing changed");
     }
 }
 
@@ -3014,10 +3022,11 @@ fn arrange_bounds_resizes_and_moves_objects() {
     run(&mut s, "text.insert", json!({"text": "Some text "}));
     run(&mut s, "insert.textBox", json!({"text": "Box"}));
     select_box(&mut s);
-    // Resize: stays inline, keeps a text box's minimum.
+    // Resize: stays inline, at the size asked (WHIQ item 67: Word sizes a text box from 0; it was raised to 18 pt)
     run(&mut s, "arrange.bounds", json!({"width": 200, "height": 5}));
     let o = box_area(&mut s);
-    assert_eq!((o.rect.w, o.rect.h, o.wrap), (200.0, 18.0, Wrap::Inline));
+    assert_eq!((o.rect.w, o.rect.h, o.wrap), (200.0, 5.0, Wrap::Inline));
+    run(&mut s, "arrange.bounds", json!({"width": 200, "height": 30}));
     assert!(s.run("arrange.nudge", &json!({"dx": 5})).is_err(), "inline objects don't nudge");
     // Move: floats exactly where it was dropped, still selected.
     let r = run(&mut s, "arrange.bounds", json!({"page": 0, "x": 300, "y": 400}));
@@ -3040,11 +3049,13 @@ fn arrange_bounds_resizes_and_moves_objects() {
     run(&mut s, "arrange.nudge", json!({"dx": 6, "dy": -1}));
     let n = box_area(&mut s).rect;
     assert!((n.x - o.rect.x - 6.0).abs() < 0.01 && (n.y - o.rect.y + 1.0).abs() < 0.01);
-    // Hostile values stay on the page.
-    run(&mut s, "arrange.bounds", json!({"x": -1e9, "y": 1e9, "width": 1e9}));
-    let o = box_area(&mut s);
-    assert!(o.rect.right() >= 12.0 && o.rect.y <= 792.0 && o.rect.w <= 4000.0, "{:?}", o.rect);
+    // WHIQ (item 67): hostile values are refused in words (they were pulled back onto the page without a word)
+    for bad in [json!({"x": -1e9, "y": 10}), json!({"x": 10, "y": 1e9}), json!({"width": 1e9})] {
+        assert!(s.run("arrange.bounds", &bad).is_err(), "{bad}");
+        assert_eq!(box_area(&mut s).rect, n, "{bad}: nothing changed");
+    }
     // One undo per change.
+    run(&mut s, "arrange.bounds", json!({"x": 100, "y": 100}));
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(box_area(&mut s).rect, n);
 }
@@ -3848,7 +3859,8 @@ fn style_inspector_pane_and_hostile_params() {
         assert!(s.run("styles.inspectorClear", &junk).is_err(), "{junk}");
     }
     assert_eq!(text(&s), before);
-    assert!(s.run("styles.inspector", &json!({"value": "yes"})).is_ok());
+    // WHIQ (item 67, rule A): a value that is not true / false is refused in words
+    assert!(s.run("styles.inspector", &json!({"value": "yes"})).is_err());
     // A selection reaching far outside the document.
     s.sel.focus = Pos::body(9999, 99999);
     s.sel.anchor = Pos::body(0, 0);
@@ -4087,8 +4099,10 @@ fn table_style_parts_format_every_table_using_the_style() {
         assert!(s.run("table.modifyStyle", &bad).is_err(), "{bad}");
     }
     assert_eq!(s.doc.styles.get("Parts"), Some(&st));
-    // Huge and odd numbers are clamped.
-    run(&mut s, "table.modifyStyle", json!({"style": "Parts", "firstRow": {"size": 1e30, "borders": {"edges": "top", "width": -5}}}));
+    // WHIQ (item 67): huge and odd numbers are refused in words (they were clamped)
+    assert!(s.run("table.modifyStyle", &json!({"style": "Parts", "firstRow": {"size": 1e30}})).is_err());
+    assert!(s.run("table.modifyStyle", &json!({"style": "Parts", "firstRow": {"borders": {"edges": "top", "width": -5}}})).is_err());
+    run(&mut s, "table.modifyStyle", json!({"style": "Parts", "firstRow": {"size": 1638, "borders": {"edges": "top", "width": 0.25}}}));
     let head = s.doc.styles.get("Parts").unwrap().table_part(TablePart::FirstRow);
     assert_eq!((head.chr.size, head.borders.and_then(|b| b.top).map(|b| b.width)), (Some(1638.0), Some(0.25)));
     // A null or empty font makes the part's font inherited again (#1288).
@@ -4429,11 +4443,16 @@ fn hostile_chart_data_is_capped() {
     let values: Vec<serde_json::Value> = (0..5000).map(|i| if i % 2 == 0 { json!("NaN") } else { json!(1e308) }).collect();
     let series: Vec<serde_json::Value> = (0..300).map(|i| json!({"name": "n".repeat(10_000), "values": values, "x": i})).collect();
     let cats: Vec<serde_json::Value> = (0..6000).map(|i| json!(i)).collect();
-    run(
-        &mut s,
-        "insert.chart",
-        json!({"type": "scatter", "data": {"categories": cats, "series": series}, "title": "\u{0}".repeat(9999), "width": 1e30}),
-    );
+    // WHIQ (item 67): past the chart's limits, refused in words naming them (the data was cut without a word)
+    let e = s
+        .run("insert.chart", &json!({"type": "scatter", "data": {"categories": cats, "series": series}, "title": "\u{0}".repeat(9999)}))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("300 series") && e.contains("255"), "{e}");
+    assert!(s.run("insert.chart", &json!({"type": "scatter", "data": {"series": [{"name": "a", "values": [1]}]}, "width": 1e30})).is_err());
+    // At the limits the chart goes in; text values are gaps and control characters spaces
+    let series: Vec<serde_json::Value> = (0..20).map(|i| json!({"name": "n".repeat(MAX_TEXT), "values": &values[..MAX_POINTS], "x": i})).collect();
+    run(&mut s, "insert.chart", json!({"type": "scatter", "data": {"series": series}, "title": "a\u{0}b"}));
     let c = first_chart(&s.doc).unwrap();
     assert!(c.series.len() <= MAX_SERIES && c.points() <= MAX_POINTS && c.series.len() * c.points() <= MAX_CELLS);
     assert!(c.series.iter().all(|x| x.name.chars().count() <= MAX_TEXT && x.values.len() == c.points()));
@@ -4614,13 +4633,14 @@ fn shape_effects_apply_and_undo() {
     assert!(e.glow.is_none() && e.shadow.is_some() && e.soft_edge == Some(5.0));
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(effects(&s).0.glow.map(|g| g.size), Some(8.0));
-    // Hostile numbers.
-    run(&mut s, "shape.effects", json!({"shadow": {"blur": 1e30, "distance": -5, "angle": 1e20, "transparency": 400}, "softEdge": -3}));
-    let (e, _) = effects(&s);
-    let sh = e.shadow.unwrap();
-    assert!(sh.blur == MAX_BLUR && sh.distance == 0.0 && (0.0..360.0).contains(&sh.angle) && sh.transparency == 100.0, "{sh:?}");
-    assert!(e.soft_edge.is_none());
-    run(&mut s, "shape.effects", json!({"shadow": {"distance": 1e9}}));
+    // WHIQ (item 67): hostile numbers are refused in words, naming each (they were moved into range without a word)
+    let before = effects(&s).0;
+    let e = s.run("shape.effects", &json!({"shadow": {"blur": 1e30, "distance": -5, "angle": 1e20, "transparency": 400}})).unwrap_err().to_string();
+    assert!(e.contains("`shadow.blur`") && e.contains("`shadow.distance`") && e.contains("`shadow.transparency`"), "{e}");
+    assert!(s.run("shape.effects", &json!({"softEdge": -3})).unwrap_err().to_string().contains("`softEdge` is from 0"));
+    assert!(s.run("shape.effects", &json!({"shadow": {"distance": 1e9}})).is_err());
+    assert_eq!(effects(&s).0, before, "refused: nothing changed");
+    run(&mut s, "shape.effects", json!({"shadow": {"blur": MAX_BLUR, "distance": MAX_DISTANCE}}));
     assert_eq!(effects(&s).0.shadow.map(|s| s.distance), Some(MAX_DISTANCE));
     assert!(s.run("shape.effects", &json!({"shadow": "perspective"})).is_err());
     // Off a shape it's disabled.
@@ -4963,10 +4983,10 @@ fn document_grid_sets_lines_and_characters_in_one_undo_step() {
     let g = crate::cmd::page::sect(&s).doc_grid.unwrap();
     assert!((g.line_pitch - 648.0 / 40.0).abs() < 1e-3, "{g:?}");
     assert_eq!(s.undo_labels().len(), undo + 1);
-    // Hostile values are clamped, not trusted.
-    let r = run(&mut s, "layout.documentGrid", json!({"linePitch": -5, "charSpace": 1e15}));
-    assert_eq!(r["linePitch"], 1.0);
-    assert!(r["charPitch"].as_f64().unwrap() <= 1584.0);
+    // WHIQ (item 67): hostile values are refused in words (they were clamped)
+    assert!(s.run("layout.documentGrid", &json!({"linePitch": -5})).unwrap_err().to_string().contains("`linePitch` is from"));
+    assert!(s.run("layout.documentGrid", &json!({"charSpace": 1e15})).unwrap_err().to_string().contains("`charSpace` is from"));
+    assert!(s.run("layout.documentGrid", &json!({"linesPerPage": 100000})).unwrap_err().to_string().contains("lines a page"));
     assert!(s.run("layout.documentGrid", &json!({"type": "diagonal"})).is_err());
     run(&mut s, "edit.undo", json!({}));
     run(&mut s, "edit.undo", json!({}));
@@ -5502,7 +5522,10 @@ fn note_options_per_section_and_convert_notes() {
     // Hostile or wrong values are refused or clamped.
     assert!(s.run("references.noteOptions", &json!({"kind": "endnote", "pos": "pageBottom"})).is_err());
     assert!(s.run("references.noteOptions", &json!({"kind": "endnote", "numRestart": "eachPage"})).is_err());
-    let got = run(&mut s, "references.noteOptions", json!({"kind": "endnote", "pos": "sectEnd", "numStart": -5}));
+    // WHIQ (item 67): a start outside Word's 1 to 16383 is refused in words (it was raised to 1)
+    assert!(s.run("references.noteOptions", &json!({"kind": "endnote", "pos": "sectEnd", "numStart": -5})).is_err());
+    assert!(s.run("references.noteOptions", &json!({"kind": "endnote", "numStart": 16_384})).is_err());
+    let got = run(&mut s, "references.noteOptions", json!({"kind": "endnote", "pos": "sectEnd", "numStart": 1}));
     assert_eq!((got["endnote"]["pos"].as_str(), got["endnote"]["numStart"].as_u64()), (Some("sectEnd"), Some(1)));
     // The whole document: the section's own start gives way.
     run(&mut s, "references.noteOptions", json!({"numStart": 2}));
@@ -5952,8 +5975,15 @@ fn smart_art_edits_undo_one_step_each() {
 fn smart_art_hostile_params_are_capped() {
     use wordcraft_doc::smart_art::{MAX_ITEMS, MAX_LEVEL, MAX_TEXT};
     let mut s = s();
+    // WHIQ (item 67): past the limits, refused in words naming them (the items were cut and their levels moved without a word)
     let many: Vec<serde_json::Value> = (0..MAX_ITEMS * 3).map(|i| json!({"text": "x".repeat(10_000), "level": i * 1000})).collect();
-    run(&mut s, "insert.smartArt", json!({"layout": "hierarchy", "items": many, "width": 1e30, "height": -5}));
+    let e = s.run("insert.smartArt", &json!({"layout": "hierarchy", "items": many})).unwrap_err().to_string();
+    assert!(e.contains("300 items"), "{e}");
+    let deep = vec![json!({"text": "a", "level": 0}), json!({"text": "b", "level": 3})];
+    assert!(s.run("insert.smartArt", &json!({"layout": "hierarchy", "items": deep})).unwrap_err().to_string().contains("level 3"));
+    assert!(s.run("insert.smartArt", &json!({"layout": "hierarchy", "items": [{"text": "a"}], "width": 1e30})).is_err());
+    let full: Vec<serde_json::Value> = (0..MAX_ITEMS).map(|i| json!({"text": "x".repeat(MAX_TEXT), "level": if i == 0 { 0 } else { 1 }})).collect();
+    run(&mut s, "insert.smartArt", json!({"layout": "hierarchy", "items": full}));
     let g = cmd::smart_art::selected_smart_art(&s).unwrap();
     assert_eq!(g.items.len(), MAX_ITEMS);
     assert!(g.items.iter().all(|i| i.text.chars().count() <= MAX_TEXT && i.level <= MAX_LEVEL));
@@ -6437,7 +6467,9 @@ fn spacing_commands_handle_automatic_spacing() {
     run(&mut s, "para.spacing", json!({"beforeAuto": true}));
     run(&mut s, "para.addSpaceBefore", json!({}));
     assert_eq!((rp(&s).space_before, rp(&s).before_auto), (0.0, false), "Ctrl+0 removes the automatic space");
-    assert!(s.run("para.spacing", &json!({"beforeAuto": "yes"})).is_ok(), "junk is ignored, never a panic");
+    // WHIQ (item 67, rule A): junk is refused in words, never a panic and never ignored
+    let e = s.run("para.spacing", &json!({"beforeAuto": "yes"})).unwrap_err().to_string();
+    assert!(e.contains("`beforeAuto` takes true or false"), "{e}");
 }
 
 /// #712, as in Word: Ctrl+F (`edit.find` with no text) opens the Navigation pane and asks the UI

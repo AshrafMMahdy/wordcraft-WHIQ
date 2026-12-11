@@ -2633,6 +2633,10 @@ preview	Title	Пример
 # WHIQ: agent commands (review by anchor, change report, Markdown import, themes)
 	Edit by Anchor	Правка по опорному тексту
 	Change Report	Отчёт об изменениях
+	Count Pages	Подсчёт страниц
+	Document Text to File	Текст документа в файл
+	Document as Markdown	Документ в формате Markdown
+	Preview Page	Страница предварительного просмотра
 	Accept or Reject Changes	Принять или отклонить изменения
 	Find Anchor	Найти опорный текст
 	Import Markdown	Импорт Markdown

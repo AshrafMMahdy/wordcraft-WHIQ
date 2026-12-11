@@ -106,12 +106,15 @@ fn mark_entry(s: &mut Session, v: &Value) -> CmdResult {
 
 /// The INDEX field for `references.index`'s parameters: `\h "A"` letter headings, `\c "n"`
 /// columns, `\e` with a tab for right-aligned page numbers, `\r` run-in subentries.
-pub fn index_instr(v: &Value) -> String {
+pub fn index_instr(v: &Value) -> Result<String, CmdError> {
     let mut s = String::from("INDEX");
     if p::bool(v, "headings").unwrap_or(true) {
         s.push_str(" \\h \"A\"");
     }
-    let cols = p::u64(v, "columns").unwrap_or(1).clamp(1, 4);
+    // WHIQ (item 67): Word's 1 to 4 (the INDEX field's \c), refused in words outside it (it was moved into range without a word)
+    // AGREED LIMIT (owner, 2026-11-28): 1 to 4 columns an index (Word's Index dialog, INDEX \c) — why: item 26 rule 6 — necessary
+    // (Word's own limit).
+    let cols = p::u64_in(v, "columns", 1, 4)?.unwrap_or(1);
     if cols > 1 {
         s.push_str(&format!(" \\c \"{cols}\""));
     }
@@ -121,7 +124,7 @@ pub fn index_instr(v: &Value) -> String {
     if p::str(v, "type") == Some("runIn") {
         s.push_str(" \\r");
     }
-    s
+    Ok(s)
 }
 
 /// The body block holding the INDEX field, and its instruction.
@@ -135,7 +138,7 @@ fn index_field(s: &Session) -> Option<(usize, String)> {
 }
 
 fn insert_index(s: &mut Session, v: &Value) -> CmdResult {
-    let instr = index_instr(v);
+    let instr = index_instr(v)?;
     match index_field(s) {
         Some((i, _)) => {
             // Settings for the index that is there: a new field code, then rebuild it.

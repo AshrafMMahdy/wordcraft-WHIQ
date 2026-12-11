@@ -2248,6 +2248,10 @@
 # WHIQ: agent commands (review by anchor, change report, Markdown import, themes)
 	Edit by Anchor	按锚点编辑
 	Change Report	修订报告
+	Count Pages	统计页数
+	Document Text to File	将文档文本保存到文件
+	Document as Markdown	Markdown 格式的文档
+	Preview Page	预览页面
 	Accept or Reject Changes	接受或拒绝修订
 	Find Anchor	查找锚点
 	Import Markdown	导入 Markdown

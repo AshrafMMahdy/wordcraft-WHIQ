@@ -107,7 +107,7 @@ pub fn custom_pen(v: &Value) -> Result<CustomPen, CmdError> {
         Some(c) => Rgb::parse(c).ok_or_else(|| CmdError::Params("`color` is RRGGBB".into()))?,
         None => kind.default_color(),
     };
-    let width = p::f32(v, "width").filter(|w| w.is_finite()).unwrap_or(kind.default_width()).clamp(MIN_WIDTH, MAX_WIDTH);
+    let width = p::f32_in(v, "width", MIN_WIDTH, MAX_WIDTH, " pt")?.unwrap_or(kind.default_width());
     Ok(CustomPen { kind, color, width })
 }
 
@@ -180,7 +180,8 @@ impl DrawState {
     }
 }
 
-/// Thinnest and thickest ink, points.
+/// Thinnest and thickest ink, points. WHIQ (item 67): a width outside is refused in words (it was moved into range without a word);
+/// the range is one of our own (Word's Draw tab offers five pen thicknesses, 0.25 to 3.5 mm), put to the owner.
 const MIN_WIDTH: f32 = 0.25;
 const MAX_WIDTH: f32 = 72.0;
 /// How far from a stroke (beyond its half width) the eraser still takes it, points.
@@ -189,8 +190,9 @@ const ERASE_SLOP: f32 = 3.0;
 const MAX_LASSO_POINTS: usize = 512;
 /// Points of a stroke tested against the lasso (spread along it).
 const LASSO_SAMPLES: usize = 64;
-/// Farthest the lasso moves its selection in one step, points.
-const MAX_MOVE: f32 = 10_000.0;
+/// Farthest the lasso moves its selection in one step, points: Word's 22 in (WHIQ item 67: it was 10,000 pt, and a longer move was
+/// cut there without a word).
+const MAX_MOVE: f32 = super::word_limits::MEASURE;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -272,12 +274,13 @@ fn state(s: &Session) -> CmdResult {
 /// Pick up a pen, optionally changing its colour and thickness.
 fn pen(s: &mut Session, v: &Value, tool: InkTool) -> CmdResult {
     let color = p::str(v, "color").map(|c| Rgb::parse(c).ok_or_else(|| CmdError::Params("`color` is RRGGBB".into()))).transpose()?;
+    let width = p::f32_in(v, "width", MIN_WIDTH, MAX_WIDTH, " pt")?;
     let set = s.view.draw.settings_mut(tool);
     if let Some(c) = color {
         set.color = c;
     }
-    if let Some(w) = p::f32(v, "width").filter(|w| w.is_finite()) {
-        set.width = w.clamp(MIN_WIDTH, MAX_WIDTH);
+    if let Some(w) = width {
+        set.width = w;
     }
     s.view.draw.mode = DrawMode::Pen(tool);
     state(s)
@@ -428,7 +431,7 @@ fn stroke(s: &mut Session, v: &Value) -> CmdResult {
         Some(c) => Rgb::parse(c).ok_or_else(|| CmdError::Params("`color` is RRGGBB".into()))?,
         None => set.color,
     };
-    let width = p::f32(v, "width").filter(|w| w.is_finite()).unwrap_or(set.width).clamp(MIN_WIDTH, MAX_WIDTH);
+    let width = p::f32_in(v, "width", MIN_WIDTH, MAX_WIDTH, " pt")?.unwrap_or(set.width);
     let pg = layout.pages.get(page).ok_or_else(|| CmdError::Params(format!("no page {page}")))?;
     let (pw, ph) = (pg.w.max(1.0), pg.h.clamp(1.0, 1e5));
     let pts = points_param(v, MAX_POINTS, pw, ph)?;
@@ -600,7 +603,7 @@ pub fn lasso_bounds(s: &Session, layout: &DocLayout) -> Option<(usize, Rect)> {
 /// Move the lasso-selected drawings by (`dx`, `dy`) points (one undo step).
 fn lasso_move(s: &mut Session, v: &Value) -> CmdResult {
     let sel = lasso_required(s)?;
-    let d = |k: &str| p::req_f32(v, k).map(|d| if d.is_finite() { d.clamp(-MAX_MOVE, MAX_MOVE) } else { 0.0 });
+    let d = |k: &str| p::req_f32_in(v, k, -MAX_MOVE, MAX_MOVE, " pt");
     let (dx, dy) = (d("dx")?, d("dy")?);
     let mut moved = 0;
     for pos in &sel.items {
@@ -839,7 +842,9 @@ mod tests {
         // Without a point it picks up the eraser; Select puts it down.
         s.run("draw.eraser", &json!({})).unwrap();
         assert_eq!(s.view.draw.mode, super::DrawMode::Eraser);
-        s.run("draw.pencil", &json!({"width": 1e9})).unwrap();
+        // WHIQ (item 67): a width outside the range is refused in words (it was clamped)
+        assert!(s.run("draw.pencil", &json!({"width": 1e9})).is_err());
+        s.run("draw.pencil", &json!({"width": super::MAX_WIDTH})).unwrap();
         assert_eq!((s.view.draw.mode, s.view.draw.pencil.width), (super::DrawMode::Pen(InkTool::Pencil), super::MAX_WIDTH));
         s.run("draw.select", &json!({})).unwrap();
         assert_eq!(s.view.draw.mode, super::DrawMode::Select);
@@ -1037,7 +1042,8 @@ mod tests {
     #[test]
     fn add_pen_validates_and_saved_galleries_drop_junk() {
         let mut s = session();
-        let r = s.run("draw.addPen", &json!({"kind": "highlighter", "color": "00B050", "width": 1e9})).unwrap();
+        assert!(s.run("draw.addPen", &json!({"kind": "highlighter", "color": "00B050", "width": 1e9})).is_err(), "WHIQ item 67: refused");
+        let r = s.run("draw.addPen", &json!({"kind": "highlighter", "color": "00B050", "width": super::MAX_WIDTH})).unwrap();
         assert_eq!(r["pen"], json!({"kind": "highlighter", "color": "00B050", "width": super::MAX_WIDTH}));
         assert_eq!(s.view.draw.mode, super::DrawMode::Pen(InkTool::Highlighter), "the new pen is picked up");
         for bad in [json!({"kind": "crayon"}), json!({"color": "blue"}), json!(5), json!(null)] {

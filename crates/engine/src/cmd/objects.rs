@@ -99,9 +99,12 @@ pub fn specs() -> Vec<CommandSpec> {
             .params(r#"{"text"?: string, "title"?: string, "decorative"?: bool} (the selected picture, shape, text box, group or chart)"#)
             .when(has_object),
         CommandSpec::new("picture.corrections", "Corrections", "Picture Format › Adjust", |s, v| {
-            let b = p::f32(v, "brightness").unwrap_or(0.0).clamp(-100.0, 100.0);
-            let c = p::f32(v, "contrast").unwrap_or(0.0).clamp(-100.0, 100.0);
-            let sharpen = p::f32(v, "sharpen").unwrap_or(0.0).clamp(-100.0, 100.0);
+            // WHIQ (item 67): Word's −100 to 100 %, refused in words outside it (it was moved into range without a word)
+            // AGREED LIMIT (owner, 2026-11-28): −100 to 100 % — a picture's brightness, contrast and sharpness (Word's Picture
+            // Corrections) — why: item 26 rule 6 — necessary (Word's own limit).
+            let b = p::f32_in(v, "brightness", -100.0, 100.0, " %")?.unwrap_or(0.0);
+            let c = p::f32_in(v, "contrast", -100.0, 100.0, " %")?.unwrap_or(0.0);
+            let sharpen = p::f32_in(v, "sharpen", -100.0, 100.0, " %")?.unwrap_or(0.0);
             // Absolute from the original (like transparency): re-setting all three to 0
             // restores the original pixels instead of stacking on the last pass.
             let (_, o) = selected(s).ok_or_else(|| CmdError::Disabled("no picture".into()))?;
@@ -179,7 +182,8 @@ pub fn specs() -> Vec<CommandSpec> {
         .params(r#"{"effect": "blur|sharpen|invert|posterize|pixelate"}"#)
         .when(has_picture),
         CommandSpec::new("picture.transparency", "Transparency", "Picture Format › Adjust", |s, v| {
-            let t = p::f32(v, "percent").unwrap_or(50.0).clamp(0.0, 100.0);
+            // WHIQ (item 67): 0 to 100 % (Word's), refused in words outside it (it was moved into range without a word)
+            let t = p::f32_in(v, "percent", 0.0, 100.0, " %")?.unwrap_or(50.0);
             // Absolute, not compounding: 0% is always the original pixels fully opaque.
             // The base is the pre-edit original (kept for Reset Picture), so dragging a
             // slider back and forth never fades what a previous pass already faded.
@@ -199,13 +203,18 @@ pub fn specs() -> Vec<CommandSpec> {
         .params(r#"{"percent": 0..100}"#)
         .when(has_picture),
         CommandSpec::new("picture.removeBackground", "Remove Background", "Picture Format › Adjust", |s, v| {
-            let tol = p::f32(v, "tolerance").unwrap_or(30.0).clamp(0.0, 255.0);
+            // WHIQ (item 67): refused in words outside 0 to 255 (it was moved into range without a word)
+            // AGREED LIMIT (owner, 2026-11-28): 0 to 255 — Remove Background's colour tolerance — why: item 26 rule 6 — necessary
+            // because it is a distance between 0–255 colour channels.
+            let tol = p::f32_in(v, "tolerance", 0.0, 255.0, "")?.unwrap_or(30.0);
             adjust(s, move |img| remove_background(img, tol))
         })
         .params(r#"{"tolerance"?: 0..255}"#)
         .when(has_picture),
         CommandSpec::new("picture.compress", "Compress Pictures", "Picture Format › Adjust", |s, v| {
-            let max = p::u64(v, "maxPixels").unwrap_or(1600).clamp(32, 20000) as u32;
+            // WHIQ (item 67): refused in words outside 32 to 20,000 px (it was moved into range without a word); the range is one of
+            // our own, put to the owner (Word's Compress Pictures picks a resolution in ppi)
+            let max = p::u64_in(v, "maxPixels", 32, 20_000)?.unwrap_or(1600) as u32;
             adjust(s, move |img| if img.width().max(img.height()) > max { img.resize(max, max, image::imageops::FilterType::Lanczos3) } else { img })
         })
         .params(r#"{"maxPixels"?: n}"#)
@@ -236,8 +245,10 @@ pub fn specs() -> Vec<CommandSpec> {
         .params(r#"{"style": "simpleFrame|thickFrame|rounded|softEdge|shadow"}"#)
         .when(has_picture),
         CommandSpec::new("picture.border", "Picture Border", "Picture Format › Picture Styles", |s, v| {
-            let c = p::str(v, "color").and_then(Rgb::parse).unwrap_or(Rgb::BLACK);
-            let w = p::u64(v, "width").unwrap_or(4).clamp(1, 200) as u32;
+            // WHIQ (item 67): a colour that is not RRGGBB, or a width outside 1 to 200 px, is refused in words (read as black, or
+            // moved into range, without a word); the pixel range is one of our own, put to the owner
+            let c = super::word_limits::color(v, "color")?.unwrap_or(Rgb::BLACK);
+            let w = p::u64_in(v, "width", 1, 200)?.unwrap_or(4) as u32;
             adjust(s, move |img| frame(img, w, [c.0, c.1, c.2, 255]))
         })
         .params(r#"{"color"?: "RRGGBB", "width"?: px}"#)
@@ -333,12 +344,20 @@ pub fn specs() -> Vec<CommandSpec> {
             .params(r#"{"x": pt, "y": pt, "page"?: n, "width"?: pt, "height"?: pt}  (Ctrl+drag: a copy of the selected object lands with its top-left there and is selected; the original and the clipboard stay as they were)"#)
             .when(has_movable),
         CommandSpec::new("arrange.nudge", "Nudge", "Layout › Arrange", |s, v| {
-            let d = |k| p::f32(v, k).unwrap_or(0.0).clamp(-MAX_OFFSET, MAX_OFFSET);
-            let (dx, dy) = (d("dx"), d("dy"));
+            // WHIQ (item 67): a move, and where it lands, within Word's ±22 in, or refused in words (it was cut there without a word)
+            let (dx, dy) = (p::f32_in(v, "dx", -MAX_OFFSET, MAX_OFFSET, " pt")?.unwrap_or(0.0), p::f32_in(v, "dy", -MAX_OFFSET, MAX_OFFSET, " pt")?.unwrap_or(0.0));
             unalign(s)?;
+            if let Some(f) = selected(s).and_then(|(_, mut o)| o.float_mut().cloned())
+                && ((f.x + dx).abs() > MAX_OFFSET || (f.y + dy).abs() > MAX_OFFSET)
+            {
+                return Err(CmdError::Params(format!(
+                    "this would put the object more than 1584 pt (22 in, Word's limit) from where it is positioned ({:.1}, {:.1} pt now)",
+                    f.x, f.y
+                )));
+            }
             with_float(s, |f| {
-                f.x = (f.x + dx).clamp(-MAX_OFFSET, MAX_OFFSET);
-                f.y = (f.y + dy).clamp(-MAX_OFFSET, MAX_OFFSET);
+                f.x += dx;
+                f.y += dy;
             })
         })
         .params(r#"{"dx"?: pt, "dy"?: pt}"#)
@@ -361,7 +380,8 @@ pub fn specs() -> Vec<CommandSpec> {
         .params(r#"{"index"?: n}"#)
         .pure(),
         CommandSpec::new("shape.fill", "Shape Fill", "Shape Format › Shape Styles", |s, v| {
-            let c = p::str(v, "color").and_then(Rgb::parse);
+            // WHIQ (item 67): a colour that is not RRGGBB is refused in words (it was read as no fill)
+            let c = super::word_limits::color(v, "color")?;
             with_obj(s, |o| {
                 if let InlineObject::Shape { fill, .. } = o {
                     *fill = c;
@@ -373,8 +393,9 @@ pub fn specs() -> Vec<CommandSpec> {
         .params(r#"{"color": "RRGGBB" | null}  (a selected drawing canvas: its background)"#)
         .when(has_shape_or_canvas),
         CommandSpec::new("shape.outline", "Shape Outline", "Shape Format › Shape Styles", |s, v| {
-            let c = p::str(v, "color").and_then(Rgb::parse);
-            let w = p::f32(v, "width").map(|w| w.clamp(0.0, 72.0));
+            // WHIQ (item 67): an RRGGBB colour and Word's 0 to 1584 pt line, refused in words otherwise (read as none, or cut at 72 pt)
+            let c = super::word_limits::color(v, "color")?;
+            let w = p::f32_in(v, "width", 0.0, super::word_limits::MEASURE, " pt")?;
             with_obj(s, |o| {
                 if let InlineObject::Shape { stroke, stroke_width, .. } = o {
                     *stroke = c;
@@ -600,7 +621,9 @@ fn shape_effects(s: &mut Session, v: &Value) -> CmdResult {
             sh.blur = p::f32(o, "blur").unwrap_or(sh.blur);
             sh.distance = p::f32(o, "distance").unwrap_or(sh.distance);
             sh.angle = p::f32(o, "angle").unwrap_or(sh.angle);
-            Some(Some(sh.sanitized()))
+            // WHIQ (item 67): inside Word's ranges, or refused in words naming each number that would move (it moved without a word)
+            super::word_limits::as_kept("shadow", &sh, &sh.sanitized())?;
+            Some(Some(sh))
         }
         Some(_) => return Err(CmdError::Params("`shadow`: a preset name, an object or null".into())),
     };
@@ -608,17 +631,20 @@ fn shape_effects(s: &mut Session, v: &Value) -> CmdResult {
         None => None,
         Some(Value::Null) => Some(None),
         Some(Value::String(id)) if id == "none" => Some(None),
-        Some(n @ Value::Number(_)) => Some(Some(Glow { size: n.as_f64().unwrap_or(0.0) as f32, ..Glow::default() }.sanitized())),
+        Some(n @ Value::Number(_)) => {
+            let g = Glow { size: n.as_f64().unwrap_or(0.0) as f32, ..Glow::default() };
+            super::word_limits::as_kept("glow", &g, &g.sanitized())?;
+            Some(Some(g))
+        }
         Some(o @ Value::Object(_)) => {
             let d = Glow::default();
-            Some(Some(
-                Glow {
-                    color: color(o).unwrap_or(d.color),
-                    size: p::f32(o, "size").unwrap_or(d.size),
-                    transparency: p::f32(o, "transparency").unwrap_or(d.transparency),
-                }
-                .sanitized(),
-            ))
+            let g = Glow {
+                color: color(o).unwrap_or(d.color),
+                size: p::f32(o, "size").unwrap_or(d.size),
+                transparency: p::f32(o, "transparency").unwrap_or(d.transparency),
+            };
+            super::word_limits::as_kept("glow", &g, &g.sanitized())?;
+            Some(Some(g))
         }
         Some(_) => return Err(CmdError::Params("`glow`: a size in points, an object or null".into())),
     };
@@ -628,6 +654,12 @@ fn shape_effects(s: &mut Session, v: &Value) -> CmdResult {
         Some(n @ Value::Number(_)) => Some(n.as_f64().map(|x| x as f32)),
         Some(_) => return Err(CmdError::Params("`softEdge`: a radius in points or null".into())),
     };
+    if let Some(Some(r)) = soft {
+        let m = wordcraft_doc::effects::MAX_SOFT_EDGE;
+        if !(0.0..=m).contains(&r) {
+            return Err(CmdError::Params(format!("`softEdge` is from 0 to {m} pt (Word's Soft Edges); it was sent as {r} pt, so nothing was done")));
+        }
+    }
     // The shapes in the selection and those added to it (Shift+click).
     let mut targets: Vec<Pos> =
         selected_all(s, MAX_EFFECT_SHAPES).into_iter().filter(|(_, o)| matches!(o, InlineObject::Shape { .. })).map(|(pos, _)| pos).collect();
@@ -665,26 +697,29 @@ fn shape_effects(s: &mut Session, v: &Value) -> CmdResult {
     Ok(json!({"shapes": targets.len(), "effects": serde_json::to_value(last).unwrap_or(Value::Null)}))
 }
 
-/// Smallest width/height an object can be resized to, points (a text box keeps room for a line).
+/// Smallest width/height an object can be resized to, points: Word's — a picture 0.75 pt, a shape or text box 0 (WHIQ item 67: they
+/// were 4 and 18 pt of our own, and a smaller size was raised to them without a word).
 pub fn min_size(o: &InlineObject) -> f32 {
-    if matches!(o, InlineObject::Shape { story: Some(_), .. }) { 18.0 } else { 4.0 }
+    if matches!(o, InlineObject::Image { .. }) { super::word_limits::PICTURE_MIN } else { 0.0 }
 }
 
-/// Largest object offset or move, points.
-const MAX_OFFSET: f32 = 4000.0;
+/// Largest object offset or move, points: Word's 22 in (WHIQ item 67: it was 4000 pt).
+const MAX_OFFSET: f32 = super::word_limits::MEASURE;
 
 /// Resize and/or move the selected object (dragging its frame or handles).
 fn bounds(s: &mut Session, v: &Value) -> CmdResult {
     let (pos, obj) = selected(s).ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
-    let to = match (p::f32(v, "x"), p::f32(v, "y")) {
+    // WHIQ (item 67): positions and sizes inside Word's ranges, or refused in words (they were moved into range without a word)
+    let (x, y) = (p::f32_in(v, "x", -MAX_OFFSET, MAX_OFFSET, " pt")?, p::f32_in(v, "y", -MAX_OFFSET, MAX_OFFSET, " pt")?);
+    let to = match (x, y) {
         (Some(x), Some(y)) => Some((x, y)),
         (None, None) => None,
         _ => return Err(CmdError::Params("`x` and `y` go together".into())),
     };
     let (w0, h0) = obj_size(&obj);
     let min = min_size(&obj);
-    let w = p::f32(v, "width").unwrap_or(w0).clamp(min, MAX_OFFSET);
-    let h = p::f32(v, "height").unwrap_or(h0).clamp(min, MAX_OFFSET);
+    let w = p::f32_in(v, "width", min, MAX_OFFSET, " pt")?.unwrap_or(w0);
+    let h = p::f32_in(v, "height", min, MAX_OFFSET, " pt")?.unwrap_or(h0);
     if (w, h) != (w0, h0) {
         with_obj(s, |o| o.set_size(w, h))?;
     }
@@ -731,9 +766,9 @@ fn move_object(s: &mut Session, pos: Pos, page: Option<u64>, x: f32, y: f32, (w,
     let cur = layout.object(&pos, s.page_hint).ok_or_else(|| CmdError::Failed("the object isn't laid out".into()))?;
     let page = page.map_or(cur.page, |n| usize::try_from(n).unwrap_or(usize::MAX));
     let pg = layout.pages.get(page).ok_or_else(|| CmdError::Params(format!("no page {page}")))?;
-    // Keep a corner of it on the page.
-    let x = x.max(12.0 - w).min(pg.w - 12.0);
-    let y = y.max(12.0 - h).min(pg.h.min(MAX_OFFSET) - 12.0);
+    // WHIQ (item 67): where it is asked, as Word places an object partly or wholly off the page (it was pulled back to keep a corner on
+    // the page without a word)
+    let _ = (pg, w, h);
     // The paragraph under the middle of its top edge: in the column it mostly lands in.
     let (anchor, on_page) = match anchor_paragraph(&s.doc, &layout, page, (x + w / 2.0, y), story) {
         Some(path) => (Pos { story, path, off: 0 }, false),
@@ -774,9 +809,15 @@ fn move_object(s: &mut Session, pos: Pos, page: Option<u64>, x: f32, y: f32, (w,
         let layout = s.layout();
         layout.object(&at, page).ok_or_else(|| CmdError::Failed("the object isn't laid out".into()))?.origin
     };
+    let (fx, fy) = (x - origin.x, y - origin.y);
+    if fx.abs() > MAX_OFFSET || fy.abs() > MAX_OFFSET {
+        return Err(CmdError::Params(format!(
+            "({x}, {y}) is more than 1584 pt (22 in, Word's limit) from the paragraph it would anchor to; place it nearer its page's text"
+        )));
+    }
     edit_float(s, &at, |f| {
-        f.x = (x - origin.x).clamp(-MAX_OFFSET, MAX_OFFSET);
-        f.y = (y - origin.y).clamp(-MAX_OFFSET, MAX_OFFSET);
+        f.x = fx;
+        f.y = fy;
     })?;
     Ok(at)
 }
@@ -959,9 +1000,22 @@ fn with_float(s: &mut Session, f: impl Fn(&mut Float)) -> CmdResult {
 /// trims (or restores) — for a flipped picture that's the source's right/bottom — so what stays
 /// visible keeps its place on the page: a crop handle drop is one command.
 fn crop(s: &mut Session, v: &Value) -> CmdResult {
-    let c = [p::f32(v, "left"), p::f32(v, "top"), p::f32(v, "right"), p::f32(v, "bottom")].map(|x| x.unwrap_or(0.0).clamp(0.0, 0.45));
-    let size = |k: &str| p::f32(v, k).map(|x| x.clamp(1.0, 4000.0));
-    let (nw, nh) = (size("width"), size("height"));
+    // WHIQ (item 67): as Word, a crop leaves part of the picture: each side from 0, both sides of a direction together under the whole
+    // (each was cut at 45 % without a word); a negative crop (Word's crop outward, adding a margin) is not drawn by WordCraft yet;
+    // a size inside Word's range — each refused in words otherwise
+    let mut c = [0.0f32; 4];
+    for (i, k) in ["left", "top", "right", "bottom"].into_iter().enumerate() {
+        c[i] = p::f32_in(v, k, 0.0, 1.0, "")?.unwrap_or(0.0);
+    }
+    if c[0] + c[2] >= 1.0 || c[1] + c[3] >= 1.0 {
+        return Err(CmdError::Params(format!(
+            "the crop leaves nothing of the picture (left + right {}, top + bottom {}: each pair is less than 1, the whole)",
+            c[0] + c[2],
+            c[1] + c[3]
+        )));
+    }
+    let (lo, hi) = (super::word_limits::PICTURE_MIN, super::word_limits::MEASURE);
+    let (nw, nh) = (p::f32_in(v, "width", lo, hi, " pt")?, p::f32_in(v, "height", lo, hi, " pt")?);
     with_obj(s, |o| {
         if let InlineObject::Image { crop, w, h, float, .. } = o {
             // The source's full size at the new display size (the visible part is 1-lo-hi of it).
@@ -1003,8 +1057,7 @@ fn size(s: &mut Session, v: &Value) -> CmdResult {
             h = h0 * nw / w0;
             w = nw;
             note = Some(format!(
-                "Aspect ratio locked (a picture's default): the width was applied and the height followed to {:.2} pt; the height you asked ({nh} pt) was not used. To set both sides freely pass lockAspect: false — a large change of shape squeezes or stretches the photo.",
-                h.clamp(1.0, 4000.0)
+                "Aspect ratio locked (a picture's default): the width was applied and the height followed to {h:.2} pt; the height you asked ({nh} pt) was not used. To set both sides freely pass lockAspect: false — a large change of shape squeezes or stretches the photo."
             ));
         }
         (Some(nw), Some(nh)) => {
@@ -1025,7 +1078,13 @@ fn size(s: &mut Session, v: &Value) -> CmdResult {
         }
         _ => {}
     }
-    let (w, h) = (w.clamp(1.0, 4000.0), h.clamp(1.0, 4000.0));
+    // WHIQ (item 67): inside Word's range, or refused in words naming the side (each was moved into 1–4000 pt without a word)
+    let lo = if picture { super::word_limits::PICTURE_MIN } else { 0.0 };
+    for (k, x) in [("width", w), ("height", h)] {
+        if !(lo..=MAX_OFFSET).contains(&x) {
+            return Err(CmdError::Params(format!("the {k} would be {x:.2} pt; Word sizes it from {lo} to 1584 pt (22 in), so nothing was done")));
+        }
+    }
     // Any drawing: a group's members scale with its frame (its child space is kept); a chart or
     // SmartArt graphic lays itself out again at the new size.
     let theme = s.doc.settings.theme_colors.clone();
@@ -1249,7 +1308,7 @@ fn object_ref(s: &Session, v: &Value) -> Result<Pos, CmdError> {
 /// one already selected is taken out again.
 fn add_object(s: &mut Session, v: &Value) -> CmdResult {
     let mut items: Vec<Value> = match v.get("objects").and_then(Value::as_array) {
-        Some(a) => a.iter().take(1000).cloned().collect(),
+        Some(a) => a.to_vec(),
         None => Vec::new(),
     };
     if let Some(p) = v.get("pos") {
@@ -1984,12 +2043,15 @@ mod tests {
         assert_eq!(image(&s), (150.0, 90.0, [0.25, 0.0, 0.0, 0.1]));
         s.run("edit.undo", &json!({})).unwrap();
         assert_eq!(image(&s), (200.0, 100.0, [0.0; 4]));
-        // Clamps: each side at most 0.45; hostile sizes are ignored or clamped, never applied raw.
-        s.run("picture.crop", &json!({"left": 9.0, "right": -3.0, "width": "x", "height": -5.0})).unwrap();
-        let (w, h, crop) = image(&s);
-        assert_eq!(crop, [0.45, 0.0, 0.0, 0.0]);
-        assert_eq!(w, 200.0);
-        assert!(h >= 1.0, "{h}");
+        // WHIQ (item 67, rule A): a size sent as text is refused in words
+        assert!(s.run("picture.crop", &json!({"width": "x"})).unwrap_err().to_string().contains("`width` takes a number"));
+        // WHIQ (item 67): hostile sides and sizes are refused in words, never clamped; a crop as Word's (more than 45 %) is taken
+        for bad in [json!({"left": 9.0}), json!({"right": -3.0}), json!({"height": -5.0}), json!({"left": 0.6, "right": 0.4})] {
+            assert!(s.run("picture.crop", &bad).is_err(), "{bad}");
+            assert_eq!(image(&s), (200.0, 100.0, [0.0; 4]), "{bad}: nothing changed");
+        }
+        s.run("picture.crop", &json!({"left": 0.6})).unwrap();
+        assert_eq!(image(&s).2, [0.6, 0.0, 0.0, 0.0]);
     }
 
     /// Cropping a floating picture's left or top with its new size keeps the visible part where

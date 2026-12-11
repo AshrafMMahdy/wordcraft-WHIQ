@@ -102,6 +102,8 @@ pub struct WrapTag {
 // AGREED LIMIT (owner, 2026-11-28): 32,767 rows a table (Word's own) — Insert Rows and Tab past it are refused in words — why:
 // item 26 rule 6, "Necessary limits - agreed" — necessary (Word's own limit).
 pub const MAX_ROWS: usize = 32_767;
+// AGREED LIMIT (owner, 2026-11-28): 63 columns a table (Word's own) — Insert Table, Insert Spreadsheet and Split Cells past it are
+// refused in words — why: item 26 rule 6, "Necessary limits - agreed" — necessary (Word's own limit).
 pub const MAX_COLS: usize = 63;
 
 impl Table {

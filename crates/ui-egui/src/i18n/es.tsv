@@ -2602,6 +2602,10 @@ preview	Title	Título
 # WHIQ: agent commands (review by anchor, change report, Markdown import, themes)
 	Edit by Anchor	Editar por anclaje
 	Change Report	Informe de cambios
+	Count Pages	Contar páginas
+	Document Text to File	Texto del documento a un archivo
+	Document as Markdown	Documento como Markdown
+	Preview Page	Página de vista previa
 	Accept or Reject Changes	Aceptar o rechazar cambios
 	Find Anchor	Buscar anclaje
 	Import Markdown	Importar Markdown

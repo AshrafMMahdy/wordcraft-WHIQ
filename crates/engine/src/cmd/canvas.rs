@@ -14,10 +14,8 @@ use super::objects::object_selection;
 use super::{delete_selection, sel_result};
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
-/// Largest canvas side and member offset, points (well past any page).
-const MAX_SIDE: f32 = 4000.0;
-/// Smallest canvas side, points.
-const MIN_SIDE: f32 = 9.0;
+/// Largest canvas side and member offset, points: Word's 22 in (WHIQ item 67: it was 4000 pt of our own).
+const MAX_SIDE: f32 = super::word_limits::MEASURE;
 /// Room Fit leaves around the members, points (none: Word's Fit hugs the drawing).
 const FIT_MARGIN: f32 = 0.0;
 
@@ -55,13 +53,11 @@ pub fn specs() -> Vec<CommandSpec> {
 
 /// `insert.canvas`: a new empty canvas in line with text at the caret, selected.
 fn insert(s: &mut Session, v: &Value) -> CmdResult {
-    let w = p::f32(v, "width").unwrap_or(432.0).clamp(MIN_SIDE, MAX_SIDE);
-    let h = p::f32(v, "height").unwrap_or(216.0).clamp(MIN_SIDE, MAX_SIDE);
-    let style = CanvasStyle {
-        fill: p::str(v, "fill").and_then(wordcraft_doc::props::Rgb::parse),
-        stroke: p::str(v, "outline").and_then(wordcraft_doc::props::Rgb::parse),
-        stroke_width: 0.75,
-    };
+    // WHIQ (item 67): sizes inside Word's 0 to 22 in and RRGGBB colours, refused in words otherwise (they were moved into 9–4000 pt,
+    // or read as none, without a word)
+    let w = p::f32_in(v, "width", 0.0, MAX_SIDE, " pt")?.unwrap_or(432.0);
+    let h = p::f32_in(v, "height", 0.0, MAX_SIDE, " pt")?.unwrap_or(216.0);
+    let style = CanvasStyle { fill: super::word_limits::color(v, "fill")?, stroke: super::word_limits::color(v, "outline")?, stroke_width: 0.75 };
     let props = s.typing_props();
     let at = delete_selection(s)?;
     let obj = InlineObject::Group { w, h, float: Float::default(), ch_w: w, ch_h: h, children: Vec::new(), canvas: Some(style) };
@@ -73,7 +69,9 @@ fn insert(s: &mut Session, v: &Value) -> CmdResult {
 /// With a Drawing Canvas selected, put `obj` inside it rather than at the caret: centred, each
 /// later one a little lower and to the right, shrunk (keeping its proportions) to fit. Returns
 /// the member's index, or `None` when no canvas is selected (insert as usual).
-pub fn add_member(s: &mut Session, obj: InlineObject) -> Result<Option<usize>, CmdError> {
+/// A picture or shape put in the selected canvas: its index there and the size it got (fitted inside the canvas, as Word fits a
+/// new member) — `None` when no canvas is selected.
+pub fn add_member(s: &mut Session, obj: InlineObject) -> Result<Option<(usize, f32, f32)>, CmdError> {
     let Some((pos, canvas)) = selected_canvas(s) else { return Ok(None) };
     let InlineObject::Group { w: cw, h: ch, children, .. } = canvas else { return Ok(None) };
     let (cw, ch, n) = (*cw, *ch, children.len());
@@ -89,7 +87,7 @@ pub fn add_member(s: &mut Session, obj: InlineObject) -> Result<Option<usize>, C
     let x = ((cw - ow) / 2.0 + step).clamp(0.0, (cw - ow).max(0.0));
     let y = ((ch - oh) / 2.0 + step).clamp(0.0, (ch - oh).max(0.0));
     edit_canvas(s, &pos, |_, _, children| children.push(GroupChild { x, y, obj: obj.clone() }))?;
-    Ok(Some(n))
+    Ok(Some((n, ow, oh)))
 }
 
 /// Change the canvas at `pos`: `f` gets its frame size and members (and may change them).
@@ -100,8 +98,24 @@ fn edit_canvas(s: &mut Session, pos: &Pos, f: impl FnOnce(&mut f32, &mut f32, &m
         return Err(CmdError::Disabled("select a drawing canvas first".into()));
     };
     f(w, h, children);
-    *w = clean(*w).clamp(MIN_SIDE, MAX_SIDE);
-    *h = clean(*h).clamp(MIN_SIDE, MAX_SIDE);
+    // WHIQ (item 67): the canvas and its members inside Word's 22 in, or the command is refused in words (and undone); they were
+    // cut there without a word
+    let fits = |x: f32, lo: f32| x.is_finite() && (lo..=MAX_SIDE).contains(&x);
+    if !fits(*w, 0.0) || !fits(*h, 0.0) {
+        return Err(CmdError::Params(format!(
+            "the canvas would be {:.1} × {:.1} pt; Word sizes it from 0 to 1584 pt (22 in) a side, so nothing was done",
+            *w, *h
+        )));
+    }
+    for (i, c) in children.iter().enumerate() {
+        let (mw, mh) = c.obj.frame().map(|(a, b, _)| (a, b)).unwrap_or((0.0, 0.0));
+        if !fits(c.x, -MAX_SIDE) || !fits(c.y, -MAX_SIDE) || !fits(mw, 0.0) || !fits(mh, 0.0) {
+            return Err(CmdError::Params(format!(
+                "member {i} would be at ({:.1}, {:.1}) pt, {mw:.1} × {mh:.1} pt; Word keeps a member within 1584 pt (22 in) of the canvas's corner and its sides from 0 to 1584 pt, so nothing was done",
+                c.x, c.y
+            )));
+        }
+    }
     (*ch_w, *ch_h) = (*w, *h);
     let o = o.clone();
     para.touch();
@@ -109,6 +123,7 @@ fn edit_canvas(s: &mut Session, pos: &Pos, f: impl FnOnce(&mut f32, &mut f32, &m
     Ok(o)
 }
 
+/// A NaN or infinite value (a file's) read as 0 for the members' bounds.
 fn clean(v: f32) -> f32 {
     if v.is_finite() { v } else { 0.0 }
 }
@@ -135,8 +150,8 @@ fn fit(s: &mut Session, _: &Value) -> CmdResult {
     let o = edit_canvas(s, &pos, |w, h, children| {
         let Some([x0, y0, x1, y1]) = bounds(children) else { return };
         for c in children.iter_mut() {
-            c.x = (c.x - x0 + FIT_MARGIN).clamp(-MAX_SIDE, MAX_SIDE);
-            c.y = (c.y - y0 + FIT_MARGIN).clamp(-MAX_SIDE, MAX_SIDE);
+            c.x = c.x - x0 + FIT_MARGIN;
+            c.y = c.y - y0 + FIT_MARGIN;
         }
         *w = x1 - x0 + 2.0 * FIT_MARGIN;
         *h = y1 - y0 + 2.0 * FIT_MARGIN;
@@ -146,7 +161,8 @@ fn fit(s: &mut Session, _: &Value) -> CmdResult {
 
 /// `canvas.expand`: more room to the right and below, at least enough for every member.
 fn expand(s: &mut Session, v: &Value) -> CmdResult {
-    let by = p::f32(v, "by").unwrap_or(36.0).clamp(0.0, MAX_SIDE);
+    // WHIQ (item 67): 0 to 22 in, refused in words outside it (it was moved into range without a word)
+    let by = p::f32_in(v, "by", 0.0, MAX_SIDE, " pt")?.unwrap_or(36.0);
     let pos = canvas_pos(s)?;
     let o = edit_canvas(s, &pos, |w, h, children| {
         let [_, _, x1, y1] = bounds(children).unwrap_or([0.0; 4]);
@@ -167,10 +183,10 @@ fn scale(s: &mut Session, v: &Value) -> CmdResult {
         *w *= k;
         *h *= k;
         for c in children.iter_mut() {
-            c.x = (c.x * k).clamp(-MAX_SIDE, MAX_SIDE);
-            c.y = (c.y * k).clamp(-MAX_SIDE, MAX_SIDE);
+            c.x *= k;
+            c.y *= k;
             if let Some((mw, mh, _)) = c.obj.frame() {
-                c.obj.set_size((mw * k).clamp(1.0, MAX_SIDE), (mh * k).clamp(1.0, MAX_SIDE));
+                c.obj.set_size(mw * k, mh * k);
             }
         }
     })?;
@@ -201,7 +217,12 @@ fn member(s: &mut Session, v: &Value) -> CmdResult {
     if i >= count {
         return Err(CmdError::Params(format!("no member {i} (the canvas has {count})")));
     }
-    let (x, y, nw, nh) = (p::f32(v, "x"), p::f32(v, "y"), p::f32(v, "width"), p::f32(v, "height"));
+    let (x, y, nw, nh) = (
+        p::f32_in(v, "x", -MAX_SIDE, MAX_SIDE, " pt")?,
+        p::f32_in(v, "y", -MAX_SIDE, MAX_SIDE, " pt")?,
+        p::f32_in(v, "width", 0.0, MAX_SIDE, " pt")?,
+        p::f32_in(v, "height", 0.0, MAX_SIDE, " pt")?,
+    );
     let delete = p::bool(v, "delete").unwrap_or(false);
     let o = edit_canvas(s, &pos, |_, _, children| {
         if delete {
@@ -212,13 +233,13 @@ fn member(s: &mut Session, v: &Value) -> CmdResult {
         }
         let Some(c) = children.get_mut(i) else { return };
         if let Some(x) = x {
-            c.x = x.clamp(-MAX_SIDE, MAX_SIDE);
+            c.x = x;
         }
         if let Some(y) = y {
-            c.y = y.clamp(-MAX_SIDE, MAX_SIDE);
+            c.y = y;
         }
         if let Some((w0, h0, _)) = c.obj.frame() {
-            c.obj.set_size(nw.unwrap_or(w0).clamp(1.0, MAX_SIDE), nh.unwrap_or(h0).clamp(1.0, MAX_SIDE));
+            c.obj.set_size(nw.unwrap_or(w0), nh.unwrap_or(h0));
         }
     })?;
     result(&o)

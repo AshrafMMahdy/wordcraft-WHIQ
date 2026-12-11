@@ -57,16 +57,18 @@ pub fn specs() -> Vec<CommandSpec> {
         })
         .key("Mod+Shift+T"),
         CommandSpec::new("para.indents", "Indents", "Layout › Paragraph", |s, v| {
-            let (l, r, f) = (p::f32(v, "left"), p::f32(v, "right"), p::f32(v, "firstLine"));
+            // WHIQ (item 67): Word's ±22 in, refused in words outside it (it was moved into range without a word)
+            let m = super::word_limits::MEASURE;
+            let (l, r, f) = (p::f32_in(v, "left", -m, m, " pt")?, p::f32_in(v, "right", -m, m, " pt")?, p::f32_in(v, "firstLine", -m, m, " pt")?);
             fmt(s, &|p| {
                 if let Some(x) = l {
-                    p.indent_left = Some(x.clamp(-1584.0, 1584.0));
+                    p.indent_left = Some(x);
                 }
                 if let Some(x) = r {
-                    p.indent_right = Some(x.clamp(-1584.0, 1584.0));
+                    p.indent_right = Some(x);
                 }
                 if let Some(x) = f {
-                    p.indent_first = Some(x.clamp(-1584.0, 1584.0));
+                    p.indent_first = Some(x);
                 }
                 p.cancel_char_indents(l.is_some(), r.is_some(), f.is_some());
             })
@@ -78,7 +80,9 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("para.double", "Double Spacing", "Home › Paragraph › Line Spacing", |s, _| ls(s, LineSpacing::Multiple(2.0))).key("Mod+2"),
         CommandSpec::new("para.oneAndHalf", "1.5 Line Spacing", "Home › Paragraph › Line Spacing", |s, _| ls(s, LineSpacing::Multiple(1.5))).key("Mod+5"),
         CommandSpec::new("para.spacing", "Paragraph Spacing", "Layout › Paragraph", |s, v| {
-            let (b, a) = (p::f32(v, "before"), p::f32(v, "after"));
+            // WHIQ (item 67): Word's 0 to 1584 pt, refused in words outside it
+            let m = super::word_limits::MEASURE;
+            let (b, a) = (p::f32_in(v, "before", 0.0, m, " pt")?, p::f32_in(v, "after", 0.0, m, " pt")?);
             let (b_auto, a_auto) = (p::bool(v, "beforeAuto"), p::bool(v, "afterAuto"));
             // A number replaces automatic spacing, as typing one in Word's Paragraph dialog does.
             let rp = cur(s);
@@ -86,10 +90,10 @@ pub fn specs() -> Vec<CommandSpec> {
             let a_auto = a_auto.or((a.is_some() && rp.after_auto).then_some(false));
             fmt(s, &|p| {
                 if let Some(x) = b {
-                    p.space_before = Some(x.clamp(0.0, 1584.0));
+                    p.space_before = Some(x);
                 }
                 if let Some(x) = a {
-                    p.space_after = Some(x.clamp(0.0, 1584.0));
+                    p.space_after = Some(x);
                 }
                 if let Some(on) = b_auto {
                     p.space_before_auto = Some(on);
@@ -362,8 +366,8 @@ fn set_props(s: &mut Session, v: &Value) -> CmdResult {
         Some("distribute") => Some(Align::Distribute),
         Some(x) => return Err(CmdError::Params(format!("unknown alignment `{x}`"))),
     };
-    let indent = |k: &str| p::f32(&page, k).map(|x| x.clamp(-1584.0, 1584.0));
-    let (left, right) = (indent("left"), indent("right"));
+    let m = super::word_limits::MEASURE;
+    let (left, right) = (p::f32_in(&page, "left", -m, m, " pt")?, p::f32_in(&page, "right", -m, m, " pt")?);
     let story = s.sel.focus.story;
     for path in super::selected_paths(s) {
         let Some(para) = s.doc.para(story, &path) else { continue };
@@ -434,12 +438,16 @@ fn ls(s: &mut Session, l: LineSpacing) -> CmdResult {
 }
 
 fn line_spacing(s: &mut Session, v: &Value) -> CmdResult {
-    let l = if let Some(x) = p::f32(v, "atLeast") {
-        LineSpacing::AtLeast(x.clamp(0.0, 1584.0))
-    } else if let Some(x) = p::f32(v, "exactly") {
-        LineSpacing::Exactly(x.clamp(0.7, 1584.0))
+    // WHIQ (item 67): Word's ranges, refused in words outside them (they were moved into range without a word)
+    // AGREED LIMIT (owner, 2026-11-28): Exactly 0.7 to 1584 pt, Multiple 0.06 to 132 lines (Word's Paragraph dialog) — why: item 26
+    // rule 6 — necessary (Word's own limit).
+    let m = super::word_limits::MEASURE;
+    let l = if let Some(x) = p::f32_in(v, "atLeast", 0.0, m, " pt")? {
+        LineSpacing::AtLeast(x)
+    } else if let Some(x) = p::f32_in(v, "exactly", 0.7, m, " pt")? {
+        LineSpacing::Exactly(x)
     } else {
-        LineSpacing::Multiple(p::req_f32(v, "value")?.clamp(0.06, 132.0))
+        LineSpacing::Multiple(p::req_f32_in(v, "value", 0.06, 132.0, " lines")?)
     };
     ls(s, l)
 }
@@ -618,8 +626,12 @@ fn tabs(s: &mut Session, v: &Value) -> CmdResult {
         }
     };
     let clear_all = p::bool(v, "clearAll").unwrap_or(false);
-    if let Some(d) = p::f32(v, "default") {
-        s.doc.settings.default_tab = d.clamp(1.0, 1584.0);
+    // WHIQ (item 67): Word's default tab stop is more than 0 and up to 22 in, refused in words outside it
+    if let Some(d) = p::f32_in(v, "default", 0.0, super::word_limits::MEASURE, " pt")? {
+        if d <= 0.0 {
+            return Err(CmdError::Params("`default` (the default tab stop) is more than 0 pt; it was sent as 0, so nothing was done".into()));
+        }
+        s.doc.settings.default_tab = d;
     }
     if replace.is_none() && set.is_empty() && clear.is_empty() && !clear_all {
         return sel_result(s);
@@ -658,18 +670,20 @@ fn tabs(s: &mut Session, v: &Value) -> CmdResult {
 /// A `sides` object: exactly the sides it names, each `{"style", "width", "color"}`.
 pub fn border_sides(v: &Value, space_tb: f32, space_lr: f32) -> Result<Borders, CmdError> {
     let obj = v.as_object().ok_or_else(|| CmdError::Params("`sides` is an object".into()))?;
-    let side = |k: &str, space: f32| -> Option<Border> {
-        let x = obj.get(k).filter(|x| x.is_object())?;
+    // WHIQ (item 67): a width outside Word's ¼ to 6 pt, or a colour that is not RRGGBB, is refused in words (moved into range,
+    // or read as no colour, without a word)
+    let side = |k: &str, space: f32| -> Result<Option<Border>, CmdError> {
+        let Some(x) = obj.get(k).filter(|x| x.is_object()) else { return Ok(None) };
         let style = p::str(x, "style").map(BorderStyle::from_ooxml).unwrap_or(BorderStyle::Single);
-        let width = p::f32(x, "width").unwrap_or(0.5).clamp(0.25, 6.0);
-        Some(Border { style, width, color: p::str(x, "color").and_then(Rgb::parse), space })
+        let width = super::word_limits::border_width(x, "width", 0.5)?;
+        Ok(Some(Border { style, width, color: super::word_limits::color(x, "color")?, space }))
     };
     Ok(Borders {
-        top: side("top", space_tb),
-        left: side("left", space_lr),
-        bottom: side("bottom", space_tb),
-        right: side("right", space_lr),
-        between: side("between", space_tb),
+        top: side("top", space_tb)?,
+        left: side("left", space_lr)?,
+        bottom: side("bottom", space_tb)?,
+        right: side("right", space_lr)?,
+        between: side("between", space_tb)?,
         inside_v: None,
     })
 }
@@ -842,8 +856,8 @@ fn borders(s: &mut Session, v: &Value) -> CmdResult {
         return fmt(s, &|p| p.borders = Some(b));
     }
     let kind = p::str(v, "kind").unwrap_or("bottom");
-    let width = p::f32(v, "width").unwrap_or(0.5).clamp(0.25, 6.0);
-    let color = p::str(v, "color").and_then(Rgb::parse);
+    let width = super::word_limits::border_width(v, "width", 0.5)?;
+    let color = super::word_limits::color(v, "color")?;
     let style = p::str(v, "style").map(BorderStyle::from_ooxml).unwrap_or(BorderStyle::Single);
     let b = Border { style, width, color, space: if kind == "left" || kind == "right" { 4.0 } else { 1.0 } };
     if kind == "horizontalLine" {

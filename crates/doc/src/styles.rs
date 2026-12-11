@@ -728,6 +728,31 @@ impl StyleSheet {
     pub fn get_mut(&mut self, id: &str) -> Option<&mut Style> {
         self.styles.iter_mut().find(|s| s.id == id)
     }
+    /// The id of the `kind` style named `name_or_id` (id, else display name, case-insensitive).
+    /// A built-in style the document does not hold yet ([`StyleSheet::builtin`]) is added on
+    /// first use, with the styles it is based on, as Word adds a built-in style to the file when
+    /// it is first applied.
+    pub fn use_style(&mut self, name_or_id: &str, kind: StyleKind) -> Option<String> {
+        let mine = |st: &StyleSheet| {
+            st.styles
+                .iter()
+                .find(|x| x.kind == kind && x.id == name_or_id)
+                .or_else(|| st.styles.iter().find(|x| x.kind == kind && x.name.eq_ignore_ascii_case(name_or_id)))
+                .map(|x| x.id.clone())
+        };
+        if let Some(id) = mine(self) {
+            return Some(id);
+        }
+        let builtin = StyleSheet::builtin();
+        let id = mine(&builtin)?;
+        for b in builtin.chain(&id) {
+            if self.get(&b.id).is_none() && self.find(&b.name).is_none() {
+                self.styles.push(b.clone());
+            }
+        }
+        // Its name is taken by a style of another kind (or its id by another style): not added.
+        mine(self)
+    }
     /// Find by display name (case-insensitive) or id.
     pub fn find(&self, name_or_id: &str) -> Option<&Style> {
         self.get(name_or_id).or_else(|| self.styles.iter().find(|s| s.name.eq_ignore_ascii_case(name_or_id)))

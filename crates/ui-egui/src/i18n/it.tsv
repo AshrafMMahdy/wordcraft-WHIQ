@@ -2644,6 +2644,10 @@ preview	Title	Esempio
 # WHIQ: agent commands (review by anchor, change report, Markdown import, themes)
 	Edit by Anchor	Modifica per ancoraggio
 	Change Report	Rapporto modifiche
+	Count Pages	Conta pagine
+	Document Text to File	Testo del documento in un file
+	Document as Markdown	Documento come Markdown
+	Preview Page	Pagina di anteprima
 	Accept or Reject Changes	Accetta o rifiuta modifiche
 	Find Anchor	Trova ancoraggio
 	Import Markdown	Importa Markdown

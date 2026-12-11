@@ -2632,6 +2632,10 @@ preview	Title	Örnek
 # WHIQ: agent commands (review by anchor, change report, Markdown import, themes)
 	Edit by Anchor	Bağlayıcıya göre düzenle
 	Change Report	Değişiklik raporu
+	Count Pages	Sayfaları say
+	Document Text to File	Belge metnini dosyaya aktar
+	Document as Markdown	Markdown olarak belge
+	Preview Page	Önizleme sayfası
 	Accept or Reject Changes	Değişiklikleri kabul et veya reddet
 	Find Anchor	Bağlayıcı bul
 	Import Markdown	Markdown içeri aktar

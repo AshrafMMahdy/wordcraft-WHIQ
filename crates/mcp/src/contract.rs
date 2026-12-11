@@ -147,7 +147,6 @@ pub fn closest<'a>(want: &str, candidates: impl IntoIterator<Item = &'a str>, n:
     scored.into_iter().filter(|(d, _)| *d <= limit).take(n).map(|(_, c)| c.to_string()).collect()
 }
 
-
 /// Phrases of `haystack` (runs of as many words as `needle` has) closest to `needle`, best
 /// first, for a `not_found` answer: (phrase, edit distance).
 pub fn closest_phrases(haystack: &str, needle: &str, n: usize) -> Vec<(String, usize)> {
@@ -561,7 +560,6 @@ pub fn trim(v: Value, from: usize, max: usize) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-
 
     /// Review of item 64: `overwrite` is an argument of the tools that write a file (in their schemas), refused on any other.
     #[test]

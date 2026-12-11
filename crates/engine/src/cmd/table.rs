@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use wordcraft_doc::collate::{SortKey, sort_key};
 use wordcraft_doc::locale_number::parse_number;
 use wordcraft_doc::props::{Align, Border, BorderStyle, Borders, HeightRule, Rgb, TextDirection, VAlign};
-use wordcraft_doc::{Block, Document, Paragraph, Path, Pos, RevisionKind, StoryRef, Table, para_block};
+use wordcraft_doc::{Block, Document, Paragraph, Path, Pos, RevisionKind, StoryRef, StyleKind, Table, para_block};
 
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
@@ -46,7 +46,8 @@ pub fn specs() -> Vec<CommandSpec> {
         })),
         t(CommandSpec::new("table.merge", "Merge Cells", "Table Layout › Merge", merge)),
         t(CommandSpec::new("table.split", "Split Cells", "Table Layout › Merge", |s, v| {
-            let n = p::u64(v, "columns").unwrap_or(2).clamp(1, 63) as usize;
+            // WHIQ (item 67): Word's 1 to 63, refused in words outside it (it was moved into range without a word)
+            let n = p::u64_in(v, "columns", 1, wordcraft_doc::table::MAX_COLS as u64)?.unwrap_or(2) as usize;
             let (tp, r, c) = cell(s)?;
             refuse_untracked(s, "Splitting cells", "split them", None)?;
             s.doc.table_mut(s.sel.focus.story, &tp)?.split_cell(r, c, n);
@@ -56,7 +57,8 @@ pub fn specs() -> Vec<CommandSpec> {
         t(CommandSpec::new("table.splitTable", "Split Table", "Table Layout › Merge", split_table)),
         t(CommandSpec::new("table.style", "Table Styles", "Table Design › Table Styles", |s, v| {
             let st = p::req_str(v, "style")?;
-            let id = super::table_style::table_style_id(s, st).ok_or_else(|| CmdError::Params(format!("no table style `{st}`")))?;
+            // A built-in table style the file does not hold yet is added on first use, as in Word
+            let id = s.doc.styles.use_style(st, StyleKind::Table).ok_or_else(|| CmdError::Params(format!("no table style `{st}`")))?;
             with_table(s, |t| t.props.style = Some(id.clone()))
         })
         .params(r#"{"style": string}"#)),
@@ -126,7 +128,8 @@ pub fn specs() -> Vec<CommandSpec> {
             })
         })),
         t(CommandSpec::new("table.columnWidth", "Table Column Width", "Table Layout › Cell Size", |s, v| {
-            let w = p::req_f32(v, "width")?.clamp(6.0, 1584.0);
+            // WHIQ (item 67): Word's 0 to 22 in, refused in words outside it (it was moved into 6–1584 pt without a word)
+            let w = p::req_f32_in(v, "width", 0.0, super::word_limits::MEASURE, " pt")?;
             let cells = selected_cells(s);
             with_table(s, |t| set_column_widths(t, &cells, w))
         })
@@ -134,7 +137,7 @@ pub fn specs() -> Vec<CommandSpec> {
             r#"{"width": pt} (every column the selection covers, the caret cell's without one; the table's preferred width is cleared so the columns get exactly this)"#,
         )),
         t(CommandSpec::new("table.rowHeight", "Table Row Height", "Table Layout › Cell Size", |s, v| {
-            let h = p::req_f32(v, "height")?.clamp(1.0, 1584.0);
+            let h = p::req_f32_in(v, "height", 0.0, super::word_limits::MEASURE, " pt")?;
             let rule = match p::str(v, "rule") {
                 None | Some("atLeast") => HeightRule::AtLeast,
                 Some("exact") => HeightRule::Exact,
@@ -345,21 +348,26 @@ fn properties(s: &mut Session, v: &Value) -> CmdResult {
         Some("bottom") => Some(VAlign::Bottom),
         Some(x) => return Err(CmdError::Params(format!("unknown vertical alignment `{x}`"))),
     };
-    // `null` clears a preferred size (automatic); a number sets it.
-    let size = |k: &str, lo: f32, hi: f32| -> Option<Option<f32>> {
-        match v.get(k)? {
-            Value::Null => Some(None),
-            x => x.as_f64().map(|f| f as f32).filter(|f| f.is_finite()).map(|f| Some(f.clamp(lo, hi))),
+    // `null` clears a preferred size (automatic); a number sets it. WHIQ (item 67): Word's ranges, refused in words outside them
+    // (each was moved into a range of our own without a word: widths from 6 pt, a percentage to 100, a row from 1 pt)
+    let m = super::word_limits::MEASURE;
+    let size = |k: &str, lo: f32, hi: f32| -> Result<Option<Option<f32>>, CmdError> {
+        match v.get(k) {
+            None => Ok(None),
+            Some(Value::Null) => Ok(Some(None)),
+            Some(_) => Ok(Some(Some(p::req_f32_in(v, k, lo, hi, " pt")?))),
         }
     };
-    let width = size("width", 6.0, 1584.0);
-    let width_pct = p::f32(v, "widthPct").map(|x| x.clamp(1.0, 100.0));
-    let indent = p::f32(v, "indent").map(|x| x.clamp(-1584.0, 1584.0));
-    let row_height = size("rowHeight", 1.0, 1584.0);
+    let width = size("width", 0.0, m)?;
+    let width_pct = p::f32_in(v, "widthPct", 0.0, super::word_limits::PERCENT_MAX, " %")?;
+    // AGREED LIMIT (owner, 2026-11-28): −1578 pt — the furthest left Word indents a table (Table Properties, [MS-DOC] −31560 twips)
+    // — why: item 26 rule 6 — necessary (Word's own limit).
+    let indent = p::f32_in(v, "indent", -1578.0, m, " pt")?;
+    let row_height = size("rowHeight", 0.0, m)?;
     let allow_break = p::bool(v, "allowBreak");
     let header = p::bool(v, "headerRow");
-    let column_width = p::f32(v, "columnWidth").map(|x| x.clamp(6.0, 1584.0));
-    let cell_width = size("cellWidth", 6.0, 1584.0);
+    let column_width = p::f32_in(v, "columnWidth", 0.0, m, " pt")?;
+    let cell_width = size("cellWidth", 0.0, m)?;
     let rtl = p::bool(v, "rtl");
     with_table(s, |t| {
         if let Some(a) = align {
@@ -701,7 +709,10 @@ fn track_delete_rows(s: &mut Session, story: StoryRef, tp: &Path, rows: &std::co
         let own_ins = |rr: usize| {
             t.rows.get(rr).and_then(|x| x.props.ins).and_then(|i| s.doc.revisions.get(i as usize)).is_some_and(|rev| rev.author == author)
         };
-        (rows.iter().copied().filter(|rr| own_ins(*rr)).collect(), rows.iter().copied().filter(|rr| t.rows.get(*rr).is_some_and(|x| x.props.del.is_some())).collect())
+        (
+            rows.iter().copied().filter(|rr| own_ins(*rr)).collect(),
+            rows.iter().copied().filter(|rr| t.rows.get(*rr).is_some_and(|x| x.props.del.is_some())).collect(),
+        )
     };
     if marked.len() == rows.len() {
         let msg = "The rows are already marked deleted; accept or reject that change first.";
@@ -774,8 +785,9 @@ fn split_table(s: &mut Session, _: &Value) -> CmdResult {
 
 fn borders(s: &mut Session, v: &Value) -> CmdResult {
     let kind = p::str(v, "kind").unwrap_or("all");
-    let w = p::f32(v, "width").unwrap_or(0.5).clamp(0.25, 6.0);
-    let color = p::str(v, "color").and_then(Rgb::parse);
+    // WHIQ (item 67): Word's ¼ to 6 pt and an RRGGBB colour, refused in words otherwise (moved into range, or read as none)
+    let w = super::word_limits::border_width(v, "width", 0.5)?;
+    let color = super::word_limits::color(v, "color")?;
     let b = Border { style: BorderStyle::Single, width: w, color, space: 0.0 };
     let none = Border { style: BorderStyle::None, width: 0.0, color: None, space: 0.0 };
     with_table(s, |t| {
@@ -1240,7 +1252,7 @@ fn quick_table(s: &mut Session, v: &Value) -> CmdResult {
     let cols = data.iter().map(Vec::len).max().unwrap_or(1);
     let width = super::page::sect(s).text_width();
     let mut t = Table::new(data.len(), cols, width);
-    t.props.style = Some(if kind == "calendar" { "GridTable1Light" } else { "GridTable4AccentBlue" }.into());
+    t.props.style = s.doc.styles.use_style(if kind == "calendar" { "GridTable1Light" } else { "GridTable4AccentBlue" }, StyleKind::Table);
     for (r, row) in data.iter().enumerate() {
         for (c, txt) in row.iter().enumerate() {
             if let Some(cl) = t.rows.get_mut(r).and_then(|x| x.cells.get_mut(c)) {

@@ -2243,6 +2243,10 @@
 # WHIQ: agent commands (review by anchor, change report, Markdown import, themes)
 	Edit by Anchor	Modifier par ancre
 	Change Report	Rapport des modifications
+	Count Pages	Compter les pages
+	Document Text to File	Texte du document dans un fichier
+	Document as Markdown	Document au format Markdown
+	Preview Page	Page d’aperçu
 	Accept or Reject Changes	Accepter ou refuser des modifications
 	Find Anchor	Rechercher une ancre
 	Import Markdown	Importer du Markdown

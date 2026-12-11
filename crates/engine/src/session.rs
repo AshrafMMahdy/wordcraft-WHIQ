@@ -1310,8 +1310,12 @@ impl Session {
         let sel_before = self.sel.clone();
         let run = spec.run;
         let mutates = spec.mutates;
+        crate::p::begin();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::cmd::column::dispatch(self, id, mutates, run, params)));
+        // WHIQ (item 67, rule A): a parameter sent as another type is refused in words, the command undone (it was read as absent)
+        let wrong_type = crate::p::end();
         let mut result = match result {
+            Ok(_) if wrong_type.is_some() => Err(wrong_type.unwrap_or_else(|| CmdError::Params(String::new()))),
             Ok(r) => r,
             Err(p) => {
                 let msg = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();

@@ -158,7 +158,8 @@ const TBLPR_KNOWN: &[&str] = &[
     "w:tblDescription",
     "w:tblPrChange",
 ];
-const TRPR_KNOWN: &[&str] = &["w:cantSplit", "w:gridAfter", "w:gridBefore", "w:trHeight", "w:tblHeader", "w:wAfter", "w:wBefore", "w:trPrChange", "w:ins", "w:del"];
+const TRPR_KNOWN: &[&str] =
+    &["w:cantSplit", "w:gridAfter", "w:gridBefore", "w:trHeight", "w:tblHeader", "w:wAfter", "w:wBefore", "w:trPrChange", "w:ins", "w:del"];
 const TCPR_KNOWN: &[&str] = &[
     "w:gridSpan",
     "w:hMerge",

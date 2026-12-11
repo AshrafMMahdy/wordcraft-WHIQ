@@ -179,8 +179,11 @@ pub fn leader(name: &str) -> TabLeader {
 /// The TOC field instruction for `references.toc`'s parameters (ECMA-376 §17.16.5.68): `\o`
 /// heading styles, `\h` hyperlinks, `\z` hide tab and page numbers in Web view, `\u` outline
 /// levels, `\f`/`\l` TC fields, `\n` without page numbers, `\p` separator, `\t` styles with levels.
-pub fn toc_instr(v: &Value) -> String {
-    let levels = p::u64(v, "levels").unwrap_or(3).clamp(1, 9);
+pub fn toc_instr(v: &Value) -> Result<String, CmdError> {
+    // WHIQ (item 67): Word's 1 to 9, refused in words outside it (it was moved into range without a word)
+    // AGREED LIMIT (owner, 2026-11-28): 1 to 9 — heading levels a table of contents shows (Word's nine levels) — why: item 26 rule 6
+    // — necessary (Word's own limit).
+    let levels = p::u64_in(v, "levels", 1, 9)?.unwrap_or(3);
     let on = |k: &str, d: bool| p::bool(v, k).unwrap_or(d);
     let mut s = String::from("TOC");
     if on("headingStyles", true) {
@@ -201,21 +204,34 @@ pub fn toc_instr(v: &Value) -> String {
     } else if !on("rightAlign", true) {
         s.push_str(" \\p \" \"");
     }
-    let clean = |n: &str| n.chars().filter(|c| !matches!(c, '"' | ',' | '\\')).take(64).collect::<String>().trim().to_string();
-    let pairs: Vec<String> = match v.get("styleLevels") {
-        Some(Value::Object(m)) => m
-            .iter()
-            .take(64)
-            .filter_map(|(name, l)| Some((clean(name), l.as_u64()?.clamp(1, 9))))
-            .filter(|(n, _)| !n.is_empty())
-            .map(|(n, l)| format!("{n},{l}"))
-            .collect(),
-        _ => Vec::new(),
-    };
+    // WHIQ (item 67): every style and level as sent, or refused in words — a name holding the field's own separators was stripped
+    // of them, both were cut at 64, and a level outside 1 to 9 was moved into range or dropped, without a word
+    let mut pairs: Vec<String> = Vec::new();
+    match v.get("styleLevels") {
+        Some(Value::Object(m)) => {
+            for (name, l) in m {
+                if name.chars().any(|c| matches!(c, '"' | ',' | '\\')) || name.trim().is_empty() {
+                    return Err(CmdError::Params(format!(
+                        "`styleLevels`: \"{name}\" cannot be named in a table of contents (a style's name there holds no \" , or \\, the field's own separators, and is not empty)"
+                    )));
+                }
+                let lv = l.as_u64().filter(|x| (1..=9).contains(x)).ok_or_else(|| {
+                    CmdError::Params(format!(
+                        "`styleLevels`: the level of \"{name}\" is a whole number from 1 to 9; it was sent as {l}, so nothing was done"
+                    ))
+                })?;
+                pairs.push(format!("{},{lv}", name.trim()));
+            }
+        }
+        None | Some(Value::Null) => {}
+        Some(x) => {
+            return Err(CmdError::Params(format!("`styleLevels` is an object {{\"style name\": level}}; it was sent as {x}, so nothing was done")));
+        }
+    }
     if !pairs.is_empty() {
         s.push_str(&format!(" \\t \"{}\"", pairs.join(",")));
     }
-    s
+    Ok(s)
 }
 
 /// A TOC entry: the paragraph it points at, its level (0-based), its text, and the leading page
@@ -444,7 +460,7 @@ fn insert_toc(s: &mut Session, v: &Value) -> CmdResult {
     let mut head = Paragraph::with_text(&title, CharProps::default()).styled("TOCHeading");
     head.insert_object(
         head.len(),
-        InlineObject::Field { instr: toc_instr(v), result: String::new(), locked: false, dirty: false, code: false, form: String::new() },
+        InlineObject::Field { instr: toc_instr(v)?, result: String::new(), locked: false, dirty: false, code: false, form: String::new() },
         &CharProps::default(),
     )?;
     let i = if s.doc.para_at(&at).is_some_and(|p| p.is_empty()) {
@@ -463,7 +479,9 @@ fn insert_toc(s: &mut Session, v: &Value) -> CmdResult {
     // A replacement (new settings) leaves the insertion point where it was, as Word does, moved with the text around it; one that
     // was in the old table goes on after the new one (it stayed at the table's start, in front of whatever followed).
     let now = toc_range(s);
-    let after = |s: &Session, end: usize| s.doc.para(StoryRef::Body, &Path::top(end + 1)).is_some().then(|| Pos { story: StoryRef::Body, path: Path::top(end + 1), off: 0 });
+    let after = |s: &Session, end: usize| {
+        s.doc.para(StoryRef::Body, &Path::top(end + 1)).is_some().then(|| Pos { story: StoryRef::Body, path: Path::top(end + 1), off: 0 })
+    };
     let caret = match (replaced, now) {
         (Some((old_start, old_end)), Some((ns, ne))) if before.story == StoryRef::Body => match before.path.0.first().map(|b| *b as usize) {
             Some(b) if b < old_start => Some(before.clone()),
@@ -628,7 +646,16 @@ fn entry_tabs(s: &Session, props: &wordcraft_doc::ParaProps, text: &str, right: 
 fn note(s: &mut Session, v: &Value, kind: NoteKind) -> CmdResult {
     let text = p::str(v, "text").unwrap_or("").to_string();
     // A custom mark: a few characters, as Word's dialog takes.
-    let custom: String = p::str(v, "mark").unwrap_or("").trim().chars().filter(|c| !c.is_control()).take(10).collect();
+    // WHIQ (item 67): Word's custom mark is up to 10 characters; longer, or holding a control character, is refused in words (it was
+    // cut and cleaned without a word)
+    // AGREED LIMIT (owner, 2026-11-28): 10 characters a custom footnote or endnote mark (Word's) — why: item 26 rule 6 — necessary
+    // (Word's own limit).
+    let custom = p::str(v, "mark").unwrap_or("").trim().to_string();
+    if custom.chars().count() > 10 || custom.chars().any(char::is_control) {
+        return Err(CmdError::Params(format!(
+            "`mark` is a custom mark of at most 10 characters, none of them a control character (Word's); it was sent as \"{custom}\", so nothing was done"
+        )));
+    }
     let (pk, style, refstyle) = match kind {
         NoteKind::Footnote => (PartKind::Footnote, "FootnoteText", "FootnoteReference"),
         NoteKind::Endnote => (PartKind::Endnote, "EndnoteText", "EndnoteReference"),
@@ -653,7 +680,7 @@ fn note(s: &mut Session, v: &Value, kind: NoteKind) -> CmdResult {
 /// `references.noteOptions`: footnote or endnote placement, number format, start and restart,
 /// for the whole document (each section then follows it) or the selection's sections.
 pub(super) fn note_options(s: &mut Session, v: &Value) -> CmdResult {
-    use wordcraft_doc::section::{MAX_NOTE_START, NotePos, NoteProps, NoteRestart, NumFormat};
+    use wordcraft_doc::section::{NotePos, NoteProps, NoteRestart, NumFormat};
     let fmt = |k: &str| -> Result<Option<NumFormat>, CmdError> {
         match p::str(v, k) {
             None => Ok(None),
@@ -690,7 +717,8 @@ pub(super) fn note_options(s: &mut Session, v: &Value) -> CmdResult {
     let change = NoteProps {
         pos,
         num_fmt: fmt("numFmt")?,
-        num_start: p::f32(v, "numStart").map(|n| n.round().clamp(1.0, MAX_NOTE_START as f32) as u32),
+        // WHIQ (item 67): Word's 1 to 16383, refused in words outside it (it was rounded and moved into 1–32767 without a word)
+        num_start: p::u64_in(v, "numStart", 1, super::word_limits::NOTE_START_MAX)?.map(|n| n as u32),
         num_restart,
     };
     let whole = match p::str(v, "scope") {
@@ -778,8 +806,16 @@ pub const CHAPTER_SEPARATORS: [&str; 5] = ["-", ".", ":", "\u{2014}", "\u{2013}"
 /// a chapter number (`STYLEREF n \s` and a separator) and a `SEQ label \* format \s n` number
 /// (ECMA-376 §17.16.5.56, §17.16.5.59).
 fn caption(s: &mut Session, v: &Value) -> CmdResult {
-    let label: String = p::str(v, "label").unwrap_or("Figure").chars().filter(|c| !matches!(c, '"' | '\\') && !c.is_control()).take(40).collect();
-    let label = if label.trim().is_empty() { "Figure".to_string() } else { label.trim().to_string() };
+    // WHIQ (item 67): a label as Word's New Label takes it — up to 40 characters, no " or \\ (the field's own) and no control character
+    // — or refused in words (it was cut and cleaned without a word, an empty one read as Figure)
+    // AGREED LIMIT (owner, 2026-11-28): 40 characters a caption label (Word's New Label) — why: item 26 rule 6 — necessary (Word's own
+    // limit).
+    let label = p::str(v, "label").unwrap_or("Figure").trim().to_string();
+    if label.is_empty() || label.chars().count() > 40 || label.chars().any(|c| matches!(c, '"' | '\\') || c.is_control()) {
+        return Err(CmdError::Params(format!(
+            "`label` is a caption label of 1 to 40 characters without \" or \\ (Word's New Label); it was sent as \"{label}\", so nothing was done"
+        )));
+    }
     // SEQ identifiers are one word: Word joins a multi-word label with underscores.
     let ident = label.split_whitespace().collect::<Vec<_>>().join("_");
     let text = p::str(v, "text").unwrap_or("").to_string();

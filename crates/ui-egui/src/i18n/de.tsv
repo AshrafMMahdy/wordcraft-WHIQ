@@ -2235,6 +2235,10 @@
 # WHIQ: agent commands (review by anchor, change report, Markdown import, themes)
 	Edit by Anchor	Bearbeiten nach Anker
 	Change Report	Änderungsbericht
+	Count Pages	Seiten zählen
+	Document Text to File	Dokumenttext in Datei
+	Document as Markdown	Dokument als Markdown
+	Preview Page	Vorschauseite
 	Accept or Reject Changes	Änderungen annehmen oder ablehnen
 	Find Anchor	Anker suchen
 	Import Markdown	Markdown importieren

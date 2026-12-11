@@ -2675,6 +2675,10 @@ template	Letter	Thư
 # WHIQ: agent commands (review by anchor, change report, Markdown import, themes)
 	Edit by Anchor	Chỉnh sửa theo neo
 	Change Report	Báo cáo thay đổi
+	Count Pages	Đếm số trang
+	Document Text to File	Văn bản tài liệu ra tệp
+	Document as Markdown	Tài liệu dạng Markdown
+	Preview Page	Trang xem trước
 	Accept or Reject Changes	Chấp nhận hoặc từ chối thay đổi
 	Find Anchor	Tìm neo
 	Import Markdown	Nhập Markdown

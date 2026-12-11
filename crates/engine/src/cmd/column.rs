@@ -13,7 +13,7 @@ use wordcraft_doc::edit::Fragment;
 use wordcraft_doc::props::CharProps;
 use wordcraft_doc::{Block, Paragraph, Pos};
 
-use super::{parse_pos, pos_json};
+use super::pos_json;
 use crate::{CmdError, CmdResult, ColumnBlock, CommandSpec, Selection, Session, p};
 
 /// Most lines a block covers (hostile params: a block over a huge document).
@@ -53,10 +53,8 @@ fn point(v: &Value, name: &str) -> Result<(usize, f32, f32), CmdError> {
 }
 
 fn select_column(s: &mut Session, v: &Value) -> CmdResult {
-    if let (Some(av), Some(fv)) = (v.get("anchor"), v.get("focus")) {
-        let a = parse_pos(av).ok_or_else(|| CmdError::Params("bad `anchor`".into()))?;
-        let b = parse_pos(fv).ok_or_else(|| CmdError::Params("bad `focus`".into()))?;
-        let (a, b) = (s.doc.clamp(&a), s.doc.clamp(&b));
+    if v.get("anchor").is_some() && v.get("focus").is_some() {
+        let (a, b) = (super::req_pos_param(s, v, "anchor")?, super::req_pos_param(s, v, "focus")?);
         if a.story != b.story {
             return Err(CmdError::Params("`anchor` and `focus` must be in the same story".into()));
         }
