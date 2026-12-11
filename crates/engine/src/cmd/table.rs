@@ -30,10 +30,13 @@ pub fn specs() -> Vec<CommandSpec> {
             if !s.doc.table(story, &tp).and_then(|t| t.rows.get(r)).is_some_and(|row| row.cells.len() > 1 && c < row.cells.len()) {
                 return fix_caret(s, &tp, r, 0);
             }
-            let spans = text_spans(s, story, &[cell_prefix(&tp, r, c)]);
-            if let Some(done) = guard_delete(s, &spans)? {
-                return Ok(done);
-            }
+            refuse_untracked(
+                s,
+                "Deleting cells",
+                "delete the cells",
+                Some("delete the cells' text instead (select it, then text.delete): that is tracked, and the cells stay"),
+            )?;
+            check_controls(s, &text_spans(s, story, &[cell_prefix(&tp, r, c)]))?;
             if let Some(row) = s.doc.table_mut(story, &tp)?.rows.get_mut(r)
                 && c < row.cells.len()
             {
@@ -45,6 +48,7 @@ pub fn specs() -> Vec<CommandSpec> {
         t(CommandSpec::new("table.split", "Split Cells", "Table Layout › Merge", |s, v| {
             let n = p::u64(v, "columns").unwrap_or(2).clamp(1, 63) as usize;
             let (tp, r, c) = cell(s)?;
+            refuse_untracked(s, "Splitting cells", "split them", None)?;
             s.doc.table_mut(s.sel.focus.story, &tp)?.split_cell(r, c, n);
             fix_caret(s, &tp, r, c)
         })
@@ -541,10 +545,7 @@ fn del_row(s: &mut Session, _: &Value) -> CmdResult {
     if s.doc.settings.track_changes {
         return track_delete_rows(s, story, &tp, &rows);
     }
-    let spans = text_spans(s, story, &prefixes);
-    if let Some(done) = guard_delete(s, &spans)? {
-        return Ok(done);
-    }
+    check_controls(s, &text_spans(s, story, &prefixes))?;
     let t = s.doc.table_mut(story, &tp)?;
     for rr in rows.iter().rev() {
         t.delete_row(*rr);
@@ -573,6 +574,13 @@ fn del_col(s: &mut Session, _: &Value) -> CmdResult {
     if cols.len() >= t.grid.len() {
         return del_table(s, &Value::Null);
     }
+    refuse_untracked(
+        s,
+        "Deleting a column",
+        "delete the column",
+        Some("delete the column's text instead (table.selectColumn, then text.delete): that is tracked, and the column stays"),
+    )?;
+    let Some(t) = s.doc.table(story, &tp) else { return Err(CmdError::Failed("no table".into())) };
     // The cells that go with those columns, and their text: those all of whose columns go
     // (a merged cell that also spans a kept column just narrows, keeping its text).
     let mut prefixes = Vec::new();
@@ -585,10 +593,7 @@ fn del_col(s: &mut Session, _: &Value) -> CmdResult {
             }
         }
     }
-    let spans = text_spans(s, story, &prefixes);
-    if let Some(done) = guard_delete(s, &spans)? {
-        return Ok(done);
-    }
+    check_controls(s, &text_spans(s, story, &prefixes))?;
     let t = s.doc.table_mut(story, &tp)?;
     for g in cols.iter().rev() {
         t.delete_col(*g);
@@ -609,10 +614,7 @@ fn del_table(s: &mut Session, _: &Value) -> CmdResult {
         let rows: std::collections::BTreeSet<usize> = (0..n).collect();
         return track_delete_rows(s, story, &tp, &rows);
     }
-    let spans = text_spans(s, story, std::slice::from_ref(&tp.0));
-    if let Some(done) = guard_delete(s, &spans)? {
-        return Ok(done);
-    }
+    check_controls(s, &text_spans(s, story, std::slice::from_ref(&tp.0)))?;
     s.doc.remove_block(story, &tp)?;
     s.sel = Selection::caret(s.doc.clamp(&Pos { story, path: tp, off: 0 }));
     sel_result(s)
@@ -639,36 +641,33 @@ fn text_spans(s: &Session, story: StoryRef, prefixes: &[Vec<u32>]) -> Vec<(Pos, 
         .collect()
 }
 
-/// Before a column deletion removes the text `spans`: refuse when that deletes a content control
-/// locked against deletion or edits content locked against editing (#1329). With Track Changes
-/// on, text not yet deleted is marked deleted instead and the structure stays (the model has no
-/// tracked column deletion; rows and tables are tracked as rows, [`track_delete_rows`]), returning the
-/// result. With no text at all (an empty table, or one whose deletion was accepted) there is
-/// nothing for Reject All to restore and the structure goes as without tracking; with only text
-/// already marked deleted, nothing changes (removing it would lose what Reject All restores).
-fn guard_delete(s: &mut Session, spans: &[(Pos, Pos)]) -> Result<Option<Value>, CmdError> {
+/// Before a deletion removes the text `spans` (Track Changes off: with it on, rows and tables are tracked as rows,
+/// [`track_delete_rows`], and columns and cells are refused, [`refuse_untracked`]): refuse when that deletes a content control
+/// locked against deletion or edits content locked against editing (#1329).
+fn check_controls(s: &mut Session, spans: &[(Pos, Pos)]) -> Result<(), CmdError> {
     for (a, b) in spans {
         super::controls::check_delete(s, a, b)?;
     }
+    Ok(())
+}
+
+/// WHIQ (item 66.4, owner 2026-12-11): Word does not track deleting columns or cells, merging or splitting cells — it warns
+/// "This action will not be marked as a change" and asks first. With Track Changes on the command is refused in words, so
+/// nothing untracked happens unasked: the answer says how to do it untracked (`step`, with tracking off for it) and, where there
+/// is one, the tracked way (`tracked`).
+pub(crate) fn refuse_untracked(s: &mut Session, action: &str, step: &str, tracked: Option<&str>) -> Result<(), CmdError> {
     if !s.doc.settings.track_changes {
-        return Ok(None);
+        return Ok(());
     }
-    if !spans.iter().any(|(a, b)| has_text(s, a, b, true)) {
-        if spans.iter().any(|(a, b)| has_text(s, a, b, false)) {
-            let msg = "The table's text is already marked deleted; accept or reject the change first.";
-            s.status = msg.to_string();
-            return Err(CmdError::Failed(msg.to_string()));
-        }
-        return Ok(None);
+    let mut msg = format!(
+        "{action} is not tracked in Word (\"This action will not be marked as a change\"), so with Track Changes on it was not done. \
+         To do it untracked: turn Track Changes off (review.trackChanges {{\"value\": false}}), {step}, and turn it on again."
+    );
+    if let Some(t) = tracked {
+        msg.push_str(&format!(" Or {t}."));
     }
-    let rid = super::new_revision(s, RevisionKind::Delete);
-    for (a, b) in spans.iter().rev() {
-        super::track_delete_as(s, a, b, rid)?;
-    }
-    if let Some((a, _)) = spans.first() {
-        s.sel = Selection::caret(s.doc.clamp(a));
-    }
-    sel_result(s).map(Some)
+    s.status = msg.clone();
+    Err(CmdError::Failed(msg))
 }
 
 /// WHIQ (item 66): Delete Rows with Track Changes on, as in Word — each row a tracked deletion (`w:trPr/w:del`) with its text
@@ -720,22 +719,13 @@ fn track_delete_rows(s: &mut Session, story: StoryRef, tp: &Path, rows: &std::co
     fix_caret(s, tp, first, 0)
 }
 
-/// Whether `a..b` holds text: any text, or (`live`) text that isn't a tracked deletion.
-fn has_text(s: &Session, a: &Pos, b: &Pos, live: bool) -> bool {
-    s.doc.paths_between(a, b).iter().any(|path| {
-        let Some(p) = s.doc.para(a.story, path) else { return false };
-        let from = if *path == a.path { a.off } else { 0 };
-        let to = if *path == b.path { b.off } else { p.len() };
-        p.run_ranges().any(|(r, c)| (!live || c.del.is_none()) && r.end > from && r.start < to && !r.is_empty())
-    })
-}
-
 fn merge(s: &mut Session, _: &Value) -> CmdResult {
     let (tp, _, _) = cell(s)?;
     let cells = selected_cells(s);
     if cells.len() < 2 {
         return Err(CmdError::Failed("select two or more cells to merge".into()));
     }
+    refuse_untracked(s, "Merging cells", "merge them", None)?;
     let story = s.sel.focus.story;
     let (r0, r1) = (cells.iter().map(|x| x.0).min().unwrap_or(0), cells.iter().map(|x| x.0).max().unwrap_or(0));
     let t = s.doc.table_mut(story, &tp)?;

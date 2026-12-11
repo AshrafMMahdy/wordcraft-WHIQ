@@ -304,3 +304,33 @@ fn rejecting_a_deleted_row_by_id_keeps_another_authors_insertion_in_it() {
     assert!(left.len() == 1 && left[0]["kind"] == "insert" && left[0]["author"] == "Other" && left[0]["text"] == "x", "{left:?}");
     assert!(s.doc.final_text(StoryRef::Body).contains("A2x"));
 }
+
+#[test]
+fn a_table_drawn_with_track_changes_on_is_an_inserted_row_and_the_eraser_does_not_merge_untracked() {
+    let mut s = Session::new(wordcraft_doc::Document::new());
+    run(&mut s, "text.insert", json!({"text": "Above"}));
+    run(&mut s, "review.trackChanges", json!({"value": true}));
+    let body = s.layout().pages[0].body;
+    run(&mut s, "table.draw", json!({"page": 0, "x0": body.x, "y0": body.y + 40.0, "x1": body.x + 200.0, "y1": body.y + 100.0}));
+    assert_eq!(rows(&s), ["+"], "the drawn table's row is inserted");
+    run(&mut s, "review.rejectAll", json!({}));
+    assert!(s.doc.body.iter().all(|b| b.as_table().is_none()), "rejected: the drawn table goes");
+    // The eraser merging two cells is refused with tracking on
+    let mut t = tracked();
+    let l = t.layout();
+    let rect = |r: usize, c: usize| {
+        l.pages[0]
+            .items
+            .iter()
+            .find_map(|it| match it {
+                wordcraft_layout::Placed::Cell { rect, row, cell, .. } if *row == r && *cell == c => Some(*rect),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let (a, b) = (rect(0, 0), rect(0, 1));
+    let before = t.doc.clone();
+    let e = t.run("table.eraser", &json!({"page": 0, "x": a.right() + (b.x - a.right()) / 2.0, "y": a.y + a.h / 2.0})).unwrap_err().to_string();
+    assert!(e.contains("Merging cells is not tracked in Word"), "{e}");
+    assert_eq!(t.doc, before);
+}

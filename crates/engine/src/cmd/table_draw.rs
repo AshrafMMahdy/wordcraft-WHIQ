@@ -110,8 +110,14 @@ fn draw(s: &mut Session, v: &Value) -> CmdResult {
     }
     match stroke(&l, page, x0, y0, x1, y1) {
         Some(Stroke::Rect(r)) => draw_table(s, v, &l, page, (x0, y0), r),
-        Some(Stroke::Vertical { x, y0, y1 }) => split_columns(s, &l, page, x, (y0, y1)),
-        Some(Stroke::Horizontal { y, x0, x1 }) => split_rows(s, &l, page, y, (x0, x1)),
+        Some(Stroke::Vertical { x, y0, y1 }) => {
+            super::table::refuse_untracked(s, "Splitting cells", "draw the line", None)?;
+            split_columns(s, &l, page, x, (y0, y1))
+        }
+        Some(Stroke::Horizontal { y, x0, x1 }) => {
+            super::table::refuse_untracked(s, "Splitting cells", "draw the line", None)?;
+            split_rows(s, &l, page, y, (x0, x1))
+        }
         None => Err(CmdError::Failed(
             "draw a rectangle (at least 12 pt each way) outside a table, or a straight horizontal or vertical line across table cells".into(),
         )),
@@ -139,6 +145,10 @@ fn draw_table(s: &mut Session, v: &Value, l: &DocLayout, page: usize, start: (f3
     if let Some(row) = t.rows.first_mut() {
         row.props.height = Some(r.h.clamp(4.0, 1584.0));
         row.props.height_rule = HeightRule::AtLeast;
+        // WHIQ (item 66): with Track Changes on, a drawn table's row is a tracked insertion, as Insert Table's are
+        if s.doc.settings.track_changes {
+            row.props.ins = Some(super::new_revision(s, wordcraft_doc::RevisionKind::Insert));
+        }
     }
     // Before the paragraph when the stroke starts at its beginning (or it's empty), else after it.
     let at = if pos.off == 0 || len == 0 { pos.path.clone() } else { s.doc.split_paragraph(&Pos { off: len, ..pos.clone() })?.path };
@@ -525,6 +535,7 @@ fn eraser(s: &mut Session, v: &Value) -> CmdResult {
     }
     let e = erase_target(&l, page, x, y).ok_or_else(|| CmdError::Failed("there's no border between two cells there".into()))?;
     let (story, tp) = (e.story, e.table.clone());
+    let tracking = s.doc.settings.track_changes;
     let t = s.doc.table_mut(story, &tp)?;
     let ((r, c), (r2, c2)) = (e.first, e.second);
     let cell = |t: &Table, r: usize, c: usize| t.rows.get(r).and_then(|row| row.cells.get(c)).map(|x| (x.props.vmerge, x.span()));
@@ -535,6 +546,9 @@ fn eraser(s: &mut Session, v: &Value) -> CmdResult {
     if e.across {
         // Both sides merged down the same rows (or plain single cells): they become one cell.
         if let Some(rows) = aligned_rows(t, &la, &lb) {
+            if tracking {
+                return super::table::refuse_untracked(s, "Merging cells", "erase the border", None).map(|_| Value::Null);
+            }
             let ci0 = t.cell_at_grid(rows.0, la.g0).unwrap_or(0);
             for row in rows.0..=rows.1 {
                 if let Some(ci) = t.cell_at_grid(row, la.g0) {
@@ -557,6 +571,9 @@ fn eraser(s: &mut Session, v: &Value) -> CmdResult {
     }
     if vb == VMerge::Continue {
         return Err(CmdError::Failed("those cells are already merged".into()));
+    }
+    if tracking {
+        return super::table::refuse_untracked(s, "Merging cells", "erase the border", None).map(|_| Value::Null);
     }
     let (top, _) = vgroup(t, r, c);
     if let Some(a) = t.rows.get_mut(r).and_then(|row| row.cells.get_mut(c))

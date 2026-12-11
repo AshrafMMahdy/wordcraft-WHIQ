@@ -98,12 +98,34 @@ fn tracked_table_delete_marks_the_text_deleted_and_reject_all_restores_it() {
 }
 
 #[test]
-fn tracked_row_column_and_cell_deletes_mark_their_text_deleted() {
-    for (id, gone, kept) in [
-        ("table.deleteRow", vec![(0, 0), (0, 1)], vec![(1, 0), (1, 1)]),
-        ("table.deleteColumn", vec![(0, 0), (1, 0)], vec![(0, 1), (1, 1)]),
-        ("table.deleteCells", vec![(0, 0)], vec![(0, 1), (1, 0), (1, 1)]),
+fn tracked_column_and_cell_deletes_merges_and_splits_are_refused_as_word_does_not_track_them() {
+    // WHIQ (item 66.4): Word warns "This action will not be marked as a change"; with Track Changes on they are refused in words
+    for (id, params, select_two) in [
+        ("table.deleteColumn", json!({}), false),
+        ("table.deleteCells", json!({}), false),
+        ("table.merge", json!({}), true),
+        ("table.split", json!({"columns": 2}), false),
     ] {
+        let mut s = table_session();
+        run(&mut s, "review.trackChanges", json!({"value": true}));
+        if select_two {
+            let at = |c| Pos { story: StoryRef::Body, path: wordcraft_doc::Path(vec![0, 0, c, 0]), off: 0 };
+            s.sel = Selection { anchor: at(0), focus: at(1) };
+        }
+        let before = s.doc.clone();
+        let e = s.run(id, &params).unwrap_err().to_string();
+        assert_eq!(s.doc, before, "{id} changed the document");
+        assert!(e.contains("not tracked in Word") && e.contains("review.trackChanges") && s.status == e, "{id}: {e} / {}", s.status);
+        // Tracking off for the step: done
+        run(&mut s, "review.trackChanges", json!({"value": false}));
+        run(&mut s, id, params);
+        assert_ne!(s.doc, before, "{id} untracked did nothing");
+    }
+}
+
+#[test]
+fn tracked_row_deletes_mark_their_text_deleted() {
+    for (id, gone, kept) in [("table.deleteRow", vec![(0, 0), (0, 1)], vec![(1, 0), (1, 1)])] {
         let mut s = table_session();
         run(&mut s, "review.trackChanges", json!({"value": true}));
         run(&mut s, id, json!({}));
@@ -295,13 +317,6 @@ fn merged_title_table(lock: Option<&str>) -> Session {
 
 #[test]
 fn delete_columns_leaves_a_merged_cell_that_keeps_a_column_alone() {
-    // Tracked: only A is marked deleted, not the merged title.
-    let mut s = merged_title_table(None);
-    run(&mut s, "review.trackChanges", json!({"value": true}));
-    run(&mut s, "table.deleteColumn", json!({}));
-    assert!(cells_deleted(&s, &[(1, 0)]));
-    assert!(!cells_deleted(&s, &[(0, 0)]), "the merged title was struck");
-    assert!(!cells_deleted(&s, &[(1, 1)]));
     // Untracked: a lockDelete control in the title doesn't stop the column going.
     let mut s = merged_title_table(Some("lockDelete"));
     run(&mut s, "table.deleteColumn", json!({}));
@@ -310,8 +325,8 @@ fn delete_columns_leaves_a_merged_cell_that_keeps_a_column_alone() {
 }
 
 #[test]
-fn tracked_row_and_column_deletes_over_tracked_changes_reject_back_to_the_original() {
-    for id in ["table.deleteRow", "table.deleteColumn"] {
+fn tracked_row_deletes_over_tracked_changes_reject_back_to_the_original() {
+    for id in ["table.deleteRow"] {
         let mut s = table_session();
         run(&mut s, "review.trackChanges", json!({"value": true}));
         caret_in(&mut s, 0, 0, 2);
@@ -386,7 +401,7 @@ fn tracked_change_case_handles_sharp_s_and_mixed_formatting() {
 
 #[test]
 fn tracked_delete_of_struck_table_text_keeps_it_for_reject_all() {
-    for id in ["table.deleteTable", "table.deleteRow", "table.deleteColumn", "table.deleteCells"] {
+    for id in ["table.deleteTable", "table.deleteRow"] {
         let mut s = table_session();
         run(&mut s, "review.trackChanges", json!({"value": true}));
         run(&mut s, id, json!({}));
