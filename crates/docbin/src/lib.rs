@@ -198,6 +198,7 @@ pub fn read_with_password(bytes: &[u8], password: Option<&str>) -> Result<Docume
     let budget = std::cell::Cell::new((word.len() as u64).saturating_mul(2).min(max_total_chars()));
     let revs = revisions::Revisions::new(
         fib.pair(fib::pair::STTBF_RMARK).filter(|(_, l)| *l > 0).map(|(f, l)| revisions::authors(&table, f, l)).unwrap_or_default(),
+        &budget,
     );
 
     let ctx = WalkCtx {
@@ -323,18 +324,20 @@ pub fn read_with_password(bytes: &[u8], password: Option<&str>) -> Result<Docume
     doc.media.extend(pics.media);
     doc.body = table::assemble(paras);
     doc.revisions = revs.into_list();
-    revisions::unify_rows(&mut doc.body, &mut doc.revisions);
+    revisions::unify_rows(&mut doc.body, &mut doc.revisions, &budget);
     for part in doc.parts.values_mut() {
-        revisions::unify_rows(&mut part.blocks, &mut doc.revisions);
+        revisions::unify_rows(&mut part.blocks, &mut doc.revisions, &budget);
     }
     doc.ensure_nonempty();
     // WHIQ: a text budget spent means the walk stopped short: refuse with the reason rather
     // than open part of the document in silence (legitimate files never reach it).
     if budget.get() == 0 {
+        // WHIQ (item 70): the exact figures (a small file read "0 million characters … a 0 MB stream"); the tracked changes'
+        // author names count as text too
         return Err(DocbinError::Limit(format!(
-            "the document's text runs past {} million characters read from a {} MB text stream: the file is damaged or repeats its text; open it in Word and save it as .docx",
-            max_total_chars().min((word.len() as u64).saturating_mul(2)) / 1_000_000,
-            word.len() >> 20
+            "the document's text, with the author names of its tracked changes, runs past {} characters, from a text stream of {} bytes: the file is damaged or repeats its text; open it in Word and save it as .docx",
+            max_total_chars().min((word.len() as u64).saturating_mul(2)),
+            word.len()
         )));
     }
     Ok(doc)
@@ -374,7 +377,7 @@ struct WalkCtx<'a> {
     /// them could otherwise materialise the same text thousands of times; this bounds the total.
     budget: &'a std::cell::Cell<u64>,
     /// WHIQ (item 70): the tracked changes found while walking, with their authors.
-    revs: &'a revisions::Revisions,
+    revs: &'a revisions::Revisions<'a>,
 }
 
 /// State while assembling one paragraph from per-CP formatting.
@@ -455,10 +458,12 @@ fn walk(ctx: &WalkCtx, cp_start: u32, cp_end: u32, pics: &mut media::Pictures) -
             break;
         }
         ctx.budget.set(ctx.budget.get() - 1);
-        // WHIQ (item 70): this character's tracked insertion / deletion (each walked character, so a revision runs on only over
-        // neighbours)
-        let (ins, del) = rev_marks(ctx, cp);
-        let marked = CharProps { ins, del, ..CharProps::default() };
+        // WHIQ (item 70): this character's tracked insertion / deletion, asked for only by a character that reaches the document
+        // (one dropped — a comment reference, a field's code — would end the revision running over its neighbours)
+        let marked = || {
+            let (ins, del) = rev_marks(ctx, cp);
+            CharProps { ins, del, ..CharProps::default() }
+        };
         // A section mark (0x0C) at a section's end is that section's last paragraph mark.
         let section_mark = c == '\u{C}' && ctx.sect_ends.binary_search(&cp.saturating_add(1)).is_ok();
         match c {
@@ -495,7 +500,7 @@ fn walk(ctx: &WalkCtx, cp_start: u32, cp_end: u32, pics: &mut media::Pictures) -
                 }
                 let fc = ctx.pieces.fc_of_cp(cp).unwrap_or(0);
                 pb.mark = char_props(ctx.chpx_bins.chpx(ctx.word, fc), ctx.fonts, &CharProps::default());
-                (pb.mark.ins, pb.mark.del) = (ins, del);
+                (pb.mark.ins, pb.mark.del) = rev_marks(ctx, cp);
                 let done = std::mem::take(&mut pb);
                 out.push(ParaOut {
                     para: Paragraph {
@@ -516,7 +521,7 @@ fn walk(ctx: &WalkCtx, cp_start: u32, cp_end: u32, pics: &mut media::Pictures) -
                     Some(f) => {
                         f.depth = f.depth.saturating_add(1);
                     }
-                    None => field = Some(FieldBuild { depth: 1, instr: String::new(), sep: None, marked: marked.clone() }),
+                    None => field = Some(FieldBuild { depth: 1, instr: String::new(), sep: None, link: false, begin: raw_marks(ctx, cp) }),
                 }
                 cp = cp.saturating_add(1);
                 continue;
@@ -527,6 +532,7 @@ fn walk(ctx: &WalkCtx, cp_start: u32, cp_end: u32, pics: &mut media::Pictures) -
                     && f.sep.is_none()
                 {
                     f.sep = Some(Vec::new());
+                    f.link = hyperlink_target(f.instr.trim()).is_some();
                 }
                 cp = cp.saturating_add(1);
                 continue;
@@ -537,7 +543,7 @@ fn walk(ctx: &WalkCtx, cp_start: u32, cp_end: u32, pics: &mut media::Pictures) -
                         f.depth -= 1;
                         field = Some(f);
                     } else {
-                        finish_field(&mut pb, f);
+                        finish_field(&mut pb, f, ctx);
                     }
                 }
                 cp = cp.saturating_add(1);
@@ -549,7 +555,7 @@ fn walk(ctx: &WalkCtx, cp_start: u32, cp_end: u32, pics: &mut media::Pictures) -
                 let fc_pic = pic_location(ctx.chpx_bins.chpx(ctx.word, fc));
                 match fc_pic.and_then(|at| pics.get(ctx.data, at)) {
                     Some(p) => {
-                        pb.push('\u{FFFC}', marked.clone());
+                        pb.push('\u{FFFC}', marked());
                         pb.objects.push(InlineObject::Image {
                             media: p.key,
                             w: p.w,
@@ -566,8 +572,9 @@ fn walk(ctx: &WalkCtx, cp_start: u32, cp_end: u32, pics: &mut media::Pictures) -
             '\u{8}' => {
                 // Drawn object anchor: the floating shape or picture anchored at this CP.
                 let at = ctx.drawn.partition_point(|(c, _)| *c < cp);
+                let mut m = None;
                 for (_, obj) in ctx.drawn.get(at..).unwrap_or_default().iter().take_while(|(c, _)| *c == cp) {
-                    pb.push('\u{FFFC}', marked.clone());
+                    pb.push('\u{FFFC}', m.get_or_insert_with(marked).clone());
                     pb.objects.push(obj.clone());
                 }
             }
@@ -575,20 +582,20 @@ fn walk(ctx: &WalkCtx, cp_start: u32, cp_end: u32, pics: &mut media::Pictures) -
                 // Footnote or endnote reference; custom symbols share the same character.
                 let at = ctx.notes.partition_point(|(c, _, _)| *c < cp);
                 if let Some((_, kind, id)) = ctx.notes.get(at).filter(|(c, _, _)| *c == cp) {
-                    pb.push('\u{FFFC}', marked.clone());
+                    pb.push('\u{FFFC}', marked());
                     pb.objects.push(InlineObject::NoteRef { kind: *kind, id: *id, custom: String::new() });
                 }
             }
-            '\t' => push_formatted(&mut pb, cp, '\t', ctx, field.as_mut(), (ins, del)),
-            '\u{B}' => push_formatted(&mut pb, cp, '\n', ctx, field.as_mut(), (ins, del)),
-            '\u{C}' => push_formatted(&mut pb, cp, '\u{C}', ctx, field.as_mut(), (ins, del)),
-            '\u{E}' => push_formatted(&mut pb, cp, '\u{E}', ctx, field.as_mut(), (ins, del)),
-            '\u{1E}' => push_formatted(&mut pb, cp, '\u{2011}', ctx, field.as_mut(), (ins, del)),
-            '\u{1F}' => push_formatted(&mut pb, cp, '\u{AD}', ctx, field.as_mut(), (ins, del)),
+            '\t' => push_formatted(&mut pb, cp, '\t', ctx, field.as_mut()),
+            '\u{B}' => push_formatted(&mut pb, cp, '\n', ctx, field.as_mut()),
+            '\u{C}' => push_formatted(&mut pb, cp, '\u{C}', ctx, field.as_mut()),
+            '\u{E}' => push_formatted(&mut pb, cp, '\u{E}', ctx, field.as_mut()),
+            '\u{1E}' => push_formatted(&mut pb, cp, '\u{2011}', ctx, field.as_mut()),
+            '\u{1F}' => push_formatted(&mut pb, cp, '\u{AD}', ctx, field.as_mut()),
             // Object anchors, comment references and other special characters are dropped
             // (or handled by later passes).
             c if (c as u32) < 0x20 => {}
-            c => push_formatted(&mut pb, cp, c, ctx, field.as_mut(), (ins, del)),
+            c => push_formatted(&mut pb, cp, c, ctx, field.as_mut()),
         }
         cp = cp.saturating_add(units);
     }
@@ -609,13 +616,17 @@ struct FieldBuild {
     depth: u32,
     instr: String,
     sep: Option<Vec<(char, CharProps)>>,
-    /// The field begin character's tracked insertion / deletion, for the field's object (WHIQ item 70).
-    marked: CharProps,
+    /// A hyperlink (known at the separator): its result is text of the document; any other field is one object (WHIQ item 70).
+    link: bool,
+    /// The field begin character's tracked insertion / deletion marks, for a field's object: taken as a revision only when the
+    /// object reaches the document, at the field's end (WHIQ item 70: a hyperlink's begin character, which never does, ended the
+    /// revision running over the text around it).
+    begin: revisions::Marks,
 }
 
 /// Emit a finished field: HYPERLINK keeps its result text as a linked run; every other
 /// field becomes one inline object with its cached result.
-fn finish_field(pb: &mut ParaBuild, f: FieldBuild) {
+fn finish_field(pb: &mut ParaBuild, f: FieldBuild, ctx: &WalkCtx) {
     let instr = f.instr.trim().to_string();
     let result = f.sep.unwrap_or_default();
     let result_text: String = result.iter().map(|(c, _)| *c).collect();
@@ -626,7 +637,8 @@ fn finish_field(pb: &mut ParaBuild, f: FieldBuild) {
         }
         return;
     }
-    pb.push('\u{FFFC}', f.marked.clone());
+    let (ins, del) = ctx.revs.of(&f.begin);
+    pb.push('\u{FFFC}', CharProps { ins, del, ..CharProps::default() });
     pb.objects.push(InlineObject::Field { instr, result: result_text, locked: false, dirty: false, code: false, form: String::new() });
 }
 
@@ -688,7 +700,18 @@ fn num_of(ilfo: i32) -> Option<u32> {
 /// plus the piece's Prm, over the paragraph style's base character props. Inside a field,
 /// the character is recorded into the instruction or the cached result instead of (or as
 /// well as) the visible text.
-fn push_formatted(pb: &mut ParaBuild, cp: u32, c: char, ctx: &WalkCtx, field: Option<&mut FieldBuild>, (ins, del): (Option<u32>, Option<u32>)) {
+fn push_formatted(pb: &mut ParaBuild, cp: u32, c: char, ctx: &WalkCtx, field: Option<&mut FieldBuild>) {
+    // A field's code, and the result of a field that is one object, are not text of the document: they neither take nor end a
+    // revision (WHIQ item 70)
+    let shown = field.as_ref().is_none_or(|f| f.sep.is_some() && f.link);
+    if let Some(f) = field.as_ref()
+        && f.sep.is_none()
+    {
+        if let Some(f) = field {
+            f.instr.push(c);
+        }
+        return;
+    }
     let fc = ctx.pieces.fc_of_cp(cp).unwrap_or(0);
     let grpprl = ctx.chpx_bins.chpx(ctx.word, fc);
     let default;
@@ -701,7 +724,9 @@ fn push_formatted(pb: &mut ParaBuild, cp: u32, c: char, ctx: &WalkCtx, field: Op
     };
     let mut props = char_props(grpprl, ctx.fonts, base);
     apply_prm(&mut props, ctx.pieces.piece_prm(cp), ctx.fonts, base);
-    (props.ins, props.del) = (ins, del);
+    if shown {
+        (props.ins, props.del) = rev_marks(ctx, cp);
+    }
     match field {
         Some(f) => match f.sep.as_mut() {
             // Inside a field, characters are recorded for the field object instead of shown;
@@ -713,8 +738,14 @@ fn push_formatted(pb: &mut ParaBuild, cp: u32, c: char, ctx: &WalkCtx, field: Op
     }
 }
 
-/// WHIQ (item 70): the tracked insertion / deletion of the character at `cp` (its CHPX, then its piece's Prm), as revision ids.
+/// WHIQ (item 70): the tracked insertion / deletion of the character at `cp`, as revision ids (asked for in the order the
+/// characters reach the document: a revision runs on over neighbours).
 fn rev_marks(ctx: &WalkCtx, cp: u32) -> (Option<u32>, Option<u32>) {
+    ctx.revs.of(&raw_marks(ctx, cp))
+}
+
+/// WHIQ (item 70): the revision marks of the character at `cp`: its CHPX, then its piece's Prm.
+fn raw_marks(ctx: &WalkCtx, cp: u32) -> revisions::Marks {
     let fc = ctx.pieces.fc_of_cp(cp).unwrap_or(0);
     let mut m = revisions::Marks::default();
     m.apply(ctx.chpx_bins.chpx(ctx.word, fc));
@@ -728,7 +759,7 @@ fn rev_marks(ctx: &WalkCtx, cp: u32) -> (Option<u32>, Option<u32>) {
         }
         PrmRef::Grpprl(Some(g)) => m.apply(g),
     }
-    ctx.revs.of(&m)
+    m
 }
 
 /// Apply a piece's Prm (Prm0 short sprm or Prm1 grpprl) to character properties.

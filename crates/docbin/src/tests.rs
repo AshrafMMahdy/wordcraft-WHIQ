@@ -1281,9 +1281,10 @@ fn sttbf_bkmk(names: &[&str]) -> Vec<u8> {
     v.extend_from_slice(&(names.len() as u16).to_le_bytes());
     v.extend_from_slice(&0u16.to_le_bytes()); // cbExtra
     for n in names {
-        v.extend_from_slice(&(n.chars().count() as u16).to_le_bytes());
-        for c in n.chars() {
-            v.extend_from_slice(&(c as u16).to_le_bytes());
+        let units: Vec<u16> = n.encode_utf16().collect();
+        v.extend_from_slice(&(units.len() as u16).to_le_bytes());
+        for u in units {
+            v.extend_from_slice(&u.to_le_bytes());
         }
     }
     v
@@ -1360,7 +1361,7 @@ fn bookmarks_become_objects() {
     let ccp = text.chars().count() as u32;
     let spec = StructSpec {
         text,
-        extra_pairs: vec![(21, sttbf_bkmk(&["bm1"])), (22, plc(&[0, ccp], &[0, 0, 0, 0])), (23, plc(&[5, ccp], &[0, 0]))],
+        extra_pairs: vec![(21, sttbf_bkmk(&["bm1"])), (22, plc(&[0, ccp], &[0, 0, 0, 0])), (23, plc(&[5, ccp], &[]))],
         ..structured_spec(text, ccp)
     };
     let doc = read(&struct_doc(&spec)).expect("opens");
@@ -1373,6 +1374,35 @@ fn bookmarks_become_objects() {
     );
     assert!(matches!(p0.objects.get(1), Some(wordcraft_doc::para::InlineObject::BookmarkEnd { name }) if name == "bm1"), "objects: {:?}", p0.objects);
     assert_eq!(p0.text, "\u{FFFC}Hello\u{FFFC} world");
+}
+
+/// WHIQ (item 70): three bookmarks, all read (PlcfBkl holds CPs only; read as 2-byte data, the third was lost), and a name with a
+/// character outside the BMP and one longer than Word's 40 characters read whole.
+#[test]
+fn every_bookmark_is_read_whole() {
+    let text = "abcdefghij\r";
+    let ccp = text.chars().count() as u32;
+    let long = "L".repeat(45);
+    let spec = StructSpec {
+        text,
+        extra_pairs: vec![
+            (21, sttbf_bkmk(&["one", "two\u{1F600}", &long])),
+            (22, plc(&[0, 2, 4, ccp], &[0; 12])),
+            (23, plc(&[1, 3, 5, ccp], &[])),
+        ],
+        ..structured_spec(text, ccp)
+    };
+    let doc = read(&struct_doc(&spec)).expect("opens");
+    let p0 = doc.body.first().and_then(|b| b.as_para()).expect("para");
+    let starts: Vec<&str> = p0
+        .objects
+        .iter()
+        .filter_map(|o| match o {
+            wordcraft_doc::para::InlineObject::BookmarkStart { name } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts, ["one", "two\u{1F600}", long.as_str()]);
 }
 
 #[test]
@@ -1423,7 +1453,7 @@ fn extras_doc() -> Vec<u8> {
             (3, plc(&[0, 10], &[])),
             (21, sttbf_bkmk(&["bm"])),
             (22, plc(&[0, ccp], &[0, 0, 0, 0])),
-            (23, plc(&[4, ccp], &[0, 0])),
+            (23, plc(&[4, ccp], &[])),
         ],
         data_stream: [picf, png].concat(),
         chpx_runs: vec![(0, grpprl(&[(0x6A03, &0u32.to_le_bytes())]))],

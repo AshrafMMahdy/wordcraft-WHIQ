@@ -1491,8 +1491,9 @@ fn inspect_doc(s: &mut Session, v: &Value) -> CmdResult {
     let hidden = hidden_text(&s.doc);
     let report = json!({
         "comments": s.doc.comments.len(),
-        // WHIQ (item 66): the tracked changes in the body, as the Reviewing Pane lists them (a table row inserted or deleted as a
-        // row is one, with its text; before, the paragraphs holding tracked text were counted and an empty row was none)
+        // WHIQ (item 66): the tracked changes, as the Reviewing Pane lists them (a table row inserted or deleted as a row is one,
+        // with its text; before, the paragraphs holding tracked text were counted and an empty row was none) — in every story
+        // (WHIQ item 70)
         "revisions": super::review::changes(s).len(),
         "properties": !s.doc.core.creator.is_empty() || !s.doc.core.last_modified_by.is_empty(),
         "hiddenText": !hidden.is_empty(),

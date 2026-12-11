@@ -1,8 +1,6 @@
 //! Footnotes, endnotes and bookmarks: `PlcffndRef`/`PlcffndTxt`, `PlcfendRef`/`PlcfendTxt`,
 //! and `SttbfBkmk` + `Plcfbkf`/`Plcfbkl` ([MS-DOC] §2.9).
 
-/// Cap on notes and bookmarks per document.
-const MAX: usize = 10_000;
 
 /// Parse the note reference/story PLCs. `ref_pair`/`txt_pair` are the FIB pair indices
 /// (`(2, 3)` for footnotes, `(46, 47)` for endnotes); story ranges are relative to the
@@ -45,11 +43,13 @@ fn plc_of(table: &[u8], fc: u32, lcb: u32, data_size: usize) -> Option<Vec<u32>>
     }
     // aCP has one more element than aData: n = (len - data_size) / (4 + data_size).
     let n = (plc.len() - data_size) / (4 + data_size);
-    if n == 0 || n > MAX {
+    // WHIQ (item 70): every element the table holds (it is in memory already, so the count is bounded by it); a cap of 10,000
+    // notes or bookmarks here dropped all of them, without a word, from a document with more.
+    if n == 0 {
         return None;
     }
-    let mut cps = Vec::with_capacity(n.min(MAX));
-    for i in 0..=n.min(MAX) {
+    let mut cps = Vec::with_capacity(n + 1);
+    for i in 0..=n {
         match plc.get(i * 4..i * 4 + 4) {
             Some(b) => cps.push(u32::from_le_bytes([b[0], b[1], b[2], b[3]])),
             None => break,
@@ -69,8 +69,10 @@ pub(crate) enum Mark {
 pub(crate) fn parse_bookmarks(table: &[u8], fib: &crate::fib::Fib) -> Vec<(u32, Mark)> {
     let names = fib.pair(crate::fib::pair::STTBF_BKMK).and_then(|(fc, lcb)| sttb_strings(table, fc, lcb)).unwrap_or_default();
     let starts = fib.pair(crate::fib::pair::PLCF_BKF).and_then(|(fc, lcb)| plc_of(table, fc, lcb, 4)).unwrap_or_default();
-    let ends = fib.pair(crate::fib::pair::PLCF_BKL).and_then(|(fc, lcb)| plc_of(table, fc, lcb, 2)).unwrap_or_default();
-    let n = starts.len().saturating_sub(1).min(ends.len().saturating_sub(1)).min(names.len()).min(MAX);
+    // WHIQ (item 70): PlcfBkl holds CPs only, no data ([MS-DOC] §2.8.13; a real file's lcbPlcfBkl is 4 × (n + 1)); read as 2-byte
+    // data it counted a third fewer elements, and the last third of the bookmarks were lost.
+    let ends = fib.pair(crate::fib::pair::PLCF_BKL).and_then(|(fc, lcb)| plc_of(table, fc, lcb, 0)).unwrap_or_default();
+    let n = starts.len().saturating_sub(1).min(ends.len().saturating_sub(1)).min(names.len());
     let mut out = Vec::with_capacity(n * 2);
     for i in 0..n {
         let (Some(&a), Some(&b)) = (starts.get(i), ends.get(i)) else { break };
@@ -96,9 +98,6 @@ fn sttb_strings(table: &[u8], fc: u32, lcb: u32) -> Option<Vec<String>> {
         return None;
     }
     let c_data = u16::from_le_bytes([b[2], b[3]]) as usize;
-    if c_data > MAX {
-        return None;
-    }
     let mut at = 6usize;
     let mut out = Vec::with_capacity(c_data);
     for _ in 0..c_data {
@@ -107,11 +106,12 @@ fn sttb_strings(table: &[u8], fc: u32, lcb: u32) -> Option<Vec<String>> {
             None => break,
         };
         at += 2;
-        let cch = cch.min(40);
+        // WHIQ (item 70): the whole name, decoded as UTF-16 (a character outside the BMP is two units); a name longer than Word's
+        // 40 characters is read whole too — cutting it at 40 left the rest to be read as the next name's length.
         let chars = b.get(at..at + cch * 2)?;
         at += cch * 2;
-        let s: String = chars.as_chunks::<2>().0.iter().map(|c| char::from_u32(u16::from_le_bytes(*c) as u32).unwrap_or('\u{FFFD}')).collect();
-        out.push(s);
+        let units: Vec<u16> = chars.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        out.push(String::from_utf16_lossy(&units));
     }
     Some(out)
 }

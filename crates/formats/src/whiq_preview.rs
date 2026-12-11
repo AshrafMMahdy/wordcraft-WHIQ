@@ -1177,6 +1177,7 @@ impl<'a> Walker<'a> {
         let doc = self.doc;
         let rp = doc.styles.resolve_para_in(&p.props, ctx.para);
         let style = p.props.style.clone().unwrap_or_else(|| "Normal".into());
+        let label = self.list_label(p);
         let mut deferred = Vec::new();
         let mut segs = self.segments(p, &style, ctx.chr, &mut deferred);
         let mut out = ParaOut::default();
@@ -1191,12 +1192,8 @@ impl<'a> Walker<'a> {
             }
         }
         let visible = segs.iter().any(|s| matches!(s, Seg::Text { .. } | Seg::Raw { .. } | Seg::Tab | Seg::Br | Seg::PageBreak | Seg::ColumnBreak));
-        // WHIQ (item 70): without the markup, a paragraph deleted whole (its mark and everything showing) is not there, numbered
-        // or not, and its number is not counted, as Word's No Markup shows the final text (it showed as an empty numbered item)
-        let gone = !visible && p.mark.del.is_some() && !self.markup;
-        let label = if gone { None } else { self.list_label(p) };
         // A paragraph holding only a page break, or deleted whole without markup.
-        if !visible && (gone || (label.is_none() && (out.break_before || out.break_after))) {
+        if !visible && label.is_none() && ((out.break_before || out.break_after) || (p.mark.del.is_some() && !self.markup)) {
             self.close_comments_in(&segs);
             for (h, _) in deferred {
                 out.html.push_str(&h);
@@ -1818,6 +1815,7 @@ impl<'a> Walker<'a> {
         let doc = self.doc;
         let rp = doc.styles.resolve_para_in(&p.props, ctx.para);
         let style = p.props.style.clone().unwrap_or_else(|| "Normal".into());
+        let label = self.list_label(p);
         let mut deferred = Vec::new();
         let mut segs = self.segments(p, &style, ctx.chr, &mut deferred);
         let (mut before, mut after) = (false, false);
@@ -1832,8 +1830,6 @@ impl<'a> Walker<'a> {
             }
         }
         let mut body = self.segs_md(&segs);
-        // WHIQ (item 70): without the markup, a paragraph deleted whole is not there and its number not counted (as para_html)
-        let label = if !self.markup && p.mark.del.is_some() && body.trim().is_empty() { None } else { self.list_label(p) };
         self.seq += 1;
         if self.markup
             && let Some(r) = p.mark.ins.or(p.mark.del)

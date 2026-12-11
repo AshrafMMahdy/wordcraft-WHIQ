@@ -19,10 +19,10 @@ use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("review.changeReport", "Change Report", "Agents", report)
-            .params(r#"{"author"?: string, "kind"?: "insert|delete|format|moveFrom|moveTo"} → {changes: [{id, kind, author, date, text, in ("main text", "header", "footer", "footnote 2", "endnote 1", "comment", "text box"), paragraph (in its story), location, context, row?: true (a table row inserted or deleted as a whole)}], comments: [{id, author, date, text, anchor, paragraph}], authors, counts}"#)
+            .params(r#"{"author"?: string, "kind"?: "insert|delete|format|moveFrom|moveTo"} → {changes: [{id, kind, author, date, text, in ("main text", "comment 3" (the comment with id 3 in comments), "Header -Section 1-", "First Page Footer -Section 2-", "text box 1", "footnote 2" (the second footnote the main text refers to), "endnote 1"), paragraph (in its story), location, context, row?: true (a table row inserted or deleted as a whole)}], comments: [{id, author, date, text, in, paragraph, location}], authors, counts}"#)
             .pure(),
         CommandSpec::new("review.resolve", "Accept or Reject Changes", "Agents", resolve).params(
-            r#"{"accept": bool, "ids"?: [change id from review.changeReport], "author"?: string, "kind"?: "insert|delete|format|moveFrom|moveTo", "all"?: bool} → {resolved: [ids], notFound: [ids], remaining}"#,
+            r#"{"accept": bool, "ids"?: [change id from review.changeReport], "author"?: string, "kind"?: "insert|delete|format|moveFrom|moveTo", "all"?: bool} → {resolved: [ids], notFound: [ids], alsoGone: [ids of listed changes not asked for that went with them: on text deleted, in a row taken away], remaining}"#,
         ),
     ]
 }
@@ -342,35 +342,15 @@ fn loc(p: &Pos) -> Value {
     super::pos_json(p)
 }
 
-/// Where a change is, in words: the main text, a header, a footer, footnote n, endnote n, a comment or a text box.
-fn story_label(s: &Session, story: StoryRef) -> String {
-    use wordcraft_doc::PartKind;
-    let StoryRef::Part(id) = story else { return "main text".into() };
-    let Some(part) = s.doc.parts.get(&id) else { return "main text".into() };
-    let nth = |k: PartKind| s.doc.parts.iter().filter(|(_, p)| p.kind == k).filter(|(i, _)| **i <= id).count();
-    match part.kind {
-        PartKind::Header => "header".into(),
-        PartKind::Footer => "footer".into(),
-        PartKind::Footnote => format!("footnote {}", nth(PartKind::Footnote)),
-        PartKind::Endnote => format!("endnote {}", nth(PartKind::Endnote)),
-        PartKind::Comment => "comment".into(),
-        PartKind::TextBox => "text box".into(),
-    }
-}
 
 /// One tracked change as the report gives it.
 struct Entry {
     id: String,
-    kind: &'static str,
     author: String,
     date: String,
     text: String,
-    a: Pos,
-    b: Pos,
-    /// A style definition's change: the style (its id), resolved on its own.
-    style: Option<String>,
-    /// WHIQ (item 66): a table's, row's or cell's own change, resolved on its own.
-    part: Option<super::review::Part>,
+    /// The change: its range, kind, revision, and for a style definition's or a table's own change what it is on.
+    c: super::review::Change,
 }
 
 /// Every tracked change in every story (WHIQ item 70: the main text only before), with ids made of what the change is (kind, author, date,
@@ -405,7 +385,7 @@ fn entries(s: &Session) -> Vec<Entry> {
         let n = seen.entry(base.clone()).or_insert(0);
         *n += 1;
         let id = if *n == 1 { base } else { format!("{base}-{n}") };
-        out.push(Entry { id, kind: c.kind, author, date, text, a: c.a, b: c.b, style: c.style, part: c.part });
+        out.push(Entry { id, author, date, text, c });
     }
     out
 }
@@ -469,23 +449,26 @@ fn report(s: &mut Session, v: &Value) -> CmdResult {
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut authors: BTreeSet<String> = BTreeSet::new();
     let mut list = Vec::new();
+    let labels: BTreeMap<StoryRef, String> = super::review::review_stories(&s.doc).into_iter().collect();
+    let label = |st: StoryRef| labels.get(&st).cloned().unwrap_or_default();
     for e in entries(s) {
+        let c = &e.c;
         authors.insert(e.author.clone());
-        if author.is_some_and(|a| !a.eq_ignore_ascii_case(&e.author)) || kind.is_some_and(|k| !kind_matches(k, e.kind)) {
+        if author.is_some_and(|a| !a.eq_ignore_ascii_case(&e.author)) || kind.is_some_and(|k| !kind_matches(k, c.kind)) {
             continue;
         }
-        *counts.entry(e.kind).or_default() += 1;
+        *counts.entry(c.kind).or_default() += 1;
         let mut item = json!({
-            "id": e.id, "kind": e.kind, "author": e.author, "date": e.date, "text": e.text,
-            "in": story_label(s, e.a.story), "paragraph": paragraph_index(s, e.a.story, &e.a.path), "location": {"start": loc(&e.a), "end": loc(&e.b)},
-            "context": context(s, &e.a, &e.b),
+            "id": e.id, "kind": c.kind, "author": e.author, "date": e.date, "text": e.text,
+            "in": label(c.a.story), "paragraph": paragraph_index(s, c.a.story, &c.a.path), "location": {"start": loc(&c.a), "end": loc(&c.b)},
+            "context": context(s, &c.a, &c.b),
         });
         // WHIQ (item 66): a row inserted or deleted as a whole (its text is the row's, cell by cell)
-        if matches!(e.part, Some(super::review::Part::Row(..))) {
+        if matches!(c.part, Some(super::review::Part::Row(..))) {
             item["row"] = json!(true);
         }
         // A style definition's change: which style (it has no text or place of its own)
-        if let Some(st) = e.style.as_deref().and_then(|id| s.doc.styles.styles.iter().find(|x| x.id == id)) {
+        if let Some(st) = c.style.as_deref().and_then(|id| s.doc.styles.styles.iter().find(|x| x.id == id)) {
             item["style"] = json!(if st.name.is_empty() { &st.id } else { &st.name });
         }
         list.push(item);
@@ -495,7 +478,7 @@ fn report(s: &mut Session, v: &Value) -> CmdResult {
         .filter_map(|(id, at)| {
             let c = s.doc.comments.get(&id)?;
             let body = s.doc.parts.get(&c.part).map(|p| p.blocks.iter().filter_map(|b| b.as_para()).map(|p| p.plain_text()).collect::<Vec<_>>().join("\n")).unwrap_or_default();
-            Some(json!({"id": id, "author": c.author, "date": c.date, "text": body, "resolved": c.resolved, "parent": c.parent, "paragraph": at.as_ref().and_then(|a| paragraph_index(s, a.story, &a.path)), "location": at.as_ref().map(loc)}))
+            Some(json!({"id": id, "author": c.author, "date": c.date, "text": body, "resolved": c.resolved, "parent": c.parent, "in": at.as_ref().map(|a| label(a.story)), "paragraph": at.as_ref().and_then(|a| paragraph_index(s, a.story, &a.path)), "location": at.as_ref().map(loc)}))
         })
         .collect();
     Ok(json!({"changes": list, "comments": comments, "authors": authors, "counts": counts}))
@@ -517,63 +500,32 @@ fn resolve(s: &mut Session, v: &Value) -> CmdResult {
     let wanted = |e: &Entry| {
         (ids.is_empty() || ids.contains(&e.id.to_ascii_lowercase()))
             && author.is_none_or(|a| a.eq_ignore_ascii_case(&e.author))
-            && kind.is_none_or(|k| kind_matches(k, e.kind))
+            && kind.is_none_or(|k| kind_matches(k, e.c.kind))
     };
-    let mut done: Vec<String> = Vec::new();
-    let mut tried: BTreeSet<String> = BTreeSet::new();
-    // The change resolved last and how many changes there were then: an id counts as tried only when resolving it changed
-    // nothing (WHIQ item 70: ids are made of what a change is, so after others go a different but identical change can take an
-    // id already resolved, and was then left as "tried")
-    let mut last: Option<(String, usize)> = None;
-    // One change at a time, from the end of the document back, the list read again after each
-    // (resolving one end of a move resolves the other).
-    for _ in 0..100_000 {
-        let list = entries(s);
-        if let Some((id, before)) = last.take() {
-            if list.len() >= before {
-                tried.insert(id.clone());
-                done.retain(|d| *d != id);
-            }
-        }
-        let Some(e) = list.iter().rev().find(|e| wanted(e) && !tried.contains(&e.id)) else { break };
-        // Ids asked for by name are each resolved once (an identical change renumbered to that id after is not the one asked for)
-        if ids.is_empty() {
-            last = Some((e.id.clone(), list.len()));
-        } else {
-            tried.insert(e.id.clone());
-        }
-        if let Some(id) = &e.style {
-            if let Some(st) = s.doc.styles.styles.iter_mut().find(|x| &x.id == id) {
-                super::fmt_revisions::resolve_style(st, accept);
-            }
-        } else if let Some(part) = &e.part {
-            super::review::resolve_part(s, e.a.story, part, accept)?;
-        } else if matches!(e.kind, "insert" | "delete")
-            && e.a == e.b
-            && s.doc.para(e.a.story, &e.a.path).is_some_and(|p| e.a.off == p.len() && (p.mark.ins.is_some() || p.mark.del.is_some()))
-        {
-            // WHIQ (item 70): a paragraph mark's own change, resolved itself (the caret at the paragraph's end took the tracked text
-            // before it instead, so the mark stayed tracked while reported resolved)
-            let len = e.a.off;
-            super::review::resolve_para(s, e.a.story, &e.a.path.clone(), len, len, true, false, accept)?;
-        } else {
-            s.sel = Selection { anchor: e.a.clone(), focus: e.b.clone() };
-            super::review::resolve_sel_with(s, accept, false)?;
-        }
-        done.push(e.id.clone());
+    // WHIQ (item 70): the list read once and the changes chosen resolved together, each on its own text, mark, row or formatting
+    // (one at a time from the end back, the list read again after each, a resolve could take another change with it, lose an id
+    // it had resolved, or report one the list never showed)
+    let list = entries(s);
+    let chosen: Vec<&Entry> = list.iter().filter(|e| wanted(e)).collect();
+    let changes: Vec<&super::review::Change> = chosen.iter().map(|e| &e.c).collect();
+    let done: Vec<String> = super::review::resolve_changes(s, &changes, accept)?.into_iter().map(|i| chosen[i].id.clone()).collect();
+    let not_found: Vec<&String> = ids.iter().filter(|i| !list.iter().any(|e| e.id.eq_ignore_ascii_case(i))).collect();
+    let after = entries(s);
+    // The changes not asked for that are gone with them: of each kind of change (ids `chg-x`, `chg-x-2`, …), as many as are fewer
+    // now, the last ids of that kind
+    let base = |id: &str| id.splitn(3, '-').take(2).collect::<Vec<_>>().join("-");
+    let mut left: BTreeMap<String, usize> = BTreeMap::new();
+    for e in &after {
+        *left.entry(base(&e.id)).or_default() += 1;
     }
-    // The last change resolved: whether it went
-    if let Some((id, before)) = last.take()
-        && entries(s).len() >= before
-    {
-        done.retain(|d| *d != id);
+    let mut kept: BTreeMap<String, Vec<&String>> = BTreeMap::new();
+    for e in list.iter().filter(|e| !done.contains(&e.id)) {
+        kept.entry(base(&e.id)).or_default().push(&e.id);
     }
-    let mut seen = BTreeSet::new();
-    done.retain(|d| seen.insert(d.clone()));
-    let not_found: Vec<&String> = ids.iter().filter(|i| !done.iter().any(|d| d.eq_ignore_ascii_case(i))).collect();
-    let remaining = entries(s).len();
+    let also_gone: Vec<&String> =
+        kept.iter().flat_map(|(b, v)| v.iter().skip(left.get(b).copied().unwrap_or(0).min(v.len())).copied()).collect();
     s.clamp_selection();
-    Ok(json!({"accepted": accept, "resolved": done, "notFound": not_found, "remaining": remaining}))
+    Ok(json!({"accepted": accept, "resolved": done, "notFound": not_found, "alsoGone": also_gone, "remaining": after.len()}))
 }
 
 #[cfg(test)]

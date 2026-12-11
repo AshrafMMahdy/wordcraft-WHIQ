@@ -134,10 +134,27 @@ fn summary(r: &Rendered, o: &wp::Options, extra: Value) -> Value {
     out
 }
 
+/// WHIQ (item 70): the document the view without markup shows — every change accepted, as Word's No Markup shows the final text
+/// (a paragraph whose mark is deleted joins the next one, a deleted row is gone, a list numbers on without what went). Both views
+/// read it, and its pages and parts, so they agree with each other and with Accept All (each hid deleted text its own way, and
+/// neither joined a paragraph whose mark was deleted).
+fn final_view(s: &Session) -> Result<Session, CmdError> {
+    let mut f = Session::new(s.doc.clone());
+    super::review::resolve_all(&mut f, true)?;
+    Ok(f)
+}
+
 fn preview(s: &mut Session, v: &Value) -> CmdResult {
     let o = options(s, v, wp::PART_CHARS, usize::MAX)?;
-    let (w, extra) = window(s, v)?.unwrap_or((Window::Part(1), json!({})));
-    let r = wp::render_html(&s.doc, &o, w).map_err(CmdError::Params)?;
+    let fin;
+    let src: &Session = if o.markup {
+        s
+    } else {
+        fin = final_view(s)?;
+        &fin
+    };
+    let (w, extra) = window(src, v)?.unwrap_or((Window::Part(1), json!({})));
+    let r = wp::render_html(&src.doc, &o, w).map_err(CmdError::Params)?;
     let mut out = summary(&r, &o, extra);
     out["bytes"] = json!(r.text.len());
     out["html"] = json!(r.text);
@@ -167,14 +184,21 @@ fn markdown(s: &mut Session, v: &Value) -> CmdResult {
         check_out(s, out)?;
     }
     let mut o = options(s, v, wp::MARKDOWN_PART_CHARS, if path.is_some() { usize::MAX } else { MOST_ANSWERED_CHARS })?;
-    let named = window(s, v)?;
+    let fin;
+    let src: &Session = if o.markup {
+        s
+    } else {
+        fin = final_view(s)?;
+        &fin
+    };
+    let named = window(src, v)?;
     // A file of the whole document unless a part or window is named.
     let whole = path.is_some() && named.is_none() && p::u64(v, "partSize").is_none();
     if whole {
         o.part_chars = usize::MAX;
     }
     let (w, extra) = named.unwrap_or((Window::Part(1), json!({})));
-    let r = wp::render_markdown(&s.doc, &o, w).map_err(CmdError::Params)?;
+    let r = wp::render_markdown(&src.doc, &o, w).map_err(CmdError::Params)?;
     let mut out = summary(&r, &o, extra);
     if whole {
         out["partSize"] = Value::Null;
