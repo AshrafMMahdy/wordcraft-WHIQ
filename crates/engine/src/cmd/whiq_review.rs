@@ -425,6 +425,7 @@ fn paragraph_index(s: &Session, story: StoryRef, path: &Path) -> Option<usize> {
 }
 
 /// Up to 40 characters around a change, for people and agents to see where it is.
+// AGREED LIMIT (owner, 2026-12-12): 40 characters each side of a change — the `context` the change report shows — why: a locator only; the change's whole text and exact location are in the same entry — arbitrary by agreement.
 fn context(s: &Session, a: &Pos, b: &Pos) -> String {
     let Some(p) = s.doc.para(a.story, &a.path) else { return String::new() };
     let text = &p.text;
