@@ -20,8 +20,9 @@ const WORD_DEFAULT_PPI: u32 = 220;
 /// The default resolution Word writes for High fidelity (`w14:defaultImageDpi w14:val="32767"`).
 const HIGH_FIDELITY_DPI: u32 = 32_767;
 
-// AGREED LIMIT (owner, PENDING): JPEG quality 92 — a compressed photo is saved as JPEG at this quality — why: Word does not say
-// its own — arbitrary by agreement.
+// AGREED LIMIT (owner, 2026-12-12): JPEG quality 92 — a photo Compress Pictures re-saves is a JPEG at this quality — why: Word
+// does not publish its own; the same 92 as DeckCraft's agreed JPEG exports (item 26, B4), one JPEG quality across the engines
+// (item 72.4) — arbitrary by agreement.
 const JPEG_QUALITY: u8 = 92;
 
 pub fn specs() -> Vec<CommandSpec> {
