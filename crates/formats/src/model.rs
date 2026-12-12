@@ -68,6 +68,8 @@ pub struct Img {
     pub w: f32,
     pub h: f32,
     pub alt: String,
+    /// Its Picture Border: colour and weight, points (WHIQ item 72).
+    pub line: Option<(Rgb, f32)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -506,16 +508,21 @@ impl<'a> Builder<'a> {
                 Inline::Image(img) => {
                     let key = self.doc.add_media(img.data.to_vec(), &img.ext);
                     let (w, h) = (finite_or(img.w, 72.0).clamp(1.0, 1584.0), finite_or(img.h, 72.0).clamp(1.0, 1584.0));
+                    // Room for the border's outer half, as Word keeps it.
+                    let float = wordcraft_doc::para::Float {
+                        effect: img.line.map_or([0.0; 4], |(_, lw)| [lw / 2.0; 4]),
+                        ..Default::default()
+                    };
                     let obj = InlineObject::Image {
                         media: key,
                         w,
                         h,
                         alt: img.alt.clone(),
-                        float: Default::default(),
+                        float,
                         crop: [0.0; 4],
                         ole: None,
-                        stroke: None,
-                        stroke_width: 0.0,
+                        stroke: img.line.map(|(c, _)| c),
+                        stroke_width: img.line.map_or(0.0, |(_, lw)| lw.clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH)),
                     };
                     append(&mut out, "", &CharProps::default(), Some(obj));
                 }
@@ -899,19 +906,20 @@ fn flow_paras_in(doc: &Document, p: &Paragraph, tracked: bool) -> Vec<Para> {
                 continue;
             }
             match obj {
-                Some(InlineObject::Image { media, w, h, alt, .. }) => {
+                Some(InlineObject::Image { media, w, h, alt, stroke, stroke_width, .. }) => {
+                    let line = stroke.map(|c| (c, *stroke_width));
                     if !buf.is_empty() {
                         out.push_text(&std::mem::take(&mut buf), &f);
                     }
                     // WHIQ: a picture kept on disk is not read back here: the exporters stream it.
                     if let Some(pic) = doc.media.picture(media).filter(wordcraft_doc::media::Picture::is_spilled) {
                         let ext = media_ext(media, &pic.head(32));
-                        out.inlines.push(Inline::Image(Img { ext, data: Arc::new(Vec::new()), disk: Some(pic), w: *w, h: *h, alt: alt.clone() }));
+                        out.inlines.push(Inline::Image(Img { ext, data: Arc::new(Vec::new()), disk: Some(pic), w: *w, h: *h, alt: alt.clone(), line }));
                         continue;
                     }
                     match doc.media.get(media) {
                         Some(data) => {
-                            out.inlines.push(Inline::Image(Img { ext: media_ext(media, &data), data, disk: None, w: *w, h: *h, alt: alt.clone() }))
+                            out.inlines.push(Inline::Image(Img { ext: media_ext(media, &data), data, disk: None, w: *w, h: *h, alt: alt.clone(), line }))
                         }
                         None if !alt.is_empty() => buf.push_str(alt),
                         None => {}
@@ -1116,7 +1124,7 @@ pub fn make_img(data: impl Into<Arc<Vec<u8>>>, w: Option<f32>, h: Option<f32>, a
         h *= 468.0 / w;
         w = 468.0;
     }
-    Some(Img { data, disk: None, ext: ext.to_string(), w: w.clamp(1.0, 1584.0), h: h.clamp(1.0, 1584.0), alt: alt.to_string() })
+    Some(Img { data, disk: None, ext: ext.to_string(), w: w.clamp(1.0, 1584.0), h: h.clamp(1.0, 1584.0), alt: alt.to_string(), line: None })
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

@@ -958,12 +958,23 @@ impl<'r> Builder<'r> {
                 let dim = |k: &str| attr(attrs, k).and_then(|v| v.trim().trim_end_matches("px").trim().parse::<f32>().ok()).map(|p| p * 0.75);
                 let mut w = dim("width");
                 let mut h = dim("height");
+                // Its border (CSS `outline` or `border`, "2.25pt solid #1f4e79"): the picture's outline (WHIQ item 72).
+                let mut line: Option<(wordcraft_doc::Rgb, f32)> = None;
                 if let Some(st) = attr(attrs, "style") {
                     for decl in st.split(';') {
                         if let Some((k, v)) = decl.split_once(':') {
                             match k.trim().to_ascii_lowercase().as_str() {
                                 "width" => w = css_len_pt(v).or(w),
                                 "height" => h = css_len_pt(v).or(h),
+                                "outline" | "border" => {
+                                    let parts: Vec<&str> = v.split_whitespace().collect();
+                                    if !parts.iter().any(|p| matches!(p.to_ascii_lowercase().as_str(), "none" | "hidden"))
+                                        && let Some(lw) = parts.iter().find_map(|p| css_len_pt(p))
+                                    {
+                                        let c = parts.iter().find_map(|p| model::parse_color(p)).unwrap_or(wordcraft_doc::Rgb::BLACK);
+                                        line = Some((c, lw.clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH)));
+                                    }
+                                }
                                 _ => {}
                             }
                         }
@@ -971,7 +982,11 @@ impl<'r> Builder<'r> {
                 }
                 let img = attr(attrs, "src")
                     .and_then(|src| if src.trim_start().starts_with("data:") { data_uri(src).map(Arc::new) } else { (self.images)(src.trim()) })
-                    .and_then(|d| make_img(d, w, h, &alt));
+                    .and_then(|d| make_img(d, w, h, &alt))
+                    .map(|mut im| {
+                        im.line = line;
+                        im
+                    });
                 let f = self.fmt();
                 match img {
                     Some(im) => self.start_para().inlines.push(Inline::Image(im)),
@@ -1378,8 +1393,14 @@ pub fn inlines_html(inlines: &[Inline]) -> String {
                 }
             }
             Inline::Image(img) => {
+                // Its Picture Border: Word's outline, centred on the picture's edge (a weight of 0 is the thinnest line).
+                let style = match img.line {
+                    Some((c, lw)) if lw > 0.0 => format!(" style=\"outline:{}pt solid #{};outline-offset:-{}pt\"", trim_num(lw), c.hex(), trim_num(lw / 2.0)),
+                    Some((c, _)) => format!(" style=\"outline:1px solid #{}\"", c.hex()),
+                    None => String::new(),
+                };
                 o.push_str(&format!(
-                    "<img src=\"data:{};base64,{}\" alt=\"{}\" width=\"{}\" height=\"{}\">",
+                    "<img src=\"data:{};base64,{}\" alt=\"{}\" width=\"{}\" height=\"{}\"{style}>",
                     mime_of(&img.ext),
                     base64_encode(&img.bytes()),
                     esc(&img.alt),

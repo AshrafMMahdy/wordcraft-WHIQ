@@ -2180,11 +2180,13 @@ fn shape_format(app: &mut WordApp, ui: &mut Ui) {
                 mi(ui, app, "No Color", "shape.outline", json!({"color": null}));
                 crate::colors::menu(ui, app, &theme, Target::cmd("shape.outline"));
                 ui.separator();
-                ui.menu_button(tl!("Weight"), |ui| {
-                    let color = stroke.unwrap_or(wordcraft_doc::Rgb::BLACK).hex();
-                    for w in [0.25, 0.5, 0.75, 1.0, 1.5, 2.25, 3.0, 4.5, 6.0] {
-                        mi(ui, app, &format!("{w} pt"), "shape.outline", json!({"color": color, "width": w}));
-                    }
+                // A weight is for an outline the shape has: pick a colour first (the engine refuses a weight alone).
+                ui.add_enabled_ui(stroke.is_some(), |ui| {
+                    ui.menu_button(tl!("Weight"), |ui| {
+                        for w in [0.25, 0.5, 0.75, 1.0, 1.5, 2.25, 3.0, 4.5, 6.0] {
+                            mi(ui, app, &format!("{w} pt"), "shape.outline", json!({"width": w}));
+                        }
+                    });
                 });
             });
             menu_button(ui, app, "shapeEffects", Some("Shape Effects"), "Shadow, glow and soft edges", false, "shape.effects", |ui, app| {
@@ -2329,6 +2331,51 @@ fn shape_effects_menu(ui: &mut Ui, app: &mut WordApp, theme: &[wordcraft_doc::Rg
     });
 }
 
+/// Compress Pictures, as Word's dialog: apply only to this picture, delete cropped areas, and the resolution (High fidelity,
+/// HD, Print, Web, E-mail or the document's default). The choices last for the session.
+fn compress_menu(ui: &mut Ui, app: &mut WordApp) {
+    let id = egui::Id::new("compress_pictures_opts");
+    // 1: High fidelity; 0: Use default resolution (Word's dialog opens on it).
+    let (mut ppi, mut only_selected, mut delete_cropped): (u32, bool, bool) = ui.data_mut(|d| d.get_temp(id).unwrap_or((0, true, true)));
+    ui.label(egui::RichText::new(tl!("Compression options")).strong());
+    ui.checkbox(&mut only_selected, tl!("Apply only to this picture"));
+    ui.checkbox(&mut delete_cropped, tl!("Delete cropped areas of pictures"));
+    ui.separator();
+    ui.label(egui::RichText::new(tl!("Resolution")).strong());
+    for (v, label) in [
+        (1, "High fidelity: preserves quality of the original picture"),
+        (330, "HD (330 ppi): good quality for high-definition (HD) displays"),
+        (220, "Print (220 ppi): excellent quality on most printers and screens"),
+        (150, "Web (150 ppi): good for web pages and projectors"),
+        (96, "E-mail (96 ppi): minimize document size for sharing"),
+        (0, "Use default resolution"),
+    ] {
+        ui.radio_value(&mut ppi, v, tl!(label));
+    }
+    ui.data_mut(|d| d.insert_temp(id, (ppi, only_selected, delete_cropped)));
+    ui.separator();
+    if ui.button(tl!("Compress")).clicked() {
+        let mut p = json!({"deleteCropped": delete_cropped, "all": !only_selected});
+        match ppi {
+            0 => {}
+            1 => p["ppi"] = json!("highFidelity"),
+            v => p["ppi"] = json!(v),
+        }
+        match app.run("picture.compress", p) {
+            Ok(r) => {
+                let kb = |v: &serde_json::Value| v.as_u64().unwrap_or(0) / 1024;
+                let msg = match r["pictures"].as_u64().unwrap_or(0) {
+                    0 => format!("No picture was compressed: {}", r["leftAsTheyWere"][0]["why"].as_str().unwrap_or("nothing to do")),
+                    n => format!("Compressed {n} picture(s): {} KB → {} KB", kb(&r["bytesBefore"]), kb(&r["bytesAfter"])),
+                };
+                app.status(msg);
+            }
+            Err(e) => app.status(e),
+        }
+        ui.close();
+    }
+}
+
 fn picture_format(app: &mut WordApp, ui: &mut Ui) {
     group(ui, "Adjust", None, app, |ui, app| {
         menu_button(ui, app, "picture", Some("Corrections"), "Brightness, contrast and sharpness", true, "picture.corrections", |ui, app| {
@@ -2354,6 +2401,7 @@ fn picture_format(app: &mut WordApp, ui: &mut Ui) {
             let theme = app.session.doc.settings.theme_colors.clone();
             crate::colors::menu(ui, app, &theme, Target::cmd("picture.iconColor"));
         });
+        menu_button(ui, app, "picture", Some("Compress"), "Compress Pictures", true, "picture.compress", compress_menu);
         menu_button(ui, app, "picture", Some("Transparency"), "Picture transparency", true, "picture.transparency", |ui, app| {
             for v in [0.0, 15.0, 30.0, 50.0, 65.0, 80.0, 95.0] {
                 mi(ui, app, &format!("{v:.0}%"), "picture.transparency", json!({"percent": v}));
@@ -2401,15 +2449,17 @@ fn picture_format(app: &mut WordApp, ui: &mut Ui) {
             mi(ui, app, "No Outline", "picture.border", json!({"color": null}));
             crate::colors::menu(ui, app, &theme, Target::cmd("picture.border"));
             ui.separator();
-            ui.menu_button(tl!("Weight"), |ui| {
-                let stroke = match wordcraft_engine::cmd::objects::selected(&app.session) {
-                    Some((_, wordcraft_doc::para::InlineObject::Image { stroke, .. })) => stroke,
-                    _ => None,
-                };
-                let color = stroke.unwrap_or(wordcraft_doc::Rgb::BLACK).hex();
-                for w in [0.25, 0.5, 0.75, 1.0, 1.5, 2.25, 3.0, 4.5, 6.0] {
-                    mi(ui, app, &format!("{w} pt"), "picture.border", json!({"color": color, "width": w}));
-                }
+            // A weight is for an outline the picture has: pick a colour first (the engine refuses a weight alone).
+            let has = matches!(
+                wordcraft_engine::cmd::objects::selected(&app.session),
+                Some((_, wordcraft_doc::para::InlineObject::Image { stroke: Some(_), .. }))
+            );
+            ui.add_enabled_ui(has, |ui| {
+                ui.menu_button(tl!("Weight"), |ui| {
+                    for w in [0.25, 0.5, 0.75, 1.0, 1.5, 2.25, 3.0, 4.5, 6.0] {
+                        mi(ui, app, &format!("{w} pt"), "picture.border", json!({"width": w}));
+                    }
+                });
             });
         });
     });

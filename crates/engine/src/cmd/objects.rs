@@ -231,7 +231,16 @@ pub fn specs() -> Vec<CommandSpec> {
         .params(r#"{"path"?: string, "data"?: base64}"#)
         .when(has_picture),
         CommandSpec::new("picture.style", "Picture Styles", "Picture Format › Picture Styles", |s, v| {
-            let style = p::str(v, "style").unwrap_or("simpleFrame").to_string();
+            // WHIQ (item 72): a style missing or not one of these is refused in words (it was read as simpleFrame, or drawn as
+            // one, without a word). Word's own Picture Styles: ledger item 74.
+            const STYLES: [&str; 5] = ["simpleFrame", "thickFrame", "rounded", "softEdge", "shadow"];
+            let style = match p::str(v, "style") {
+                Some(st) if STYLES.contains(&st) => st.to_string(),
+                Some(st) => {
+                    return Err(CmdError::Params(format!("`style` is one of {}; it was sent as \"{st}\", so nothing was done", STYLES.join(", "))));
+                }
+                None => return Err(CmdError::Params(format!("send `style`, one of {}; nothing was done", STYLES.join(", ")))),
+            };
             adjust(s, move |img| picture_style(img, &style))
         })
         .params(r#"{"style": "simpleFrame|thickFrame|rounded|softEdge|shadow"}"#)
@@ -978,6 +987,9 @@ fn outline_params(v: &Value) -> Result<(Option<Option<Rgb>>, Option<f32>), CmdEr
     let w = p::f32_in(v, "width", 0.0, super::word_limits::MEASURE, " pt")?;
     if c.is_none() && w.is_none() {
         return Err(CmdError::Params("send `color` (RRGGBB, or null for No Outline), `width` (points), or both; nothing was done".into()));
+    }
+    if c == Some(None) && w.is_some() {
+        return Err(CmdError::Params("`color` null is No Outline, which has no weight; send `width` with a colour, or `color` null alone; nothing was done".into()));
     }
     Ok((c, w))
 }

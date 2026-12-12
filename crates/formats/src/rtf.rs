@@ -63,6 +63,19 @@ struct Tables {
     colors: Vec<Rgb>,
 }
 
+/// A picture's Picture Border as Word writes it in RTF: the picture's shape properties `fLine`, `lineColor` (0x00BBGGRR) and
+/// `lineWidth` (EMUs). Nothing for a picture without one.
+fn picprop(line: Option<(Rgb, f32)>) -> String {
+    match line {
+        Some((c, lw)) => {
+            let color = u32::from(c.0) | (u32::from(c.1) << 8) | (u32::from(c.2) << 16);
+            let emu = (lw.clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH) * 12_700.0).round() as u32;
+            format!("{{\\*\\picprop{{\\sp{{\\sn fLine}}{{\\sv 1}}}}{{\\sp{{\\sn lineColor}}{{\\sv {color}}}}}{{\\sp{{\\sn lineWidth}}{{\\sv {emu}}}}}}}")
+        }
+        None => String::new(),
+    }
+}
+
 impl Tables {
     fn font(&mut self, name: &str) -> usize {
         match self.fonts.iter().position(|f| f.eq_ignore_ascii_case(name)) {
@@ -200,7 +213,8 @@ impl Writer {
             // Dimensions from the header, the data left on disk.
             let (pw, ph) = d.open().ok().and_then(|r| model::image_px_from(std::io::BufReader::new(r))).unwrap_or((1, 1));
             out.push_str(&format!(
-                "{{\\pict{blip}\\picw{pw}\\pich{ph}\\picwgoal{}\\pichgoal{}\n",
+                "{{\\pict{}{blip}\\picw{pw}\\pich{ph}\\picwgoal{}\\pichgoal{}\n",
+                picprop(img.line),
                 (img.w * 20.0).round() as i64,
                 (img.h * 20.0).round() as i64
             ));
@@ -228,7 +242,8 @@ impl Writer {
         };
         let (pw, ph) = model::image_px(&data).unwrap_or((1, 1));
         out.push_str(&format!(
-            "{{\\pict{blip}\\picw{pw}\\pich{ph}\\picwgoal{}\\pichgoal{}\n",
+            "{{\\pict{}{blip}\\picw{pw}\\pich{ph}\\picwgoal{}\\pichgoal{}\n",
+            picprop(img.line),
             (img.w * 20.0).round() as i64,
             (img.h * 20.0).round() as i64
         ));
@@ -668,6 +683,10 @@ enum Dest {
     ListOverride,
     FldInst,
     Pict,
+    /// A picture's shape properties (`{\*\picprop {\sp{\sn …}{\sv …}} …}`): its line (WHIQ item 72).
+    PicProp,
+    PicSn,
+    PicSv,
     Bookmark,
     /// The author table of tracked changes (`\revtbl`).
     RevTbl,
@@ -955,6 +974,11 @@ struct Reader {
     pict_h: Option<f32>,
     pict_sx: f32,
     pict_sy: f32,
+    /// The picture's line from its shape properties: fLine, lineColor (0x00BBGGRR), lineWidth (EMUs); and the property
+    /// being read.
+    pict_line: (Option<bool>, Option<u32>, Option<u32>),
+    pict_sn: String,
+    pict_sv: String,
     bkmk: Option<(usize, String)>,
     /// Authors of tracked changes (`\revtbl`), and the entry being read.
     rev_authors: Vec<String>,
@@ -1204,7 +1228,12 @@ impl Reader {
         let sy = if self.pict_sy > 0.0 { self.pict_sy / 100.0 } else { 1.0 };
         let w = self.pict_w.map(|v| v * sx);
         let h = self.pict_h.map(|v| v * sy);
-        if let Some(img) = make_img(data, w, h, "") {
+        if let Some(mut img) = make_img(data, w, h, "") {
+            // Its Picture Border: only when the picture says it has a line, as Word writes it.
+            if let (Some(true), c, lw) = std::mem::take(&mut self.pict_line) {
+                let c = c.map_or(Rgb::BLACK, |v| Rgb((v & 0xFF) as u8, ((v >> 8) & 0xFF) as u8, ((v >> 16) & 0xFF) as u8));
+                img.line = Some((c, lw.map_or(0.75, |e| (e as f32 / 12_700.0).clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH))));
+            }
             self.para.inlines.push(Inline::Image(img));
             self.para_has = true;
         }
@@ -1264,6 +1293,24 @@ impl Reader {
                     f.push_str(s);
                 }
             }
+            Dest::PicSn => {
+                if self.pict_sn.len() < 64 {
+                    self.pict_sn.push_str(s);
+                }
+            }
+            Dest::PicSv => {
+                if self.pict_sv.len() < 64 {
+                    self.pict_sv.push_str(s);
+                }
+                let v = self.pict_sv.trim().parse::<i64>().ok();
+                match self.pict_sn.trim() {
+                    "fLine" => self.pict_line.0 = v.map(|v| v != 0),
+                    "lineColor" => self.pict_line.1 = v.and_then(|v| u32::try_from(v).ok()),
+                    "lineWidth" => self.pict_line.2 = v.and_then(|v| u32::try_from(v).ok()),
+                    _ => {}
+                }
+            }
+            Dest::PicProp => {}
             Dest::Pict => {
                 for b in s.bytes() {
                     let v = match b {
@@ -1506,6 +1553,10 @@ impl Reader {
             "fldinst" => Some(Dest::FldInst),
             // Transparent wrapper: read the nested pict without changing the destination.
             "shppict" => return,
+            "picprop" if self.st.dest == Dest::Pict => Some(Dest::PicProp),
+            "sp" if self.st.dest == Dest::PicProp => Some(Dest::PicProp),
+            "sn" if self.st.dest == Dest::PicProp => Some(Dest::PicSn),
+            "sv" if self.st.dest == Dest::PicProp => Some(Dest::PicSv),
             "pict" => Some(Dest::Pict),
             "bkmkstart" => Some(Dest::Bookmark),
             "header" | "footer" | "headerl" | "headerr" | "headerf" | "footerl" | "footerr" | "footerf"
@@ -1537,8 +1588,11 @@ impl Reader {
                 Dest::Bookmark => {
                     self.bkmk = Some((self.depth(), String::new()));
                 }
+                Dest::PicSn => self.pict_sn.clear(),
+                Dest::PicSv => self.pict_sv.clear(),
                 Dest::Pict => {
                     self.pict_depth = Some(self.depth());
+                    self.pict_line = Default::default();
                     self.pict_hex.clear();
                     self.pict_half = None;
                     self.pict_kind = 0;
@@ -1662,6 +1716,7 @@ impl Reader {
                 }
                 return;
             }
+            Dest::PicProp | Dest::PicSn | Dest::PicSv => return,
             // Author names take Unicode escapes like the other text destinations.
             Dest::RevTbl if !matches!(w, "u" | "uc") => return,
             Dest::RevTbl => {}

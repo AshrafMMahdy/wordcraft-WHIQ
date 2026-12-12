@@ -607,6 +607,31 @@ pub fn merge_kept(w: &mut crate::xml::El, orig: &crate::xml::El, map: &mut dyn F
     if orig.name == "w:txbxContent" {
         return;
     }
+    // WHIQ (item 72): a shape's or picture's paint — its fill and its outline — is the original's, whole. The object was not
+    // edited (its fingerprint matched), and the model keeps only a solid RGB colour of it: a theme colour, a gradient or pattern
+    // line, its dashes and joins would otherwise come back as the model's projection of them.
+    if w.name == orig.name && matches!(orig.name.as_str(), "pic:spPr" | "wps:spPr") {
+        const PAINT: [&str; 7] = ["a:noFill", "a:solidFill", "a:gradFill", "a:blipFill", "a:pattFill", "a:grpFill", "a:ln"];
+        let paint = |n: &Node| matches!(n, Node::El(e) if PAINT.contains(&e.name.as_str()));
+        let kept: Vec<crate::xml::El> = orig
+            .kids
+            .iter()
+            .filter_map(|n| match n {
+                Node::El(e) if PAINT.contains(&e.name.as_str()) => renumbered(e, map, 0),
+                _ => None,
+            })
+            .collect();
+        w.kids.retain(|n| !paint(n));
+        // After the geometry, as CT_ShapeProperties orders them (xfrm, geometry, fill, ln, effects …).
+        let at = w
+            .kids
+            .iter()
+            .rposition(|n| matches!(n, Node::El(e) if matches!(e.name.as_str(), "a:xfrm" | "a:prstGeom" | "a:custGeom")))
+            .map_or(0, |i| i + 1);
+        for (k, e) in kept.into_iter().enumerate() {
+            w.kids.insert(at + k, Node::El(e));
+        }
+    }
     // Children by name and index among those of that name.
     fn keys(kids: &[Node]) -> Vec<Option<(String, usize)>> {
         let mut seen: Vec<(String, usize)> = Vec::new();

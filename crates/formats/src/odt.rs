@@ -90,6 +90,8 @@ struct Writer {
     tables: Vec<Vec<f32>>,
     /// Cell styles by shading.
     cell_styles: Vec<Option<Rgb>>,
+    /// Picture frame styles by border (colour, weight in points).
+    frame_styles: Vec<(Rgb, f32)>,
     pictures: Vec<(String, PictureData, String)>,
     /// `text:changed-region` elements written so far.
     regions: Vec<String>,
@@ -379,8 +381,22 @@ impl Writer {
                 Inline::Image(img) => {
                     let href = self.picture(img);
                     let n = self.pictures.len();
+                    // Its Picture Border, as the frame's border.
+                    let style = match img.line {
+                        Some(line) => {
+                            let k = match self.frame_styles.iter().position(|s| *s == line) {
+                                Some(k) => k,
+                                None => {
+                                    self.frame_styles.push(line);
+                                    self.frame_styles.len() - 1
+                                }
+                            };
+                            format!(" draw:style-name=\"Frame{}\"", k + 1)
+                        }
+                        None => String::new(),
+                    };
                     out.push_str(&format!(
-                        "<draw:frame draw:name=\"Image{n}\" text:anchor-type=\"as-char\" svg:width=\"{}\" svg:height=\"{}\" draw:z-index=\"0\"><draw:image xlink:href=\"{href}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/>",
+                        "<draw:frame draw:name=\"Image{n}\"{style} text:anchor-type=\"as-char\" svg:width=\"{}\" svg:height=\"{}\" draw:z-index=\"0\"><draw:image xlink:href=\"{href}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/>",
                         pt(img.w),
                         pt(img.h)
                     ));
@@ -647,6 +663,14 @@ impl Writer {
             s.push_str(&format!(
                 "<style:style style:name=\"Cell{}\" style:family=\"table-cell\"><style:table-cell-properties fo:padding=\"4pt\" fo:border=\"0.5pt solid #000000\"{bg}/></style:style>",
                 i + 1
+            ));
+        }
+        for (i, (c, lw)) in self.frame_styles.iter().enumerate() {
+            s.push_str(&format!(
+                "<style:style style:name=\"Frame{}\" style:family=\"graphic\"><style:graphic-properties fo:border=\"{} solid #{}\"/></style:style>",
+                i + 1,
+                pt(*lw),
+                c.hex().to_ascii_lowercase()
             ));
         }
         s.push_str("</office:automatic-styles>");
@@ -941,6 +965,8 @@ struct StyleInfo {
     border_bottom: bool,
     /// `fo:background-color` of a table-cell style's `style:table-cell-properties`.
     cell_background: Option<Rgb>,
+    /// A graphic style's border (a picture frame's): colour and weight, points (WHIQ item 72).
+    frame_border: Option<(Rgb, f32)>,
     /// `style:master-page-name` of a paragraph or table style: its paragraphs (tables) start a
     /// page of that master page. Empty: explicitly none, which stops the lookup up the chain.
     master_page: Option<String>,
@@ -1055,6 +1081,18 @@ fn events(xml: &[u8], mut f: impl FnMut(Ev)) {
     }
 }
 
+/// A border as ODF writes it, "2.25pt solid #1f4e79" (width, style, colour, in any order): colour and weight in points. `None`
+/// for "none" or one without a width.
+fn frame_border(v: &str) -> Option<(Rgb, f32)> {
+    let parts: Vec<&str> = v.split_whitespace().collect();
+    if parts.iter().any(|p| *p == "none" || *p == "hidden") {
+        return None;
+    }
+    let w = parts.iter().find_map(|p| length(p))?;
+    let c = parts.iter().find_map(|p| model::parse_color(p)).unwrap_or(Rgb::BLACK);
+    Some((c, w.clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH)))
+}
+
 #[derive(Default)]
 struct Styles {
     map: HashMap<String, StyleInfo>,
@@ -1135,6 +1173,15 @@ impl Styles {
                         && let Some(c) = get(&a, "fo:background-color").and_then(model::parse_color)
                     {
                         s.cell_background = Some(c);
+                    }
+                }
+                // A picture frame's border ("2.25pt solid #1f4e79"): one outline, the heaviest side.
+                "graphic-properties" => {
+                    if let Some((_, s)) = &mut cur {
+                        s.frame_border = ["fo:border", "fo:border-top", "fo:border-left", "fo:border-bottom", "fo:border-right"]
+                            .iter()
+                            .filter_map(|k| frame_border(get(&a, k)?))
+                            .max_by(|a, b| a.1.total_cmp(&b.1));
                     }
                 }
                 "paragraph-properties" => {
@@ -1238,6 +1285,11 @@ impl Styles {
     /// Columns of a section style (whole chain).
     fn columns(&self, name: &str) -> Option<Columns> {
         self.chain(name).iter().find_map(|(_, s)| s.columns.clone())
+    }
+
+    /// A graphic style's border (whole chain).
+    fn frame_border(&self, name: &str) -> Option<(Rgb, f32)> {
+        self.chain(name).iter().find_map(|(_, s)| s.frame_border)
     }
 
     /// Background colour of a table-cell style (whole chain).
@@ -1345,6 +1397,8 @@ struct Body<'a> {
     skip: usize,
     depth: usize,
     frame: Option<(Option<f32>, Option<f32>, Option<Vec<u8>>, String)>,
+    /// The border of the frame being read (its graphic style's).
+    frame_line: Option<(Rgb, f32)>,
     in_desc: bool,
     /// The master pages' page setups.
     pages: &'a Pages,
@@ -1771,6 +1825,7 @@ impl Body<'_> {
             "frame" => {
                 let w = get(a, "svg:width").and_then(length);
                 let h = get(a, "svg:height").and_then(length);
+                self.frame_line = get(a, "draw:style-name").and_then(|n| self.styles.frame_border(n));
                 self.frame = Some((w, h, None, String::new()));
             }
             "image" => {
@@ -2041,8 +2096,9 @@ impl Body<'_> {
             }
             "frame" => {
                 if let Some((w, h, Some(data), alt)) = self.frame.take()
-                    && let Some(img) = make_img(data, w, h, alt.trim())
+                    && let Some(mut img) = make_img(data, w, h, alt.trim())
                 {
+                    img.line = self.frame_line.take();
                     if self.para.is_none() {
                         self.start_para(None, None);
                     }
@@ -2206,6 +2262,7 @@ fn parse_tracked(bytes: &[u8]) -> Result<(Flow, SectionProps, Option<bool>), Str
         skip: 0,
         depth: 0,
         frame: None,
+        frame_line: None,
         in_desc: false,
         pages: &pages,
         sec: page.clone(),

@@ -1748,8 +1748,32 @@ impl Reader<'_> {
             // picture's own `w:pict` may not hold it, and VML's "stroked unless said" would outline
             // every such picture.
             let stroked = attr("stroked").is_some_and(|v| matches!(v, "t" | "true" | "1"));
-            let stroke = stroked.then(|| attr("strokecolor").map_or(Some(Rgb::BLACK), vml_color)).flatten();
-            let stroke_width = if stroke.is_some() { stroke_width } else { 0.0 };
+            let line = match stroked.then(|| attr("strokecolor").map_or(Some(Rgb::BLACK), vml_color)).flatten() {
+                Some(c) => Some((c, stroke_width)),
+                // Word's Borders and Shading on a picture (`w10:bordertop` … in eighths of a point, colour in
+                // `o:bordertopcolor` …): one outline, the heaviest side, as the .doc reader reads a picture's PICF borders.
+                None => ["top", "left", "bottom", "right"]
+                    .iter()
+                    .filter_map(|side| {
+                        let b = shape.child(&format!("w10:border{side}"))?;
+                        let w = b.attr("width").and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite() && *v > 0.0)?;
+                        if b.attr("type").is_some_and(|t| t == "none") {
+                            return None;
+                        }
+                        // "this" (the shape's own colour) and "auto" are Word's automatic colour, black.
+                        let c = shape.attr(&format!("o:border{side}color")).and_then(vml_color).unwrap_or(Rgb::BLACK);
+                        Some((c, (w / 8.0).min(wordcraft_doc::MAX_LINE_WIDTH)))
+                    })
+                    .max_by(|a, b| a.1.total_cmp(&b.1)),
+            };
+            let mut float = float;
+            if let Some((_, lw)) = line
+                && float.effect == [0.0; 4]
+            {
+                // Word keeps room for the outline's outer half (DrawingML writes it as the effect extent).
+                float.effect = [lw / 2.0; 4];
+            }
+            let (stroke, stroke_width) = line.map_or((None, 0.0), |(c, lw)| (Some(c), lw));
             return Some(InlineObject::Image { media, w, h, alt, float, crop: [0.0; 4], ole: None, stroke, stroke_width });
         }
         let stroke = on("stroked").then(|| attr("strokecolor").map_or(Some(Rgb::BLACK), vml_color)).flatten();

@@ -769,3 +769,37 @@ fn hidden_drawings_are_left_out_of_exports() {
     // Two pictures, one hidden: one comes out.
     assert_eq!(crate::html::export(&d).matches("<img").count(), 1);
 }
+
+/// Item 72: a picture's border goes out to HTML, ODT and RTF, and comes back from each.
+#[test]
+fn a_pictures_border_goes_through_html_odt_and_rtf() {
+    let mut d = Document::new();
+    let key = d.add_media(png(), "png");
+    let mut p = Paragraph::with_text("Picture: ", CharProps::default());
+    let n = p.len();
+    let pic = InlineObject::Image {
+        media: key,
+        w: 60.0,
+        h: 30.0,
+        alt: "tiny".into(),
+        float: Default::default(),
+        crop: [0.0; 4],
+        ole: None,
+        stroke: Some(wordcraft_doc::Rgb(0x1F, 0x4E, 0x79)),
+        stroke_width: 2.25,
+    };
+    p.insert_object(n, pic, &CharProps::default()).unwrap();
+    d.body = vec![para_block(p)];
+    for ext in ["html", "odt", "rtf"] {
+        let bytes = crate::export(ext, &d).unwrap().unwrap();
+        let back = crate::import(ext, &bytes).unwrap().unwrap();
+        let mut found = None;
+        let mut back = back;
+        back.objects_mut(&|o| matches!(o, InlineObject::Image { .. }), &mut |o| {
+            if let InlineObject::Image { stroke, stroke_width, .. } = o {
+                found = Some((*stroke, *stroke_width));
+            }
+        });
+        assert_eq!(found, Some((Some(wordcraft_doc::Rgb(0x1F, 0x4E, 0x79)), 2.25)), "{ext}");
+    }
+}

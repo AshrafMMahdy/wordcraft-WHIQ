@@ -1030,8 +1030,13 @@ impl<'a> Walker<'a> {
         }
         // Picture Border: Word's outline is centred on the picture's edge.
         if let Some((c, lw)) = line {
-            let lw = if lw.is_finite() && lw > 0.0 { lw.min(wordcraft_doc::MAX_LINE_WIDTH) } else { 0.75 };
-            box_css.push_str(&format!("outline:{}pt solid #{};outline-offset:-{}pt;", f(lw), c.hex(), f(lw / 2.0)));
+            // A weight of 0 is Word's thinnest line, one device pixel.
+            let lw = if lw.is_finite() { lw.clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH) } else { 0.0 };
+            if lw > 0.0 {
+                box_css.push_str(&format!("outline:{}pt solid #{};outline-offset:-{}pt;", f(lw), c.hex(), f(lw / 2.0)));
+            } else {
+                box_css.push_str(&format!("outline:1px solid #{};", c.hex()));
+            }
         }
         // A negative side is Word's crop outward (space around the picture)
         let cropped = crop.iter().any(|c| c.is_finite() && c.abs() > 0.0005);
@@ -2450,7 +2455,7 @@ fn shape_svg(kind: ShapeKind, w: f32, h: f32, fill: Option<Rgb>, stroke: Option<
     let h = if h.is_finite() { h.clamp(1.0, 2000.0) } else { 36.0 };
     let fill = fill.map_or("none".to_string(), |c| format!("#{}", c.hex()));
     let stroke = stroke.map_or("none".to_string(), |c| format!("#{}", c.hex()));
-    let sw = f(if sw.is_finite() { sw.clamp(0.0, 20.0) } else { 0.75 });
+    let sw = f(if sw.is_finite() { sw.clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH) } else { 0.75 });
     let (fw, fh) = (f(w), f(h));
     let body = match kind {
         ShapeKind::Ellipse | ShapeKind::FlowchartOr => {

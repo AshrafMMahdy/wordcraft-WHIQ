@@ -838,3 +838,13 @@ share is drawn once, by Word's conflict rule (both were drawn). The old names' t
   word (shapes, canvases and SmartArt too); Word's 1584 pt is the limit everywhere. `shape.outline` with a width alone removed
   the outline; it keeps the colour now. A picture command on a picture over 80 million pixels decoded it before refusing; the size
   is read first, and the refusal says what to do (the limit is marked as agreed).
+- Blind review (item 72): saving a Word document whose drawings were not edited keeps each picture's and shape's fill and
+  outline exactly as Word wrote them — theme colours, gradient lines, dashes (the save put the model's solid colour over them:
+  pictures since this item, shapes before it). The HTML, ODT and RTF exports write a picture's border, and their readers read
+  it (CSS outline/border, the frame's `fo:border`, the picture's `fLine`/`lineColor`/`lineWidth`). Word's Borders and Shading
+  on a VML picture (`w10:bordertop` …) is read. Compress Pictures reads High fidelity as Word writes it (32767), gives the true
+  reason for each picture it leaves (deleteCropped false, a crop that leaves nothing shown) and says when the pictures grew.
+  `picture.style` refuses a missing or unknown style in words (it painted a white frame); a colour of null with a width is
+  refused (the width was dropped). The ribbon's Weight is offered only for an outline the object has (it sent black), and
+  Picture Format › Adjust has Word's Compress Pictures dialog. The preview's shape outlines and chart lines are no longer cut at
+  20 pt.

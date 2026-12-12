@@ -17,6 +17,9 @@ const RESOLUTIONS: [(u32, &str); 4] = [(330, "HD"), (220, "Print"), (150, "Web")
 /// Word's default resolution for a document that names none (File › Options › Advanced › Image Size and Quality).
 const WORD_DEFAULT_PPI: u32 = 220;
 
+/// The default resolution Word writes for High fidelity (`w14:defaultImageDpi w14:val="32767"`).
+const HIGH_FIDELITY_DPI: u32 = 32_767;
+
 // AGREED LIMIT (owner, PENDING): JPEG quality 92 — a compressed photo is saved as JPEG at this quality — why: Word does not say
 // its own — arbitrary by agreement.
 const JPEG_QUALITY: u8 = 92;
@@ -106,8 +109,11 @@ fn pack(data: &[u8], crop: [f32; 4], w: f32, h: f32, ppi: Option<u32>, delete_cr
     let mut resized = false;
     if let Some(ppi) = ppi {
         // The share of the (kept) picture that is shown across and down; the whole picture needs its pixels for that.
-        let fx = (1.0 - new_crop[0] - new_crop[2]).max(0.01);
-        let fy = (1.0 - new_crop[1] - new_crop[3]).max(0.01);
+        let fx = 1.0 - new_crop[0] - new_crop[2];
+        let fy = 1.0 - new_crop[1] - new_crop[3];
+        if fx <= 0.0 || fy <= 0.0 {
+            return Packed::Left("its crop leaves nothing of it shown");
+        }
         let need_w = (w.abs() / 72.0 * ppi as f32 / fx).ceil().max(1.0);
         let need_h = (h.abs() / 72.0 * ppi as f32 / fy).ceil().max(1.0);
         let k = (need_w / img.width() as f32).max(need_h / img.height() as f32);
@@ -119,7 +125,12 @@ fn pack(data: &[u8], crop: [f32; 4], w: f32, h: f32, ppi: Option<u32>, delete_cr
         }
     }
     if !resized && !deleting {
-        return Packed::Left(if ppi.is_some() { "already at or under that resolution for the size it is shown at" } else { "nothing to do at High fidelity: nothing is cropped away" });
+        let cropped = cut.iter().any(|v| *v > 0.0);
+        return Packed::Left(match (ppi.is_some(), cropped && !delete_cropped) {
+            (true, _) => "already at or under that resolution for the size it is shown at",
+            (false, true) => "nothing to do at High fidelity with deleteCropped false",
+            (false, false) => "nothing to do at High fidelity: nothing is cropped away",
+        });
     }
     let alpha = img.color().has_alpha() && img.to_rgba8().pixels().any(|p| p.0[3] < 255);
     let mut out = std::io::Cursor::new(Vec::new());
@@ -146,6 +157,7 @@ fn pack(data: &[u8], crop: [f32; 4], w: f32, h: f32, ppi: Option<u32>, delete_cr
 fn compress(s: &mut Session, v: &Value) -> CmdResult {
     let (ppi, named) = match v.get("ppi") {
         None => match s.doc.settings.default_image_dpi {
+            Some(HIGH_FIDELITY_DPI) => (None, "the document's default resolution, High fidelity".to_string()),
             Some(d) => (Some(d), format!("the document's default resolution, {d} ppi")),
             None => (Some(WORD_DEFAULT_PPI), format!("Word's default resolution, {WORD_DEFAULT_PPI} ppi (the document names none)")),
         },
@@ -217,6 +229,9 @@ fn compress(s: &mut Session, v: &Value) -> CmdResult {
     });
     if !left.is_empty() {
         out["leftAsTheyWere"] = Value::Array(left);
+    }
+    if after > before {
+        out["note"] = json!("the compressed pictures take more room than before: deleting a cropped area saved a picture again, at more bytes than it had");
     }
     Ok(out)
 }

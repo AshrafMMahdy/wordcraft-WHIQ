@@ -2935,6 +2935,15 @@ fn a_pictures_border_is_read_as_word_writes_it() {
     let InlineObject::Image { stroke, stroke_width, float, .. } = &paras(&d)[0].objects[0] else { panic!() };
     assert_eq!((*stroke, *stroke_width), (Some(d.settings.theme_colors[5]), 1.0), "accent2 at 1 pt");
     assert_eq!(float.effect, [0.5; 4]);
+    // Saved untouched, the line is Word's own, whole: its theme colour, dashes and a gradient line (Word's metal frames).
+    for ln in [
+        r#"<a:ln w="38100"><a:solidFill><a:schemeClr val="accent2"/></a:solidFill><a:prstDash val="dash"/></a:ln>"#,
+        r#"<a:ln w="88900" cap="sq"><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FFFFFF"/></a:gs><a:gs pos="100000"><a:srgbClr val="808080"/></a:gs></a:gsLst></a:gradFill><a:miter lim="800000"/></a:ln>"#,
+    ] {
+        let d = wordcraft_docx::read(&docx(&pic(ln), &rels, &parts)).unwrap();
+        let body = text(&unzip(&wordcraft_docx::write(&d).unwrap()), "word/document.xml");
+        assert!(body.contains(ln), "{ln}\n{body}");
+    }
     // Changed, it is written from the model: Word's own line on the picture.
     let mut d = d;
     if let InlineObject::Image { stroke_width, .. } = first_object(&mut d) {
@@ -2962,4 +2971,12 @@ fn a_pictures_border_is_read_as_word_writes_it() {
     );
     let d = wordcraft_docx::read(&docx(&vml(""), &rels, &parts)).unwrap();
     assert!(matches!(&paras(&d)[0].objects[0], InlineObject::Image { stroke: None, .. }));
+    // Word's Borders and Shading on a VML picture: one outline, the heaviest side, room kept for its outer half.
+    let w10 = r#"xmlns:w10="urn:schemas-microsoft-com:office:word""#;
+    let bordered = format!(
+        r##"<w:p><w:r><w:pict><v:shape type="#_x0000_t75" style="width:1in;height:36pt" o:bordertopcolor="blue" o:borderleftcolor="this" {w10}><v:imagedata r:id="rIdImg" o:title=""/><w10:bordertop type="single" width="12"/><w10:borderleft type="single" width="4"/></v:shape></w:pict></w:r></w:p>"##
+    );
+    let d = wordcraft_docx::read(&docx(&bordered, &rels, &parts)).unwrap();
+    let InlineObject::Image { stroke, stroke_width, float, .. } = &paras(&d)[0].objects[0] else { panic!() };
+    assert_eq!((*stroke, *stroke_width, float.effect), (Some(Rgb(0, 0, 255)), 1.5, [0.75; 4]));
 }
