@@ -2949,9 +2949,9 @@ fn a_pictures_border_is_read_as_word_writes_it() {
     if let InlineObject::Image { stroke_width, .. } = first_object(&mut d) {
         *stroke_width = 3.0;
     }
-    let accent2 = d.settings.theme_colors[5].hex();
+    // Only the weight changed: the line keeps Word's theme colour (item 74).
     let body = text(&unzip(&wordcraft_docx::write(&d).unwrap()), "word/document.xml");
-    assert!(body.contains(&format!(r#"<a:ln w="38100"><a:solidFill><a:srgbClr val="{accent2}"/></a:solidFill></a:ln></pic:spPr>"#)), "{body}");
+    assert!(body.contains(r#"<a:ln w="38100"><a:solidFill><a:schemeClr val="accent2"/></a:solidFill></a:ln></pic:spPr>"#), "{body}");
     // No outline, and an outline with no fill: no border.
     for ln in ["", r#"<a:ln w="12700"><a:noFill/></a:ln>"#] {
         let d = wordcraft_docx::read(&docx(&pic(ln), &rels, &parts)).unwrap();
@@ -3049,4 +3049,63 @@ fn words_drawing_formatting_survives_an_edit() {
     }
     let out = text(&unzip(&wordcraft_docx::write(&d).unwrap()), "word/document.xml");
     assert!(out.contains(r#"<a:prstDash val="sysDot"/>"#) && !out.contains("tailEnd"), "{out}");
+}
+
+/// Item 74 review: a line whose colour and weight come from the shape's style, an arrowhead's type, a theme-coloured line given a
+/// new weight, one effect changed beside a perspective shadow, a picture fill pointing at another part, and kept XML that is not
+/// well-formed.
+#[test]
+fn kept_word_formatting_edge_cases() {
+    let shape = |sp: &str, style: &str| {
+        format!(
+            r#"<w:p><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="914400" cy="457200"/><wp:wrapNone/><wp:docPr id="2" name="Shape 2"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm>{sp}</wps:spPr>{style}<wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>"#
+        )
+    };
+    let save = |d: &Document| text(&unzip(&wordcraft_docx::write(d).unwrap()), "word/document.xml");
+    // (1) Insert › Shapes › Arrow: the colour and weight from the style, the arrowhead in the line.
+    let style = r#"<wps:style><a:lnRef idx="1"><a:schemeClr val="accent1"/></a:lnRef><a:fillRef idx="0"><a:schemeClr val="accent1"/></a:fillRef><a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef><a:fontRef idx="minor"><a:schemeClr val="tx1"/></a:fontRef></wps:style>"#;
+    let arrow = r#"<a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom><a:ln><a:tailEnd type="stealth" w="lg" len="lg"/></a:ln>"#;
+    let mut d = wordcraft_docx::read(&docx(&shape(arrow, style), &[], &[])).unwrap();
+    first_object(&mut d).set_size(80.0, 40.0);
+    let out = save(&d);
+    assert!(out.contains(r#"<a:ln w="6350"><a:solidFill><a:srgbClr val=""#) && out.contains(r#"<a:tailEnd type="stealth" w="lg" len="lg"/>"#), "{out}");
+    // (6) Recoloured: the arrowhead keeps its type and size.
+    if let InlineObject::Shape { stroke, .. } = first_object(&mut d) {
+        *stroke = Some(Rgb(0xC0, 0, 0));
+    }
+    let out = save(&d);
+    assert!(out.contains(r#"<a:srgbClr val="C00000"/>"#) && out.contains(r#"<a:tailEnd type="stealth" w="lg" len="lg"/>"#), "{out}");
+    // (7) A theme-coloured line given a new weight stays theme-coloured.
+    let themed = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="12700"><a:solidFill><a:schemeClr val="accent2"/></a:solidFill><a:prstDash val="dash"/></a:ln>"#;
+    let mut d = wordcraft_docx::read(&docx(&shape(themed, ""), &[], &[])).unwrap();
+    if let InlineObject::Shape { stroke_width, .. } = first_object(&mut d) {
+        *stroke_width = 3.0;
+    }
+    let out = save(&d);
+    assert!(out.contains(r#"<a:ln w="38100"><a:solidFill><a:schemeClr val="accent2"/></a:solidFill><a:prstDash val="dash"/></a:ln>"#), "{out}");
+    // (8) A soft edge added beside Word's perspective shadow: the shadow stays Word's.
+    let pshadow = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln><a:noFill/></a:ln><a:effectLst><a:outerShdw blurRad="152400" dist="317500" dir="5400000" sx="90000" sy="-19000" rotWithShape="0"><a:schemeClr val="accent2"><a:alpha val="15000"/></a:schemeClr></a:outerShdw></a:effectLst>"#;
+    let mut d = wordcraft_docx::read(&docx(&shape(pshadow, ""), &[], &[])).unwrap();
+    if let InlineObject::Shape { effects, .. } = first_object(&mut d) {
+        effects.soft_edge = Some(2.0);
+    }
+    let out = save(&d);
+    assert!(out.contains(r#"sx="90000" sy="-19000""#) && out.contains("<a:softEdge"), "{out}");
+    // (3) A group member's picture fill points at another part: not kept (its relationship would not resolve).
+    let blip = r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/><wp:docPr id="3" name="Group 3"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"><wpg:wgp><wpg:cNvGrpSpPr/><wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/><a:chOff x="0" y="0"/><a:chExt cx="914400" cy="457200"/></a:xfrm></wpg:grpSpPr><wps:wsp><wps:cNvPr id="4" name="r"/><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="457200" cy="457200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:blipFill><a:blip r:embed="rId9"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></wps:spPr><wps:bodyPr/></wps:wsp><wps:wsp><wps:cNvPr id="5" name="s"/><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="457200" y="0"/><a:ext cx="457200" cy="457200"/></a:xfrm><a:prstGeom prst="cloud"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp></wpg:wgp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#;
+    let mut d = wordcraft_docx::read(&docx(blip, &[], &[])).unwrap();
+    first_object(&mut d).set_size(80.0, 40.0);
+    let out = save(&d);
+    assert!(!out.contains(r#"r:embed="rId9""#) && out.contains(r#"prst="cloud""#), "{out}");
+    // (10) Kept XML that is not well-formed (a hand-edited .wordcraft file) is not written; the model's is.
+    let mut d = wordcraft_docx::read(&docx(&shape(themed, ""), &[], &[])).unwrap();
+    if let Some(f) = first_object(&mut d).float_mut() {
+        let mut k = (*f.kept.clone().unwrap()).clone();
+        k.ln = Some(r#"<a:ln><w:p>"#.into());
+        k.three_d = "<w:body/>".into();
+        f.kept = Some(std::sync::Arc::new(k));
+    }
+    first_object(&mut d).set_size(80.0, 40.0);
+    let out = save(&d);
+    assert!(wordcraft_docx::read(&wordcraft_docx::write(&d).unwrap()).is_ok() && !out.contains("<w:body/>"), "{out}");
 }

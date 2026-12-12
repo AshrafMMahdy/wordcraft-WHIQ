@@ -390,6 +390,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 } else if let Some(style) = super::canvas::style_mut(o) {
                     style.fill = c;
                 }
+                forget_kept(o, false, true, false);
             })
         })
         .params(r#"{"color": "RRGGBB" | null}  (a selected drawing canvas: its background)"#)
@@ -406,6 +407,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 return Err(no_outline_yet("shape"));
             }
             with_obj(s, |o| {
+                forget_kept(o, false, false, c.is_some());
                 if let InlineObject::Shape { stroke, stroke_width, .. } = o {
                     if let Some(c) = c {
                         *stroke = c;
@@ -436,6 +438,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 if let InlineObject::Shape { kind: k, .. } = o {
                     *k = kind;
                 }
+                forget_kept(o, true, false, false);
             })
         })
         .params(r#"{"kind": string}"#)
@@ -1031,6 +1034,7 @@ fn picture_border(s: &mut Session, v: &Value) -> CmdResult {
     };
     let (before, after) = (if old.is_some() { old_w / 2.0 } else { 0.0 }, new_w / 2.0);
     let mut out = with_obj(s, |o| {
+        forget_kept(o, false, false, c.is_some());
         if let InlineObject::Image { stroke, stroke_width, float, .. } = o {
             *stroke = new;
             *stroke_width = new_w;
@@ -1067,6 +1071,25 @@ pub(crate) fn object_json<T: serde::Serialize>(o: &T) -> Value {
     let mut v = serde_json::to_value(o).unwrap_or(Value::Null);
     strip(&mut v);
     v
+}
+
+/// WHIQ (item 74): what a command sets replaces Word's kept form of it (see [`wordcraft_doc::para::DrawingKeep`]): a new kind takes
+/// its own geometry (`geom`), a fill colour sent makes the fill that solid colour (`fill`), and a line colour sent makes the line that
+/// solid colour, keeping its dashes, joins and ends (`line_colour`) — as Word does when a colour is picked.
+fn forget_kept(o: &mut InlineObject, geom: bool, fill: bool, line_colour: bool) {
+    let Some(f) = o.float_mut() else { return };
+    let Some(k) = f.kept.as_deref() else { return };
+    let mut k = k.clone();
+    if geom {
+        (k.geom, k.geom_kind) = (None, None);
+    }
+    if fill {
+        (k.fill, k.fill_read) = (None, None);
+    }
+    if line_colour && k.ln.is_some() {
+        k.ln_colour_set = true;
+    }
+    f.kept = (!k.is_empty()).then(|| std::sync::Arc::new(k));
 }
 
 fn with_obj(s: &mut Session, f: impl Fn(&mut InlineObject)) -> CmdResult {
@@ -1283,6 +1306,10 @@ fn reset(s: &mut Session, _: &Value) -> CmdResult {
         if let InlineObject::Image { media, crop, stroke, stroke_width, float, .. } = o {
             *media = orig.clone();
             *crop = [0.0; 4];
+            // WHIQ (item 74): Word's picture style (its shape, effects, 3-D) goes too, and the room kept for its effects.
+            if float.kept.take().is_some() {
+                float.effect = [0.0; 4];
+            }
             // WHIQ (item 72): Word's Reset Picture discards the picture's formatting, its border too, and the room kept for it
             if stroke.is_some() {
                 let half = *stroke_width / 2.0;
@@ -1546,16 +1573,18 @@ fn group(s: &mut Session, _: &Value) -> CmdResult {
             let mut obj = obj.clone();
             obj.set_size(cw, ch);
             if let Some(f) = obj.float_mut() {
-                // Each member keeps its own alt text.
+                // Each member keeps its own alt text, and what Word wrote on it beyond the model (item 74).
                 let alt = std::mem::take(&mut f.alt);
-                *f = Float { alt, ..Float::default() };
+                let kept = f.kept.take();
+                *f = Float { alt, kept, ..Float::default() };
                 f.set_spin(spin);
             }
             GroupChild { x: x - x0, y: y - y0, obj }
         })
         .collect();
     // The group takes the first member's placement; its members keep their own alt text.
-    let mut float = found.first().and_then(|(o, _)| o.frame()).map(|(_, _, f)| Float { alt: Default::default(), ..f.clone() }).unwrap_or_default();
+    let mut float =
+        found.first().and_then(|(o, _)| o.frame()).map(|(_, _, f)| Float { alt: Default::default(), kept: None, ..f.clone() }).unwrap_or_default();
     float.set_spin(Spin::default());
     let grouped = InlineObject::Group { w, h, float, ch_w: w, ch_h: h, children, canvas: None };
     // Take the members out, last first so the earlier positions hold, and put the group where
@@ -1606,9 +1635,24 @@ fn ungroup(s: &mut Session, _: &Value) -> CmdResult {
             // Grown to its smallest size about its centre, so it stays centred where it was.
             let (x, y) = (x - (mw - cw) / 2.0, y - (mh - ch) / 2.0);
             if let Some(f) = c.float_mut() {
-                // Each member keeps its own alt text; the group's placement is shared out.
+                // Each member keeps its own alt text and what Word wrote on it (item 74) — not the group's — but a fill taken from
+                // the group, which has no meaning outside one; the group's placement is shared out.
                 let alt = std::mem::take(&mut f.alt);
-                *f = Float { x: (float.x + x).clamp(-MAX_OFFSET, MAX_OFFSET), y: (float.y + y).clamp(-MAX_OFFSET, MAX_OFFSET), alt, ..float.clone() };
+                let kept = f.kept.take().map(|k| {
+                    let mut k = (*k).clone();
+                    if k.fill.as_deref().is_some_and(|x| x.starts_with("<a:grpFill")) {
+                        (k.fill, k.fill_read) = (None, None);
+                    }
+                    k
+                });
+                let kept = kept.filter(|k| !k.is_empty()).map(std::sync::Arc::new);
+                *f = Float {
+                    x: (float.x + x).clamp(-MAX_OFFSET, MAX_OFFSET),
+                    y: (float.y + y).clamp(-MAX_OFFSET, MAX_OFFSET),
+                    alt,
+                    kept,
+                    ..float.clone()
+                };
                 f.set_spin(spin);
             }
             c

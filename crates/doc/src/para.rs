@@ -240,14 +240,19 @@ pub struct DrawingKeep {
     /// model's fill is unchanged (a theme colour or a gradient stays one).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<String>,
+    /// The fill colour the model read from it (`None`: no fill), meaningful while `fill` is kept.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill_read: Option<Option<crate::props::Rgb>>,
+    pub fill_read: Option<crate::props::Rgb>,
     /// The line (`a:ln`) as read, and the outline the model read from it ([`DrawingKeep::outline`]): written whole while the
     /// outline is unchanged; changed, the new colour and weight keep its dashes, joins, ends and compound type.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ln: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ln_read: Option<Outline>,
+    /// A colour was set on the line by a command: the line is that solid colour (with the kept dashes, joins and ends), not
+    /// Word's own fill of it, even when the colour is the one read.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ln_colour_set: bool,
     /// The effects (`a:effectLst` or `a:effectDag`) as read: written whole while the effects the model holds (a shape's
     /// shadow, glow and soft edges) are those it read; changed, those come from the model and the others from here.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -61,10 +61,16 @@ pub(crate) fn drawing_keep(
     use crate::write::story::{effect_list, model_fill, model_line, model_pic_line, same_as_model};
     let sppr = sppr?;
     let mut k = DrawingKeep::default();
+    // A part that points at another part of the package (a picture fill's `r:embed`) is not kept: its relationship is not
+    // carried, and the model's form of it is written (as before).
+    fn rels(e: &El) -> bool {
+        e.attrs.iter().any(|(n, _)| n.starts_with("r:")) || e.els().any(rels)
+    }
+    let keepable = |e: &&El| !rels(e);
     let adjusted = |g: &El| g.child("a:avLst").is_some_and(|l| l.els().next().is_some());
     match (kind, sppr.child("a:prstGeom"), sppr.child("a:custGeom")) {
         // A picture: any shape but a plain rectangle (Word's rounded, oval and other picture styles).
-        (None, _, Some(g)) => k.geom = Some(g.to_xml_ext()),
+        (None, _, Some(g)) if keepable(&g) => k.geom = Some(g.to_xml_ext()),
         (None, Some(g), None) if g.attr("prst") != Some("rect") || adjusted(g) => k.geom = Some(g.to_xml_ext()),
         // A shape: a preset the model draws as another (a cloud as an ellipse, a star of 10 points as one of 5), or
         // adjustments it does not hold (a rounded rectangle's corner it does).
@@ -81,26 +87,26 @@ pub(crate) fn drawing_keep(
     let fill_el =
         sppr.els().find(|e| matches!(e.name.as_str(), "a:noFill" | "a:solidFill" | "a:gradFill" | "a:blipFill" | "a:pattFill" | "a:grpFill"));
     // A picture's fill is not modelled: any is kept.
-    if let Some(f) = fill_el.filter(|f| kind.is_none() || !same_as_model(f, |w| model_fill(w, paint.fill))) {
+    if let Some(f) = fill_el.filter(keepable).filter(|f| kind.is_none() || !same_as_model(f, |w| model_fill(w, paint.fill))) {
         k.fill = Some(f.to_xml_ext());
-        k.fill_read = Some(fill);
+        k.fill_read = fill;
     }
     let plain_line = |ln: &El| match (kind, paint.extra) {
         (None, _) => same_as_model(ln, |w| model_pic_line(w, stroke, stroke_width)),
         (Some(_), Some(extra)) => same_as_model(ln, |w| model_line(w, stroke, stroke_width, paint.alpha, paint.ink, extra)),
         (Some(_), None) => false,
     };
-    if let Some(ln) = sppr.child("a:ln").filter(|ln| !plain_line(ln)) {
+    if let Some(ln) = sppr.child("a:ln").filter(keepable).filter(|ln| !plain_line(ln)) {
         k.ln = Some(ln.to_xml_ext());
         k.ln_read = Some(DrawingKeep::outline(stroke, stroke_width, arrows));
     }
     let plain_effects = |e: &El| kind.is_some() && effects.is_some_and(|fx| same_as_model(e, |w| effect_list(w, fx)));
-    if let Some(e) = sppr.child("a:effectLst").or_else(|| sppr.child("a:effectDag")).filter(|e| !plain_effects(e)) {
+    if let Some(e) = sppr.child("a:effectLst").or_else(|| sppr.child("a:effectDag")).filter(keepable).filter(|e| !plain_effects(e)) {
         k.effects = Some(e.to_xml_ext());
         k.effects_read = effects.cloned();
     }
     for n in ["a:scene3d", "a:sp3d"] {
-        if let Some(e) = sppr.child(n) {
+        if let Some(e) = sppr.child(n).filter(keepable) {
             k.three_d.push_str(&e.to_xml_ext());
         }
     }

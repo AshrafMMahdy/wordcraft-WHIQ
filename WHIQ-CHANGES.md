@@ -859,3 +859,9 @@ ends and compound lines, shadows, reflections, glows, soft edges, bevels and 3-D
 what changed is the model's (a new border colour keeps its dashes; a new shadow keeps the reflection). A drawing WordCraft wrote
 keeps nothing extra. Command answers leave this Word XML out. Word's 28-style Picture Styles gallery, effect commands and drawing
 a picture's effects were weighed and not built (platform docs/REJECTED-DECISIONS.md, item 74).
+Blind review (item 74): a line whose colour and weight came from the shape's style is completed with the model's when edited
+(WordCraft does not write the style); Group and Ungroup keep each member's own Word formatting; parts pointing at other parts of
+the file (a picture fill) are not kept; Change Shape takes the new kind's geometry; Reset Picture discards Word's picture style;
+a recoloured line keeps its arrowheads' type and size, a line given only a new weight keeps Word's colour, and each effect stays
+Word's while unchanged; the .wordcraft JSON keeps everything kept; kept XML is written only when well-formed and of the right
+kind; a colour picked makes a gradient or theme-coloured fill or line that solid colour.

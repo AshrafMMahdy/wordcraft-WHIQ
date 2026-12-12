@@ -1118,7 +1118,7 @@ impl Writer<'_> {
         xfrm(w, off, *iw, *ih, float.spin());
         // What Word wrote beyond the model — its shape, fill, line details, effects and 3-D — as written (item 74).
         let kept = float.kept.as_deref();
-        match kept.and_then(|k| k.geom.as_deref()) {
+        match kept_part(kept.and_then(|k| k.geom.as_deref()), &["a:prstGeom", "a:custGeom"]) {
             Some(g) => w.raw(g),
             None => {
                 w.open("a:prstGeom", &[("prst", "rect")]);
@@ -1126,17 +1126,19 @@ impl Writer<'_> {
                 w.close("a:prstGeom");
             }
         }
-        if let Some(f) = kept.and_then(|k| k.fill.as_deref()) {
+        if let Some(f) = kept_part(kept.and_then(|k| k.fill.as_deref()), &FILLS) {
             w.raw(f);
         }
         // Picture Border, as Word writes it: the picture's own line.
         let now = wordcraft_doc::para::DrawingKeep::outline(*stroke, *stroke_width, (false, false));
         kept_line(w, now, kept, true, |w| model_pic_line(w, *stroke, *stroke_width));
         if let Some(k) = kept {
-            if let Some(e) = k.effects.as_deref() {
+            if let Some(e) = kept_part(k.effects.as_deref(), &["a:effectLst", "a:effectDag"]) {
                 w.raw(e);
             }
-            w.raw(&k.three_d);
+            if let Some(t) = kept_part(Some(&k.three_d), &["a:scene3d", "a:sp3d"]) {
+                w.raw(t);
+            }
         }
         w.close("pic:spPr");
         w.close("pic:pic");
@@ -1176,7 +1178,7 @@ impl Writer<'_> {
         let prst = crate::read::shape_style::preset_name(*kind);
         // What Word wrote beyond the model, kept for the save (item 74).
         let kept = float.kept.as_deref();
-        let kept_geom = kept.filter(|k| k.geom_kind == Some(*kind)).and_then(|k| k.geom.as_deref());
+        let kept_geom = kept_part(kept.filter(|k| k.geom_kind == Some(*kind)).and_then(|k| k.geom.as_deref()), &["a:prstGeom", "a:custGeom"]);
         match geom {
             Some(f) => cust_geom(w, f, *sw, *sh),
             None if kept_geom.is_some() => w.raw(kept_geom.unwrap_or_default()),
@@ -1197,7 +1199,7 @@ impl Writer<'_> {
         let alpha = geom.map_or(1.0, |f| f.alpha);
         let ink = geom.is_some_and(|f| f.is_ink());
         let fill_now = fill.filter(|_| !ink && !kind.is_open());
-        match kept.filter(|k| k.fill_read == Some(*fill)).and_then(|k| k.fill.as_deref()) {
+        match kept_part(kept.filter(|k| k.fill_read == *fill && fill_now.is_some() == fill.is_some()).and_then(|k| k.fill.as_deref()), &FILLS) {
             // Unchanged: Word's own fill (a theme colour, a gradient).
             Some(f) => w.raw(f),
             None => model_fill(w, fill_now),
@@ -1205,8 +1207,8 @@ impl Writer<'_> {
         let now = wordcraft_doc::para::DrawingKeep::outline(*stroke, *stroke_width, (extra.arrow_start, extra.arrow_end));
         kept_line(w, now, kept, false, |w| model_line(w, *stroke, *stroke_width, alpha, ink, extra));
         kept_effects(w, effects, kept, |w| effect_list(w, effects));
-        if let Some(k) = kept {
-            w.raw(&k.three_d);
+        if let Some(t) = kept_part(kept.map(|k| k.three_d.as_str()), &["a:scene3d", "a:sp3d"]) {
+            w.raw(t);
         }
         w.close("wps:spPr");
         // Its text, within the same bounds layout shows boxes inside boxes with. A box linked
@@ -1787,74 +1789,115 @@ pub(crate) fn fragment(xml: &str) -> Option<crate::xml::El> {
     crate::xml::parse(format!("<wordcraftRoot{decls}>{xml}</wordcraftRoot>").as_bytes()).ok()?.els().next().cloned()
 }
 
-/// WHIQ (item 74): a picture's or shape's line. Word's own, whole, while the outline is the one read (`now`); changed, the
-/// model's (`model`) with the kept line's dashes, joins and compound type, and — `carry_ends`, for a picture, whose line ends the
-/// model does not hold — its ends.
-fn kept_line(
-    w: &mut W,
-    now: wordcraft_doc::para::Outline,
-    kept: Option<&wordcraft_doc::para::DrawingKeep>,
-    carry_ends: bool,
-    model: impl FnOnce(&mut W),
-) {
-    use crate::xml::Node;
-    let Some((ln, read)) = kept.and_then(|k| k.ln.as_deref().zip(k.ln_read)) else { return model(w) };
-    if read == now {
-        return w.raw(ln);
+/// A kept part (`xml`) as written back: only when it is well-formed DrawingML whose elements are all `allowed` (a part from a
+/// hand-edited .wordcraft file could hold anything; Word's own form is then left out and the model's written).
+fn kept_part<'a>(xml: Option<&'a str>, allowed: &[&str]) -> Option<&'a str> {
+    let xml = xml?;
+    let decls: String = crate::xml::NAMESPACES.iter().map(|(p, u)| format!(" xmlns:{p}=\"{u}\"")).collect();
+    let root = crate::xml::parse(format!("<wordcraftRoot{decls}>{xml}</wordcraftRoot>").as_bytes()).ok()?;
+    let ok = root.kids.iter().all(|n| match n {
+        crate::xml::Node::El(e) => allowed.contains(&e.name.as_str()),
+        crate::xml::Node::Text(t) => t.trim().is_empty(),
+    });
+    if !ok {
+        log::warn!("docx: a drawing's kept Word formatting is not well-formed or not what it should be; the model's is written");
     }
+    ok.then_some(xml)
+}
+
+/// The fill elements of DrawingML (EG_FillProperties).
+const FILLS: [&str; 6] = ["a:noFill", "a:solidFill", "a:gradFill", "a:blipFill", "a:pattFill", "a:grpFill"];
+
+/// WHIQ (item 74): a picture's or shape's line. While the outline is the one read (`now`), Word's own line, whole — completed
+/// with the model's colour and weight when Word took those from the shape's style, which WordCraft does not write. Changed, the
+/// model's line (`model`) keeping the kept line's dashes, joins and compound type; its fill while the colour is the one read (a
+/// theme colour or a gradient stays one when only the weight changes) and no colour was set by a command; and its ends while
+/// they are the ones read (an arrowhead's type and size) — or, `carry_ends`, always (a picture's, which the model does not hold).
+fn kept_line(w: &mut W, now: wordcraft_doc::para::Outline, kept: Option<&wordcraft_doc::para::DrawingKeep>, carry_ends: bool, model: impl FnOnce(&mut W)) {
+    use crate::xml::Node;
+    let colour_set = kept.is_some_and(|k| k.ln_colour_set);
+    let Some((ln, read)) = kept.and_then(|k| kept_part(k.ln.as_deref(), &["a:ln"]).zip(k.ln_read)) else { return model(w) };
     let mut m = W { s: String::new() };
     model(&mut m);
     if now.0.is_none() {
+        // No outline: the model's (no line, or none written).
         return w.raw(&m.s);
     }
-    let (Some(mut new), Some(old)) = (fragment(&m.s), fragment(ln)) else { return w.raw(&m.s) };
-    for a in ["cap", "cmpd", "algn"] {
-        if new.attr(a).is_none()
-            && let Some(v) = old.attr(a)
-        {
-            new.attrs.push((a.to_string(), v.to_string()));
-        }
-    }
-    // CT_LineProperties' order: fill, dash, join, head end, tail end, extensions.
-    let groups: [&[&str]; 6] = [
-        &["a:noFill", "a:solidFill", "a:gradFill", "a:pattFill"],
-        &["a:prstDash", "a:custDash"],
-        &["a:round", "a:bevel", "a:miter"],
-        &["a:headEnd"],
-        &["a:tailEnd"],
-        &["a:extLst"],
-    ];
+    let (Some(new), Some(old)) = (fragment(&m.s), fragment(ln)) else { return w.raw(&m.s) };
     let of = |e: &crate::xml::El, g: &[&str]| -> Vec<Node> {
         e.kids.iter().filter(|n| matches!(n, Node::El(c) if g.contains(&c.name.as_str()))).cloned().collect()
     };
+    let unchanged = read == now && !colour_set;
+    // CT_LineProperties' order: fill, dash, join, head end, tail end, extensions.
+    let groups: [&[&str]; 6] = [&FILLS[..], &["a:prstDash", "a:custDash"], &["a:round", "a:bevel", "a:miter"], &["a:headEnd"], &["a:tailEnd"], &["a:extLst"]];
+    let mut out = old.clone();
+    if unchanged {
+        // Word's own line; a colour or weight it took from the style comes from the model.
+        if out.attr("w").is_none()
+            && let Some(v) = new.attr("w")
+        {
+            out.attrs.push(("w".to_string(), v.to_string()));
+        }
+        if of(&old, &FILLS).is_empty() {
+            let mut kids = of(&new, &FILLS);
+            kids.extend(old.kids.iter().cloned());
+            out.kids = kids;
+        }
+        return w.raw(&out.to_xml_ext());
+    }
+    out.attrs = new.attrs.clone();
+    for a in ["cap", "cmpd", "algn"] {
+        if out.attr(a).is_none()
+            && let Some(v) = old.attr(a)
+        {
+            out.attrs.push((a.to_string(), v.to_string()));
+        }
+    }
     let mut kids = Vec::new();
     for (i, g) in groups.iter().enumerate() {
         let mine = of(&new, g);
-        let carry = matches!(i, 1 | 2) || (carry_ends && matches!(i, 3 | 4));
-        kids.extend(if mine.is_empty() && carry { of(&old, g) } else { mine });
+        let theirs = of(&old, g);
+        let take_old = match i {
+            // The fill: Word's while the colour is the one read and none was set.
+            0 => now.0 == read.0 && !colour_set && !theirs.is_empty(),
+            1 | 2 => mine.is_empty(),
+            // An end: Word's while the arrowhead is as read (its type and size), or a picture's always.
+            3 => (carry_ends && mine.is_empty()) || (!carry_ends && now.2 == read.2 && now.2 && !theirs.is_empty()),
+            4 => (carry_ends && mine.is_empty()) || (!carry_ends && now.3 == read.3 && now.3 && !theirs.is_empty()),
+            _ => mine.is_empty(),
+        };
+        kids.extend(if take_old { theirs } else { mine });
     }
-    new.kids = kids;
-    w.raw(&new.to_xml_ext());
+    out.kids = kids;
+    out.name = "a:ln".to_string();
+    w.raw(&out.to_xml_ext());
 }
 
-/// WHIQ (item 74): a shape's effects. Word's own, whole, while the effects the model holds are the ones read; changed, those
-/// from the model (`model`) and the others (reflection, inner shadow, blur …) as Word wrote them, in the schema's order.
+/// WHIQ (item 74): a shape's effects. Word's own, whole, while the effects the model holds are the ones read; changed, each of
+/// the shadow, glow and soft edges is Word's while it is the one read and the model's when it changed, and the others (reflection,
+/// inner shadow, blur …) are Word's, in the schema's order.
 fn kept_effects(w: &mut W, now: &ShapeEffects, kept: Option<&wordcraft_doc::para::DrawingKeep>, model: impl FnOnce(&mut W)) {
     use crate::xml::Node;
     let Some(k) = kept else { return model(w) };
-    let Some(e) = k.effects.as_deref() else { return model(w) };
-    if k.effects_read.as_ref() == Some(now) {
+    let Some(e) = kept_part(k.effects.as_deref(), &["a:effectLst", "a:effectDag"]) else { return model(w) };
+    let read = k.effects_read.as_ref();
+    if read == Some(now) {
         return w.raw(e);
     }
     let mut m = W { s: String::new() };
     model(&mut m);
     let Some(old) = fragment(e).filter(|o| o.name == "a:effectLst") else { return w.raw(&m.s) };
     let new = fragment(&m.s);
-    const MODELLED: [&str; 3] = ["a:glow", "a:outerShdw", "a:softEdge"];
     const ORDER: [&str; 8] = ["a:blur", "a:fillOverlay", "a:glow", "a:innerShdw", "a:outerShdw", "a:prstShdw", "a:reflection", "a:softEdge"];
     let mut kids = Vec::new();
     for name in ORDER {
-        let from = if MODELLED.contains(&name) { new.as_ref() } else { Some(&old) };
+        let same = match name {
+            "a:glow" => read.is_some_and(|r| r.glow == now.glow),
+            "a:outerShdw" => read.is_some_and(|r| r.shadow == now.shadow),
+            "a:softEdge" => read.is_some_and(|r| r.soft_edge == now.soft_edge),
+            _ => true,
+        };
+        let from = if same { Some(&old) } else { new.as_ref() };
         if let Some(src) = from {
             kids.extend(src.kids.iter().filter(|n| matches!(n, Node::El(c) if c.name == name)).cloned());
         }

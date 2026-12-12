@@ -159,3 +159,109 @@ fn a_commands_answer_leaves_out_the_kept_word_xml() {
     let InlineObject::Image { float, .. } = picture(&s) else { panic!() };
     assert!(float.kept.is_some(), "still kept for the save");
 }
+
+/// A document read from a .docx with a picture holding Word's picture style (an oval, a dashed theme-coloured line, a shadow, a
+/// bevel) and a cloud shape with a theme fill, both selectable.
+fn styled() -> Session {
+    let png = png(4, 2);
+    let pic = r#"<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom><a:ln w="28575"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill><a:prstDash val="dash"/></a:ln><a:effectLst><a:outerShdw blurRad="76200" dist="38100" dir="2700000" algn="tl" rotWithShape="0"><a:prstClr val="black"><a:alpha val="40000"/></a:prstClr></a:outerShdw></a:effectLst><a:sp3d><a:bevelT/></a:sp3d>"#;
+    let mut s = with_picture(4, 2, 100.0);
+    let docx = wordcraft_docx::write(&s.doc).unwrap();
+    // Put Word's style on the picture WordCraft wrote, as Word would.
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&docx)).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..zip.len() {
+        let mut f = zip.by_index(i).unwrap();
+        let mut b = Vec::new();
+        std::io::Read::read_to_end(&mut f, &mut b).unwrap();
+        if f.name() == "word/document.xml" {
+            let x = String::from_utf8(b).unwrap();
+            let x = x.replacen(r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>"#, &format!("{pic}</pic:spPr>"), 1);
+            b = x.into_bytes();
+        }
+        out.start_file(f.name(), zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut out, &b).unwrap();
+    }
+    let bytes = out.finish().unwrap().into_inner();
+    let _ = png;
+    s.doc = wordcraft_docx::read(&bytes).unwrap();
+    s.run("caret.docStart", &json!({})).unwrap();
+    s.run("caret.right", &json!({"extend": true})).unwrap();
+    s
+}
+
+fn saved(s: &Session) -> String {
+    let docx = wordcraft_docx::write(&s.doc).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&docx)).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    xml
+}
+
+#[test]
+fn word_picture_style_through_commands() {
+    let s = styled();
+    let InlineObject::Image { float, .. } = picture(&s) else { panic!() };
+    assert!(float.kept.is_some(), "the picture style is kept on read");
+    // A colour picked is that solid colour, even the one read, with the dashes kept.
+    let mut s = styled();
+    let InlineObject::Image { stroke, .. } = picture(&s) else { panic!() };
+    s.run("picture.border", &json!({"color": stroke.unwrap().hex()})).unwrap();
+    let out = saved(&s);
+    assert!(out.contains(&format!(r#"<a:srgbClr val="{}"/></a:solidFill><a:prstDash val="dash"/>"#, stroke.unwrap().hex())), "{out}");
+    assert!(out.contains(r#"prst="ellipse""#) && out.contains("<a:bevelT/>"), "{out}");
+    // Reset Picture discards Word's picture style.
+    let mut s = styled();
+    s.run("picture.reset", &json!({})).unwrap();
+    let out = saved(&s);
+    assert!(!out.contains(r#"prst="ellipse""#) && !out.contains("bevelT") && !out.contains("outerShdw"), "{out}");
+    // Through the .wordcraft JSON and back: the same document, still written with Word's style.
+    let s = styled();
+    let json = serde_json::to_string(&s.doc).unwrap();
+    let back: wordcraft_doc::Document = serde_json::from_str(&json).unwrap();
+    assert_eq!(serde_json::to_string(&back).unwrap(), json);
+    let InlineObject::Image { float: f1, .. } = picture(&s) else { panic!() };
+    let mut s2 = Session::new(back);
+    s2.run("caret.docStart", &json!({})).unwrap();
+    s2.run("caret.right", &json!({"extend": true})).unwrap();
+    let InlineObject::Image { float: f2, .. } = picture(&s2) else { panic!() };
+    assert_eq!(f1.kept, f2.kept, "kept the same through JSON");
+}
+
+#[test]
+fn group_ungroup_and_change_shape_keep_each_members_own() {
+    let mut s = styled();
+    // Floating, with a second, plain floating picture; both grouped.
+    s.run("arrange.wrap", &json!({"wrap": "square"})).unwrap();
+    s.run("caret.docEnd", &json!({})).unwrap();
+    s.run("insert.picture", &json!({"data": crate::cmd::insert::base64_encode(&png(4, 2)), "width": 60})).unwrap();
+    s.run("arrange.wrap", &json!({"wrap": "square"})).unwrap();
+    s.run("caret.docEnd", &json!({})).unwrap();
+    s.run("select.addObject", &json!({"index": 0})).unwrap();
+    s.run("select.addObject", &json!({"index": 1})).unwrap();
+    s.run("arrange.group", &json!({})).unwrap();
+    let out = saved(&s);
+    assert!(out.contains(r#"prst="ellipse""#) && out.contains("<a:bevelT/>"), "a member keeps its picture style in the group\n{out}");
+    assert_eq!(out.matches("<a:bevelT/>").count(), 1, "only that member\n{out}");
+    s.run("arrange.ungroup", &json!({})).unwrap();
+    let out = saved(&s);
+    assert_eq!((out.matches(r#"prst="ellipse""#).count(), out.matches("<a:bevelT/>").count()), (1, 1), "each member its own\n{out}");
+    // Change Shape takes the new kind's geometry.
+    let mut s = Session::new(wordcraft_doc::Document::from_text("Hello"));
+    s.run("insert.shape", &json!({"kind": "ellipse"})).unwrap();
+    if let Some((pos, _)) = crate::cmd::objects::selected(&s) {
+        let para = s.doc.para_mut(pos.story, &pos.path).unwrap();
+        if let Some(o) = para.object_at_mut(pos.off)
+            && let Some(f) = o.float_mut()
+        {
+            f.kept = Some(std::sync::Arc::new(wordcraft_doc::para::DrawingKeep {
+                geom: Some(r#"<a:prstGeom prst="cloud"><a:avLst/></a:prstGeom>"#.into()),
+                geom_kind: Some(wordcraft_doc::para::ShapeKind::Ellipse),
+                ..Default::default()
+            }));
+        }
+    }
+    assert!(saved(&s).contains(r#"prst="cloud""#));
+    s.run("shape.change", &json!({"kind": "ellipse"})).unwrap();
+    assert!(saved(&s).contains(r#"prst="ellipse""#) && !saved(&s).contains("cloud"));
+}
