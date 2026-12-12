@@ -2216,14 +2216,6 @@ preview	Title	Tytuł
 	URGENT	PILNE
 	Plain Table 1	Prosta tabela 1
 	Grid Table 1 Light	Tabela z siatką 1 — jasna
-	Grid Table 4 – Blue	Tabela z siatką 4 — niebieska
-	Grid Table 4 – Green	Tabela z siatką 4 — zielona
-	Grid Table 4 – Orange	Tabela z siatką 4 — pomarańczowa
-	Grid Table 4 – Purple	Tabela z siatką 4 — fioletowa
-	List Table 3 – Blue	Tabela listy 3 — niebieska
-	List Table 3 – Green	Tabela listy 3 — zielona
-	List Table 3 – Orange	Tabela listy 3 — pomarańczowa
-	List Table 3 – Purple	Tabela listy 3 — fioletowa
 	Convert between built-up and linear form	Konwertuj między postacią profesjonalną a liniową
 	Justification of a display equation	Wyrównanie równania wyświetlanego w osobnym wierszu
 	Number the equation; the number sits at the right margin (or type # then the number)	Numeruj równanie; numer jest umieszczany przy prawym marginesie (lub wpisz # i numer)
@@ -2633,3 +2625,11 @@ preview	Title	Tytuł
 	Find Anchor	Znajdź zakotwiczenie
 	Import Markdown	Importuj Markdown
 	Apply Theme	Zastosuj motyw
+	Grid Table 4 Accent 1	Tabela z siatką 4 — akcent 1
+	List Table 3 Accent 1	Tabela listy 3 — akcent 1
+	Grid Table 4 Accent 2	Tabela z siatką 4 — akcent 2
+	List Table 3 Accent 2	Tabela listy 3 — akcent 2
+	Grid Table 4 Accent 3	Tabela z siatką 4 — akcent 3
+	List Table 3 Accent 3	Tabela listy 3 — akcent 3
+	Grid Table 4 Accent 4	Tabela z siatką 4 — akcent 4
+	List Table 3 Accent 4	Tabela listy 3 — akcent 4

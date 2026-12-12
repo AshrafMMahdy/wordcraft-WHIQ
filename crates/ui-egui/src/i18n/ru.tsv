@@ -1160,14 +1160,6 @@ preview	Title	Пример
 	Studio	Студия
 	Plain Table 1	Простая таблица 1
 	Grid Table 1 Light	Таблица-сетка 1, светлая
-	Grid Table 4 – Blue	Таблица-сетка 4 — синяя
-	Grid Table 4 – Green	Таблица-сетка 4 — зелёная
-	Grid Table 4 – Orange	Таблица-сетка 4 — оранжевая
-	Grid Table 4 – Purple	Таблица-сетка 4 — фиолетовая
-	List Table 3 – Blue	Таблица-список 3 — синяя
-	List Table 3 – Green	Таблица-список 3 — зелёная
-	List Table 3 – Orange	Таблица-список 3 — оранжевая
-	List Table 3 – Purple	Таблица-список 3 — фиолетовая
 	Convert between built-up and linear form	Переключить между профессиональным и линейным видом
 	Justification of a display equation	Выравнивание отдельного уравнения
 	Number the equation; the number sits at the right margin (or type # then the number)	Пронумеровать уравнение; номер стоит у правого поля (или введите # и номер)
@@ -2641,3 +2633,11 @@ preview	Title	Пример
 	Find Anchor	Найти опорный текст
 	Import Markdown	Импорт Markdown
 	Apply Theme	Применить тему
+	Grid Table 4 Accent 1	Таблица-сетка 4 — акцент 1
+	List Table 3 Accent 1	Таблица-список 3 — акцент 1
+	Grid Table 4 Accent 2	Таблица-сетка 4 — акцент 2
+	List Table 3 Accent 2	Таблица-список 3 — акцент 2
+	Grid Table 4 Accent 3	Таблица-сетка 4 — акцент 3
+	List Table 3 Accent 3	Таблица-список 3 — акцент 3
+	Grid Table 4 Accent 4	Таблица-сетка 4 — акцент 4
+	List Table 3 Accent 4	Таблица-список 3 — акцент 4

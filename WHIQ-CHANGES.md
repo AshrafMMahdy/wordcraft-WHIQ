@@ -809,5 +809,9 @@ WordCraft's built-in table styles were 13 of its own ("Grid Table 4 – Blue", i
 They are now Word's: Normal Table, Table Grid, Plain Table 1, Grid Table 1 Light, and Grid Table 4 and List Table 3 in Accents 1–4
 (GridTable4-Accent1 …, "Grid Table 4 Accent 1" …), each with Word's own definition (borders, header and total rows, first and
 last columns, bands and corner cells, from the definitions Word writes) and coloured from the document's theme with Word's tints
-and shades. Table Grid is based on Normal Table, as Word's. Also: the change report's 40 characters of context marked as agreed
+and shades (on the HSL lightness, rounded down, as Word's values are; the .docx reader's theme tints use the same arithmetic now,
+they were one step off). Design › Themes recolours the built-in table styles a document holds as built; a Style Set leaves table
+styles alone. Table Grid is based on Normal Table, and Normal Table carries Word's 5.4 pt side cell margins, as Word's. Drawing:
+the left/right edges a header, band or corner cell sets between inner cells are kept (they were lost), and an edge two cells
+share is drawn once, by Word's conflict rule (both were drawn). The old names' translations are gone. Also: the change report's 40 characters of context marked as agreed
 (item 70.7).

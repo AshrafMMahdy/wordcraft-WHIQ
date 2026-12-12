@@ -897,17 +897,15 @@ fn p_style() -> Style {
 /// Word's built-in table styles that WordCraft offers, as Word defines them in styles.xml (WHIQ item 71: they were styles of our
 /// own — "Grid Table 4 – Blue", id GridTable4AccentBlue, … — that Word did not know): Normal Table, Plain Table 1, Grid Table 1
 /// Light, and Grid Table 4 and List Table 3 in Accents 1–4. Their colours are `theme`'s (dk1 lt1 dk2 lt2 accent1..6), with Word's
-/// tints and shades (`w:themeTint`, `w:themeShade`); a theme that lacks a colour takes the default theme's, as the .docx writer
-/// does. Source: the definitions Word writes (sz in eighths of a point, tint and shade bytes out of 255).
+/// tints and shades (`w:themeTint`, `w:themeShade`, [`Rgb::theme_tint`]); a theme that lacks a colour takes the default theme's,
+/// as the .docx writer does. Source: the definitions Word writes (sz in eighths of a point, tint and shade bytes out of 255).
 fn table_styles(theme: &[Rgb]) -> Vec<Style> {
     use crate::THEME_COLORS;
     let color = |i: usize| theme.get(i).copied().unwrap_or(THEME_COLORS[i]);
     let (text1, background1) = (color(0), color(1));
-    let mix = |c: Rgb, f: &dyn Fn(u32) -> u32| Rgb(f(c.0 as u32) as u8, f(c.1 as u32) as u8, f(c.2 as u32) as u8);
-    // w:themeTint t: toward white; w:themeShade s: toward black — whole numbers, rounded down, as Word's own values are
-    // (accent1 4472C4 at tint 99 is 8EAADB)
-    let tint = |c: Rgb, t: u8| mix(c, &|v| (v * t as u32 + 255 * (255 - t as u32)) / 255);
-    let shade = |c: Rgb, s: u8| mix(c, &|v| v * s as u32 / 255);
+    // w:themeTint t: toward white; w:themeShade s: toward black (Word's arithmetic, on the HSL lightness)
+    let tint = |c: Rgb, t: u8| c.theme_tint(t);
+    let shade = |c: Rgb, s: u8| c.theme_shade(s);
     let line = |style: BorderStyle, eighths: f32, c: Rgb| Border { style, width: eighths / 8.0, color: Some(c), space: 0.0 };
     let single = |c: Rgb| line(BorderStyle::Single, 4.0, c);
     let double = |c: Rgb, eighths: f32| line(BorderStyle::Double, eighths, c);
@@ -933,7 +931,18 @@ fn table_styles(theme: &[Rgb]) -> Vec<Style> {
             ..Default::default()
         }
     };
-    let mut v = vec![Style { id: "TableNormal".into(), name: "Normal Table".into(), kind: StyleKind::Table, hidden: true, builtin: true, ..Default::default() }];
+    // Normal Table as Word defines it: 5.4 pt left and right cell margins (108 twips), priority 99, hidden (WHIQ item 71: the
+    // margins were only the layout's own default, so a file did not say them)
+    let mut v = vec![Style {
+        id: "TableNormal".into(),
+        name: "Normal Table".into(),
+        kind: StyleKind::Table,
+        hidden: true,
+        builtin: true,
+        priority: Some(99),
+        table: Some(TableStyleParts { cell_margins: Some([0.0, 5.4, 0.0, 5.4]), ..Default::default() }),
+        ..Default::default()
+    }];
     // Plain Table 1
     let gray = shade(background1, 0xBF);
     let band = shade(background1, 0xF2);

@@ -1157,14 +1157,6 @@
 	Studio	Stúdió
 	Plain Table 1	Egyszerű táblázat 1
 	Grid Table 1 Light	Rácsos táblázat 1, világos
-	Grid Table 4 – Blue	Rácsos táblázat 4 – kék
-	Grid Table 4 – Green	Rácsos táblázat 4 – zöld
-	Grid Table 4 – Orange	Rácsos táblázat 4 – narancs
-	Grid Table 4 – Purple	Rácsos táblázat 4 – lila
-	List Table 3 – Blue	Listatáblázat 3 – kék
-	List Table 3 – Green	Listatáblázat 3 – zöld
-	List Table 3 – Orange	Listatáblázat 3 – narancs
-	List Table 3 – Purple	Listatáblázat 3 – lila
 	Convert between built-up and linear form	Váltás a kétdimenziós és a lineáris alak között
 	Justification of a display equation	A kiemelt egyenlet igazítása
 	Number the equation; the number sits at the right margin (or type # then the number)	Az egyenlet számozása; a szám a jobb margónál áll (vagy írj # jelet, majd a számot)
@@ -2639,3 +2631,11 @@
 	Find Anchor	Horgony keresése
 	Import Markdown	Markdown importálása
 	Apply Theme	Téma alkalmazása
+	Grid Table 4 Accent 1	Rácsos táblázat 4 – 1. jelölőszín
+	List Table 3 Accent 1	Listatáblázat 3 – 1. jelölőszín
+	Grid Table 4 Accent 2	Rácsos táblázat 4 – 2. jelölőszín
+	List Table 3 Accent 2	Listatáblázat 3 – 2. jelölőszín
+	Grid Table 4 Accent 3	Rácsos táblázat 4 – 3. jelölőszín
+	List Table 3 Accent 3	Listatáblázat 3 – 3. jelölőszín
+	Grid Table 4 Accent 4	Rácsos táblázat 4 – 4. jelölőszín
+	List Table 3 Accent 4	Listatáblázat 3 – 4. jelölőszín

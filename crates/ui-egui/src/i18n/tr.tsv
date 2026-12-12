@@ -1159,14 +1159,6 @@ preview	Title	Örnek
 	Studio	Stüdyo
 	Plain Table 1	Düz Tablo 1
 	Grid Table 1 Light	Kılavuz Tablo 1 Açık
-	Grid Table 4 – Blue	Kılavuz Tablo 4 – Mavi
-	Grid Table 4 – Green	Kılavuz Tablo 4 – Yeşil
-	Grid Table 4 – Orange	Kılavuz Tablo 4 – Turuncu
-	Grid Table 4 – Purple	Kılavuz Tablo 4 – Mor
-	List Table 3 – Blue	Liste Tablosu 3 – Mavi
-	List Table 3 – Green	Liste Tablosu 3 – Yeşil
-	List Table 3 – Orange	Liste Tablosu 3 – Turuncu
-	List Table 3 – Purple	Liste Tablosu 3 – Mor
 	Convert between built-up and linear form	Biçimlendirilmiş ve doğrusal biçim arasında dönüştür
 	Justification of a display equation	Denklemin hizalaması
 	Number the equation; the number sits at the right margin (or type # then the number)	Denklemi numaralandır; numara sağ kenar boşluğunda yer alır (veya # yazıp numarayı girin)
@@ -2640,3 +2632,11 @@ preview	Title	Örnek
 	Find Anchor	Bağlayıcı bul
 	Import Markdown	Markdown içeri aktar
 	Apply Theme	Temayı uygula
+	Grid Table 4 Accent 1	Kılavuz Tablo 4 – Vurgu 1
+	List Table 3 Accent 1	Liste Tablosu 3 – Vurgu 1
+	Grid Table 4 Accent 2	Kılavuz Tablo 4 – Vurgu 2
+	List Table 3 Accent 2	Liste Tablosu 3 – Vurgu 2
+	Grid Table 4 Accent 3	Kılavuz Tablo 4 – Vurgu 3
+	List Table 3 Accent 3	Liste Tablosu 3 – Vurgu 3
+	Grid Table 4 Accent 4	Kılavuz Tablo 4 – Vurgu 4
+	List Table 3 Accent 4	Liste Tablosu 3 – Vurgu 4

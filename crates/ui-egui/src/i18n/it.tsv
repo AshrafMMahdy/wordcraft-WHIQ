@@ -2227,10 +2227,6 @@
 	Grave	Accento grave
 	Greek Letters	Lettere greche
 	Grid Table 1 Light	Tabella griglia 1 chiara
-	Grid Table 4 – Blue	Tabella griglia 4 – Blu
-	Grid Table 4 – Green	Tabella griglia 4 – Verde
-	Grid Table 4 – Orange	Tabella griglia 4 – Arancione
-	Grid Table 4 – Purple	Tabella griglia 4 – Viola
 	Grouping Character Above	Carattere di raggruppamento sopra
 	Grouping Character Below	Carattere di raggruppamento sotto
 	Hat	Cappello
@@ -2286,10 +2282,6 @@
 	Line Number	Numero di riga
 	Linear Fraction	Frazione lineare
 	List Paragraph	Paragrafo elenco
-	List Table 3 – Blue	Tabella elenco 3 – Blu
-	List Table 3 – Green	Tabella elenco 3 – Verde
-	List Table 3 – Orange	Tabella elenco 3 – Arancione
-	List Table 3 – Purple	Tabella elenco 3 – Viola
 	Logarithm	Logaritmo
 	Logarithm with Base	Logaritmo con base
 	Logical AND	AND logico
@@ -2652,3 +2644,11 @@ preview	Title	Esempio
 	Find Anchor	Trova ancoraggio
 	Import Markdown	Importa Markdown
 	Apply Theme	Applica tema
+	Grid Table 4 Accent 1	Tabella griglia 4 – Colore 1
+	List Table 3 Accent 1	Tabella elenco 3 – Colore 1
+	Grid Table 4 Accent 2	Tabella griglia 4 – Colore 2
+	List Table 3 Accent 2	Tabella elenco 3 – Colore 2
+	Grid Table 4 Accent 3	Tabella griglia 4 – Colore 3
+	List Table 3 Accent 3	Tabella elenco 3 – Colore 3
+	Grid Table 4 Accent 4	Tabella griglia 4 – Colore 4
+	List Table 3 Accent 4	Tabella elenco 3 – Colore 4

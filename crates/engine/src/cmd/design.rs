@@ -126,9 +126,26 @@ fn set_accent(s: &mut Session, accent: Rgb) {
     }
 }
 
+/// WHIQ (item 71): Word's built-in table styles take the theme's colours, so a new theme recolours those the document holds as
+/// they were built for the old one (a style changed in the file, or by the user, keeps its colours: the document stores a
+/// table style's colours, not the theme slots they came from).
+fn retheme_table_styles(s: &mut Session, old: &[Rgb]) {
+    let was = wordcraft_doc::StyleSheet::builtin_themed(old);
+    let now = wordcraft_doc::StyleSheet::builtin_themed(&s.doc.settings.theme_colors);
+    for st in s.doc.styles.styles.iter_mut().filter(|x| x.kind == wordcraft_doc::StyleKind::Table) {
+        if let (Some(a), Some(b)) = (was.get(&st.id), now.get(&st.id))
+            && st.table == a.table
+            && st.name == a.name
+        {
+            st.table = b.table.clone();
+        }
+    }
+}
+
 fn theme(s: &mut Session, v: &Value) -> CmdResult {
     let name = p::req_str(v, "name")?;
     let t = THEMES.iter().find(|t| t.0.eq_ignore_ascii_case(name)).ok_or_else(|| CmdError::Params(format!("unknown theme `{name}`")))?;
+    let old = s.doc.settings.theme_colors.clone();
     set_fonts(s, t.1, t.2);
     set_accent(s, t.3[0]);
     s.doc.settings.theme_name = t.0.into();
@@ -139,13 +156,14 @@ fn theme(s: &mut Session, v: &Value) -> CmdResult {
         }
     }
     s.doc.settings.theme_colors = colors;
+    retheme_table_styles(s, &old);
     sel_result(s)
 }
 
 fn style_set(s: &mut Session, v: &Value) -> CmdResult {
     let name = p::req_str(v, "name")?;
     let accent = s.doc.settings.theme_colors.get(4).copied().unwrap_or(styles::HEADING_BLUE);
-    let mut fresh = wordcraft_doc::StyleSheet::builtin();
+    let mut fresh = wordcraft_doc::StyleSheet::builtin_themed(&s.doc.settings.theme_colors);
     let line = Border { style: BorderStyle::Single, width: 0.75, color: Some(accent), space: 1.0 };
     for st in &mut fresh.styles {
         let heading = st.id.starts_with("Heading") || st.id == "Title";
@@ -170,8 +188,11 @@ fn style_set(s: &mut Session, v: &Value) -> CmdResult {
             _ => {}
         }
     }
-    // Keep custom styles and fonts.
-    let customs: Vec<_> = s.doc.styles.styles.iter().filter(|x| !x.builtin).cloned().collect();
+    // Keep custom styles and fonts, and the document's table styles (a style set is the text's styles; WHIQ item 71: it put the
+    // default theme's table styles over the document's own)
+    let tables: Vec<String> = s.doc.styles.styles.iter().filter(|x| x.kind == wordcraft_doc::StyleKind::Table).map(|x| x.id.clone()).collect();
+    fresh.styles.retain(|x| !tables.contains(&x.id));
+    let customs: Vec<_> = s.doc.styles.styles.iter().filter(|x| !x.builtin || x.kind == wordcraft_doc::StyleKind::Table).cloned().collect();
     fresh.styles.extend(customs);
     fresh.default_chr.font = s.doc.styles.default_chr.font.clone();
     s.doc.styles = fresh;

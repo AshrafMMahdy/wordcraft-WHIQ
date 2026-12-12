@@ -2063,10 +2063,6 @@
 	GOST (title sort)	GOST (сортиране по заглавие)
 	Good evening	Добър вечер
 	Grid Table 1 Light	Таблица с мрежа 1, светла
-	Grid Table 4 – Blue	Таблица с мрежа 4 – синя
-	Grid Table 4 – Green	Таблица с мрежа 4 – зелена
-	Grid Table 4 – Orange	Таблица с мрежа 4 – оранжева
-	Grid Table 4 – Purple	Таблица с мрежа 4 – лилава
 	Harvard (Anglia)	Harvard (Anglia)
 	Hyperlink	Хипервръзка
 	IEEE	IEEE
@@ -2081,10 +2077,6 @@
 	Level 2	Ниво 2
 	Level 3	Ниво 3
 	List Paragraph	Абзац от списък
-	List Table 3 – Blue	Таблица със списък 3 – синя
-	List Table 3 – Green	Таблица със списък 3 – зелена
-	List Table 3 – Orange	Таблица със списък 3 – оранжева
-	List Table 3 – Purple	Таблица със списък 3 – лилава
 	MLA	MLA
 	Models	Модели
 	No Spacing	Без разредка
@@ -2632,3 +2624,11 @@
 	Find Anchor	Търсене на опорен текст
 	Import Markdown	Импортиране на Markdown
 	Apply Theme	Прилагане на тема
+	Grid Table 4 Accent 1	Таблица с мрежа 4 – акцент 1
+	List Table 3 Accent 1	Таблица със списък 3 – акцент 1
+	Grid Table 4 Accent 2	Таблица с мрежа 4 – акцент 2
+	List Table 3 Accent 2	Таблица със списък 3 – акцент 2
+	Grid Table 4 Accent 3	Таблица с мрежа 4 – акцент 3
+	List Table 3 Accent 3	Таблица със списък 3 – акцент 3
+	Grid Table 4 Accent 4	Таблица с мрежа 4 – акцент 4
+	List Table 3 Accent 4	Таблица със списък 3 – акцент 4

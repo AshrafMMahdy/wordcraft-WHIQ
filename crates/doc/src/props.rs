@@ -41,6 +41,56 @@ impl<'de> Deserialize<'de> for Rgb {
 impl Rgb {
     pub const BLACK: Rgb = Rgb(0, 0, 0);
     pub const WHITE: Rgb = Rgb(255, 255, 255);
+
+    /// Word's `w:themeTint` (a hex byte out of 255): the colour's HSL lightness moved toward white, each channel rounded down —
+    /// Word's own values (accent 156082 at tint 99 is 45B0E1, at 33 C1E4F5; 4472C4 at 99 is 8EAADB). WHIQ item 71.
+    pub fn theme_tint(self, t: u8) -> Rgb {
+        let t = f64::from(t) / 255.0;
+        self.with_lightness(|l| l * t + (1.0 - t))
+    }
+
+    /// Word's `w:themeShade` (a hex byte out of 255): the HSL lightness moved toward black, as [`Rgb::theme_tint`].
+    pub fn theme_shade(self, s: u8) -> Rgb {
+        let s = f64::from(s) / 255.0;
+        self.with_lightness(|l| l * s)
+    }
+
+    /// The colour with its HSL lightness `f(l)`, each channel rounded down.
+    fn with_lightness(self, f: impl Fn(f64) -> f64) -> Rgb {
+        let (r, g, b) = (f64::from(self.0) / 255.0, f64::from(self.1) / 255.0, f64::from(self.2) / 255.0);
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        let l = (max + min) / 2.0;
+        let l2 = f(l).clamp(0.0, 1.0);
+        let byte = |v: f64| (v * 255.0).floor().clamp(0.0, 255.0) as u8;
+        if max == min {
+            return Rgb(byte(l2), byte(l2), byte(l2));
+        }
+        let d = max - min;
+        let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+        let h = if max == r {
+            (g - b) / d + if g < b { 6.0 } else { 0.0 }
+        } else if max == g {
+            (b - r) / d + 2.0
+        } else {
+            (r - g) / d + 4.0
+        } / 6.0;
+        let q = if l2 < 0.5 { l2 * (1.0 + s) } else { l2 + s - l2 * s };
+        let p = 2.0 * l2 - q;
+        let channel = |t: f64| {
+            let t = t.rem_euclid(1.0);
+            let v = if t < 1.0 / 6.0 {
+                p + (q - p) * 6.0 * t
+            } else if t < 0.5 {
+                q
+            } else if t < 2.0 / 3.0 {
+                p + (q - p) * (2.0 / 3.0 - t) * 6.0
+            } else {
+                p
+            };
+            byte(v)
+        };
+        Rgb(channel(h + 1.0 / 3.0), channel(h), channel(h - 1.0 / 3.0))
+    }
     /// `RRGGBB` (no `#`).
     pub fn hex(self) -> String {
         format!("{:02X}{:02X}{:02X}", self.0, self.1, self.2)
@@ -1322,5 +1372,32 @@ mod tests {
         assert_eq!(s, r#"{"bold":true}"#);
         let back: CharProps = serde_json::from_str(&s).unwrap();
         assert_eq!(back, p);
+    }
+}
+
+/// WHIQ item 71: Word's theme tints and shades, checked against values Word writes.
+#[cfg(test)]
+mod word_theme_tints {
+    use super::Rgb;
+
+    #[test]
+    fn tints_are_words_own_values() {
+        let hex = |c: Rgb| format!("{:02X}{:02X}{:02X}", c.0, c.1, c.2);
+        for (c, t, want) in [
+            (Rgb(0x15, 0x60, 0x82), 0x99, "45B0E1"),
+            (Rgb(0x15, 0x60, 0x82), 0x33, "C1E4F5"),
+            (Rgb(0x19, 0x6B, 0x24), 0x33, "C1F0C8"),
+            (Rgb(0x19, 0x6B, 0x24), 0x99, "47D45A"),
+            (Rgb(0x0F, 0x9E, 0xD5), 0x33, "CAEDFB"),
+            (Rgb(0x0F, 0x9E, 0xD5), 0x99, "60CBF3"),
+            (Rgb(0x44, 0x72, 0xC4), 0x99, "8EAADB"),
+            (Rgb(0x44, 0x72, 0xC4), 0x33, "D9E2F3"),
+            (Rgb(0, 0, 0), 0x66, "999999"),
+            (Rgb(0, 0, 0), 0x99, "666666"),
+        ] {
+            assert_eq!(hex(c.theme_tint(t)), want, "{} tint {t:02X}", hex(c));
+        }
+        assert_eq!(hex(Rgb::WHITE.theme_shade(0xBF)), "BFBFBF");
+        assert_eq!(hex(Rgb::WHITE.theme_shade(0xF2)), "F2F2F2");
     }
 }

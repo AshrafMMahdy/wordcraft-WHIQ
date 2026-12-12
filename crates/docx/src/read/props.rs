@@ -12,7 +12,6 @@ use wordcraft_doc::section::{
     PageVAlign, SectionProps, SectionStart,
 };
 
-use super::drawing_color::adjust_lum;
 use crate::units::{int, measure, on_off, tw, u32_of};
 
 /// A text frame (`w:framePr` without a drop cap, ECMA-376 §17.3.1.11), sizes and offsets in
@@ -117,12 +116,13 @@ impl PropCtx {
             _ => return None,
         };
         let mut c = *self.theme_colors.get(slot)?;
-        let byte = |a: &str| e.attr(a).and_then(|v| u8::from_str_radix(v.trim(), 16).ok()).map(|v| f64::from(v) / 255.0);
+        let byte = |a: &str| e.attr(a).and_then(|v| u8::from_str_radix(v.trim(), 16).ok());
+        // (WHIQ item 71: Word's arithmetic, rounded down as Word's values are; rounded to nearest, its results were one step off)
         if let Some(t) = byte(tint) {
-            c = adjust_lum(c, |l| l * t + (1.0 - t));
+            c = c.theme_tint(t);
         }
         if let Some(s) = byte(shade) {
-            c = adjust_lum(c, |l| l * s);
+            c = c.theme_shade(s);
         }
         Some(c)
     }

@@ -347,6 +347,26 @@ fn region_borders(parts: &[(TablePart, Borders)], (ri, nrows): (usize, usize), (
     out
 }
 
+/// WHIQ (item 71): a border's weight in Word's conflict rule (ECMA-376 §17.4.66): its width in eighths of a point times its
+/// style's number in the list of border styles (single 1, thick 2, double 3, dotted 4, dashed 5, dotDash 6, triple 8, wave 18);
+/// then the darker (brightness R + B + 2G) first.
+fn border_rank(b: &Border) -> (f32, i32) {
+    use wordcraft_doc::props::BorderStyle as S;
+    let n = match b.style {
+        S::None => 0.0,
+        S::Single => 1.0,
+        S::Thick => 2.0,
+        S::Double => 3.0,
+        S::Dotted => 4.0,
+        S::Dashed => 5.0,
+        S::DotDash => 6.0,
+        S::Triple => 8.0,
+        S::Wave => 18.0,
+    };
+    let brightness = b.color.map_or(0, |c| i32::from(c.0) + i32::from(c.2) + 2 * i32::from(c.1));
+    (b.width * 8.0 * n, -brightness)
+}
+
 /// The highlight of a tracked inserted row's cells (Word's Advanced Track Changes Options: "Inserted cells", Light blue).
 pub const INSERTED_CELLS: Rgb = Rgb(0xCC, 0xE5, 0xFF);
 /// The highlight of a tracked deleted row's cells (Word's "Deleted cells", Pink).
@@ -537,14 +557,16 @@ fn layout_table_in(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], avai
                     tb.bottom,
                     tb.between,
                 ),
+                // (`rb` holds the style parts' edges already placed: a row part's inside_v as an inner cell's left / right; WHIQ item 71:
+                // its empty inside_v was read here, so a header's "no line between cells" and a column band's side lines were lost)
                 left: edge(
-                    cb.left.or(if first_g { row_borders.left } else { row_borders.inside_v }).or(if first_g { rb.left } else { rb.inside_v }),
+                    cb.left.or(if first_g { row_borders.left } else { row_borders.inside_v }).or(rb.left),
                     first_g,
                     tb.left,
                     tb.inside_v,
                 ),
                 right: edge(
-                    cb.right.or(if last_g { row_borders.right } else { row_borders.inside_v }).or(if last_g { rb.right } else { rb.inside_v }),
+                    cb.right.or(if last_g { row_borders.right } else { row_borders.inside_v }).or(rb.right),
                     last_g,
                     tb.right,
                     tb.inside_v,
@@ -672,6 +694,37 @@ fn layout_table_in(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], avai
                 .collect()
         })
         .collect();
+    // WHIQ (item 71): an edge two cells share is drawn once — the border Word keeps (ECMA-376 §17.4.66: the heavier, its width in
+    // eighths of a point times its number in the list of border styles; at equal weight the darker): each cell drew its own, so a
+    // total row's double rule had the table's inside line in its gap. Cells in a vertical merge keep their own edges.
+    let keep = |first: Option<Border>, second: Option<Border>| -> (Option<Border>, Option<Border>) {
+        match (first.filter(Border::is_visible), second.filter(Border::is_visible)) {
+            (Some(x), Some(y)) if border_rank(&y) > border_rank(&x) => (None, second),
+            (Some(_), Some(_)) => (first, None),
+            _ => (first, second),
+        }
+    };
+    for ri in 1..rows.len() {
+        let (upper, lower) = rows.split_at_mut(ri);
+        let (Some(above), Some(below)) = (upper.last_mut(), lower.first_mut()) else { continue };
+        for c in below.iter_mut().filter(|c| c.vmerge == VMerge::None) {
+            if let Some(a) = above.iter_mut().find(|a| a.g == c.g && a.span == c.span && a.vmerge == VMerge::None) {
+                (a.borders.bottom, c.borders.top) = keep(a.borders.bottom, c.borders.top);
+            }
+        }
+    }
+    for row in &mut rows {
+        for i in 1..row.len() {
+            let (before, after) = row.split_at_mut(i);
+            let (Some(l), Some(r)) = (before.last_mut(), after.first_mut()) else { continue };
+            // (right to left, the cell before stands on the right: their shared edge is its left and the next one's right)
+            if rtl {
+                (l.borders.left, r.borders.right) = keep(l.borders.left, r.borders.right);
+            } else {
+                (l.borders.right, r.borders.left) = keep(l.borders.right, r.borders.left);
+            }
+        }
+    }
     // Second pass: place cells with their row height, fills and borders.
     let mut out = Vec::with_capacity(rows.len());
     for (ri, cells) in rows.into_iter().enumerate() {

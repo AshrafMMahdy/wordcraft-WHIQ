@@ -942,10 +942,6 @@
 	Greeting Line	Redak pozdrava
 	Greeting\nLine	Redak\npozdrava
 	Grid Table 1 Light	Tablica s mrežom 1 svijetla
-	Grid Table 4 – Blue	Tablica s mrežom 4 – plava
-	Grid Table 4 – Green	Tablica s mrežom 4 – zelena
-	Grid Table 4 – Orange	Tablica s mrežom 4 – narančasta
-	Grid Table 4 – Purple	Tablica s mrežom 4 – ljubičasta
 	Gridlines	Crte mreže
 	Group	Grupiraj
 	Grouping Character Above	Znak grupiranja iznad
@@ -1264,10 +1260,6 @@ template	Letter	Pismo
 	List	Popis
 	List Definition	Definicija popisa
 	List Paragraph	Odlomak popisa
-	List Table 3 – Blue	Tablica popisa 3 – plava
-	List Table 3 – Green	Tablica popisa 3 – zelena
-	List Table 3 – Orange	Tablica popisa 3 – narančasta
-	List Table 3 – Purple	Tablica popisa 3 – ljubičasta
 	List entries	Stavke popisa
 	Location	Lokacija
 	Location: {path}	Lokacija: {path}
@@ -2643,3 +2635,11 @@ preview	Title	Naslov
 	Find Anchor	Pronađi sidro
 	Import Markdown	Uvoz Markdowna
 	Apply Theme	Primijeni temu
+	Grid Table 4 Accent 1	Tablica s mrežom 4 – isticanje 1
+	List Table 3 Accent 1	Tablica popisa 3 – isticanje 1
+	Grid Table 4 Accent 2	Tablica s mrežom 4 – isticanje 2
+	List Table 3 Accent 2	Tablica popisa 3 – isticanje 2
+	Grid Table 4 Accent 3	Tablica s mrežom 4 – isticanje 3
+	List Table 3 Accent 3	Tablica popisa 3 – isticanje 3
+	Grid Table 4 Accent 4	Tablica s mrežom 4 – isticanje 4
+	List Table 3 Accent 4	Tablica popisa 3 – isticanje 4

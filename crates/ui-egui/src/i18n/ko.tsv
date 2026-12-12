@@ -2352,14 +2352,6 @@
 	Centered as Group	그룹으로 가운데 맞춤
 	✓ None	✓ 없음
 	Typing	입력
-	Grid Table 4 – Blue	눈금 표 4 – 파랑
-	List Table 3 – Blue	목록 표 3 – 파랑
-	Grid Table 4 – Green	눈금 표 4 – 녹색
-	List Table 3 – Green	목록 표 3 – 녹색
-	Grid Table 4 – Orange	눈금 표 4 – 주황
-	List Table 3 – Orange	목록 표 3 – 주황
-	Grid Table 4 – Purple	눈금 표 4 – 보라
-	List Table 3 – Purple	목록 표 3 – 보라
 	Level 1	수준 1
 	Change to Level 1	수준 1로 변경
 	Level 2	수준 2
@@ -2499,3 +2491,11 @@ preview	Title	제목
 	Find Anchor	앵커 찾기
 	Import Markdown	Markdown 가져오기
 	Apply Theme	테마 적용
+	Grid Table 4 Accent 1	눈금 표 4 – 강조색 1
+	List Table 3 Accent 1	목록 표 3 – 강조색 1
+	Grid Table 4 Accent 2	눈금 표 4 – 강조색 2
+	List Table 3 Accent 2	목록 표 3 – 강조색 2
+	Grid Table 4 Accent 3	눈금 표 4 – 강조색 3
+	List Table 3 Accent 3	목록 표 3 – 강조색 3
+	Grid Table 4 Accent 4	눈금 표 4 – 강조색 4
+	List Table 3 Accent 4	목록 표 3 – 강조색 4

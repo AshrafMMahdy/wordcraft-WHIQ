@@ -2056,10 +2056,6 @@
 	GOST (title sort)	GOST (xếp theo tiêu đề)
 	Good evening	Chào buổi tối
 	Grid Table 1 Light	Bảng lưới 1 nhạt
-	Grid Table 4 – Blue	Bảng lưới 4 – Xanh dương
-	Grid Table 4 – Green	Bảng lưới 4 – Xanh lá
-	Grid Table 4 – Orange	Bảng lưới 4 – Cam
-	Grid Table 4 – Purple	Bảng lưới 4 – Tím
 	Harvard (Anglia)	Harvard (Anglia)
 	Hyperlink	Siêu liên kết
 	IEEE	IEEE
@@ -2076,10 +2072,6 @@
 	Level 2	Cấp 2
 	Level 3	Cấp 3
 	List Paragraph	Đoạn danh sách
-	List Table 3 – Blue	Bảng liệt kê 3 – Xanh dương
-	List Table 3 – Green	Bảng liệt kê 3 – Xanh lá
-	List Table 3 – Orange	Bảng liệt kê 3 – Cam
-	List Table 3 – Purple	Bảng liệt kê 3 – Tím
 	MLA	MLA
 	Models	Mô hình
 	No Spacing	Không giãn cách
@@ -2683,3 +2675,11 @@ template	Letter	Thư
 	Find Anchor	Tìm neo
 	Import Markdown	Nhập Markdown
 	Apply Theme	Áp dụng chủ đề
+	Grid Table 4 Accent 1	Bảng lưới 4 – Màu nhấn 1
+	List Table 3 Accent 1	Bảng liệt kê 3 – Màu nhấn 1
+	Grid Table 4 Accent 2	Bảng lưới 4 – Màu nhấn 2
+	List Table 3 Accent 2	Bảng liệt kê 3 – Màu nhấn 2
+	Grid Table 4 Accent 3	Bảng lưới 4 – Màu nhấn 3
+	List Table 3 Accent 3	Bảng liệt kê 3 – Màu nhấn 3
+	Grid Table 4 Accent 4	Bảng lưới 4 – Màu nhấn 4
+	List Table 3 Accent 4	Bảng liệt kê 3 – Màu nhấn 4

@@ -1400,14 +1400,6 @@
 	Studio	Studio
 	Plain Table 1	Prostá tabulka 1
 	Grid Table 1 Light	Tabulka s mřížkou 1 – světlá
-	Grid Table 4 – Blue	Tabulka s mřížkou 4 – modrá
-	Grid Table 4 – Green	Tabulka s mřížkou 4 – zelená
-	Grid Table 4 – Orange	Tabulka s mřížkou 4 – oranžová
-	Grid Table 4 – Purple	Tabulka s mřížkou 4 – fialová
-	List Table 3 – Blue	Tabulka se seznamem 3 – modrá
-	List Table 3 – Green	Tabulka se seznamem 3 – zelená
-	List Table 3 – Orange	Tabulka se seznamem 3 – oranžová
-	List Table 3 – Purple	Tabulka se seznamem 3 – fialová
 	Convert between built-up and linear form	Převést mezi profesionálním a lineárním tvarem
 	Justification of a display equation	Zarovnání rovnice na samostatném řádku
 	Number the equation; the number sits at the right margin (or type # then the number)	Očíslovat rovnici; číslo se umístí k pravému okraji (nebo napište # a poté číslo)
@@ -2635,3 +2627,11 @@ preview	Title	Ukázka
 	Find Anchor	Najít ukotvení
 	Import Markdown	Importovat Markdown
 	Apply Theme	Použít motiv
+	Grid Table 4 Accent 1	Tabulka s mřížkou 4 – zvýraznění 1
+	List Table 3 Accent 1	Tabulka se seznamem 3 – zvýraznění 1
+	Grid Table 4 Accent 2	Tabulka s mřížkou 4 – zvýraznění 2
+	List Table 3 Accent 2	Tabulka se seznamem 3 – zvýraznění 2
+	Grid Table 4 Accent 3	Tabulka s mřížkou 4 – zvýraznění 3
+	List Table 3 Accent 3	Tabulka se seznamem 3 – zvýraznění 3
+	Grid Table 4 Accent 4	Tabulka s mřížkou 4 – zvýraznění 4
+	List Table 3 Accent 4	Tabulka se seznamem 3 – zvýraznění 4

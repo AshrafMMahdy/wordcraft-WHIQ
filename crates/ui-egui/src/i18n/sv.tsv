@@ -2458,18 +2458,10 @@ preview	Title	Titel
 	GB/T 7714	GB/T 7714
 	GOST (name sort)	GOST (sortering på namn)
 	GOST (title sort)	GOST (sortering på titel)
-	Grid Table 4 – Blue	Rutnätstabell 4 – blå
-	Grid Table 4 – Green	Rutnätstabell 4 – grön
-	Grid Table 4 – Orange	Rutnätstabell 4 – orange
-	Grid Table 4 – Purple	Rutnätstabell 4 – lila
 	Harvard (Anglia)	Harvard (Anglia)
 	IEEE	IEEE
 	ISO 690 (author-date)	ISO 690 (författare–år)
 	ISO 690 (numerical)	ISO 690 (numerisk)
-	List Table 3 – Blue	Listtabell 3 – blå
-	List Table 3 – Green	Listtabell 3 – grön
-	List Table 3 – Orange	Listtabell 3 – orange
-	List Table 3 – Purple	Listtabell 3 – lila
 	MLA	MLA
 	SIST02	SIST02
 	Turabian	Turabian
@@ -2658,3 +2650,11 @@ preview	Title	Titel
 	Find Anchor	Sök ankare
 	Import Markdown	Importera Markdown
 	Apply Theme	Använd tema
+	Grid Table 4 Accent 1	Rutnätstabell 4 – dekorfärg 1
+	List Table 3 Accent 1	Listtabell 3 – dekorfärg 1
+	Grid Table 4 Accent 2	Rutnätstabell 4 – dekorfärg 2
+	List Table 3 Accent 2	Listtabell 3 – dekorfärg 2
+	Grid Table 4 Accent 3	Rutnätstabell 4 – dekorfärg 3
+	List Table 3 Accent 3	Listtabell 3 – dekorfärg 3
+	Grid Table 4 Accent 4	Rutnätstabell 4 – dekorfärg 4
+	List Table 3 Accent 4	Listtabell 3 – dekorfärg 4

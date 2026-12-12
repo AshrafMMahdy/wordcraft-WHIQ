@@ -2774,7 +2774,8 @@ fn derived_table_style_merges_its_base() {
     });
     let l = lay(&d);
     let rules = l.pages[0].items.iter().filter(|i| matches!(i, Placed::Rule { .. })).count();
-    assert!(rules >= 18, "Table Grid's borders: {rules}");
+    // (each edge once: two cells sharing one draw it once, as Word does — WHIQ item 71)
+    assert!(rules >= 17, "Table Grid's borders: {rules}");
     let body = cell_para(&l, 1, 1);
     let rc = &body.styles[0].rc;
     assert!(rc.bold && !rc.italic, "{rc:?}");
@@ -7248,9 +7249,10 @@ fn row_borders_stay_on_row() {
     t.rows[0].cells[0].props.borders = Some(Borders { top: Some(Border::single(2.0)), ..Default::default() });
     d.insert_block(StoryRef::Body, &Path::top(1), wordcraft_doc::Block::Table(t)).unwrap();
     let rules = rules_on_page0(&lay(&d));
-    assert_eq!(rules.len(), 8);
+    // (the edge the row's two cells share is drawn once — WHIQ item 71)
+    assert_eq!(rules.len(), 7);
     assert_eq!(rules.iter().filter(|w| **w == 2.0).count(), 1);
-    assert_eq!(rules.iter().filter(|w| **w == 1.0).count(), 7);
+    assert_eq!(rules.iter().filter(|w| **w == 1.0).count(), 6);
 }
 
 #[test]
@@ -7264,4 +7266,30 @@ fn row_nil_overrides_style() {
     t.rows[0].cells[0].props.borders = Some(Borders { right: Some(Border::single(2.0)), ..Default::default() });
     d.insert_block(StoryRef::Body, &Path::top(1), wordcraft_doc::Block::Table(t)).unwrap();
     assert_eq!(rules_on_page0(&lay(&d)), vec![2.0]);
+}
+
+/// WHIQ item 71: an edge two cells share is drawn once, the border Word keeps — a total row's double rule over the table's thin
+/// inside line, not both.
+#[test]
+fn a_shared_edge_is_drawn_once_by_words_rule() {
+    let mut d = Document::from_text("before\nafter");
+    let mut t = Table::new(2, 1, 200.0);
+    t.props.style = None;
+    t.props.borders = Some(Borders::all(Border::single(0.5)));
+    t.rows[1].cells[0].props.borders =
+        Some(Borders { top: Some(Border { style: wordcraft_doc::props::BorderStyle::Double, width: 0.5, color: None, space: 0.0 }), ..Default::default() });
+    d.insert_block(StoryRef::Body, &Path::top(1), wordcraft_doc::Block::Table(t)).unwrap();
+    let l = lay(&d);
+    use wordcraft_doc::props::BorderStyle;
+    let horizontal: Vec<(f32, BorderStyle)> = l.pages[0]
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Placed::Rule { y0, y1, border, .. } if (y0 - y1).abs() < 0.01 => Some((*y0, border.style)),
+            _ => None,
+        })
+        .collect();
+    let at = horizontal.iter().find(|(_, st)| *st == BorderStyle::Double).expect("the double rule").0;
+    let mid: Vec<BorderStyle> = horizontal.iter().filter(|(y, _)| (y - at).abs() < 0.01).map(|(_, st)| *st).collect();
+    assert_eq!(mid, [wordcraft_doc::props::BorderStyle::Double], "the shared edge: the double line alone");
 }
