@@ -67,8 +67,8 @@ fn a_built_in_table_style_the_file_lacks_is_added_on_first_use() {
     for b in s.doc.styles.chain("GridTable1Light") {
         assert!(s.doc.styles.get(&b.id).is_some(), "its base {} too", b.id);
     }
-    s.run("table.style", &json!({"style": "Grid Table 4 – Blue"})).unwrap();
-    assert!(s.doc.styles.get("GridTable4AccentBlue").is_some());
+    s.run("table.style", &json!({"style": "Grid Table 4 Accent 1"})).unwrap();
+    assert!(s.doc.styles.get("GridTable4-Accent1").is_some());
     // A paragraph style is not a table style
     let e = refused(&mut s, "insert.table", json!({"style": "Normal"}));
     assert!(e.contains("no table style `Normal`"), "{e}");
@@ -76,9 +76,9 @@ fn a_built_in_table_style_the_file_lacks_is_added_on_first_use() {
     let e = refused(&mut s, "table.style", json!({"style": "No Such Style"}));
     assert!(e.contains("no table style") && e.contains("the table styles are:") && e.contains("Grid Table 1 Light"), "{e}");
     // New Table Style based on a built-in the file lacks
-    s.doc.styles.styles.retain(|x| x.id != "ListTable3AccentBlue");
-    s.run("table.newStyle", &json!({"name": "Mine", "basedOn": "List Table 3 – Blue", "apply": false})).unwrap();
-    assert!(s.doc.styles.get("ListTable3AccentBlue").is_some());
+    s.doc.styles.styles.retain(|x| x.id != "ListTable3-Accent1");
+    s.run("table.newStyle", &json!({"name": "Mine", "basedOn": "List Table 3 Accent 1", "apply": false})).unwrap();
+    assert!(s.doc.styles.get("ListTable3-Accent1").is_some());
 }
 
 /// Word's exact top / bottom margin (negative in the file and in Page Setup): kept through

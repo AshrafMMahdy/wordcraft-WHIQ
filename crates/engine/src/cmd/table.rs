@@ -69,7 +69,7 @@ pub fn specs() -> Vec<CommandSpec> {
         t(CommandSpec::new("table.style", "Table Styles", "Table Design › Table Styles", |s, v| {
             let st = p::req_str(v, "style")?;
             // A built-in table style the file does not hold yet is added on first use, as in Word
-            let id = s.doc.styles.use_style(st, StyleKind::Table).ok_or_else(|| super::table_style::no_table_style(&s.doc.styles, st))?;
+            let id = s.doc.styles.use_style(st, StyleKind::Table, &s.doc.settings.theme_colors.clone()).ok_or_else(|| super::table_style::no_table_style(&s.doc.styles, st))?;
             with_table(s, |t| t.props.style = Some(id.clone()))
         })
         .params(r#"{"style": string}"#)),
@@ -1269,7 +1269,8 @@ fn quick_table(s: &mut Session, v: &Value) -> CmdResult {
     let cols = data.iter().map(Vec::len).max().unwrap_or(1);
     let width = super::page::sect(s).text_width();
     let mut t = Table::new(data.len(), cols, width);
-    t.props.style = s.doc.styles.use_style(if kind == "calendar" { "GridTable1Light" } else { "GridTable4AccentBlue" }, StyleKind::Table);
+    let theme = s.doc.settings.theme_colors.clone();
+    t.props.style = s.doc.styles.use_style(if kind == "calendar" { "GridTable1Light" } else { "GridTable4-Accent1" }, StyleKind::Table, &theme);
     for (r, row) in data.iter().enumerate() {
         for (c, txt) in row.iter().enumerate() {
             if let Some(cl) = t.rows.get_mut(r).and_then(|x| x.cells.get_mut(c)) {

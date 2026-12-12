@@ -97,7 +97,8 @@ pub fn no_table_style(sheet: &StyleSheet, name: &str) -> CmdError {
 /// The style a new table takes, Table Grid (added to the file on first use, as in Word, when the file lacks it); `None` when the
 /// file holds another kind of style under its name.
 pub fn grid_style(s: &mut Session) -> Option<String> {
-    s.doc.styles.use_style("TableGrid", StyleKind::Table)
+    let theme = s.doc.settings.theme_colors.clone();
+    s.doc.styles.use_style("TableGrid", StyleKind::Table, &theme)
 }
 
 /// The style of the table at the caret.
@@ -108,10 +109,10 @@ fn current_table_style(s: &Session) -> Option<String> {
 
 /// The built-in table styles `v` names under `keys` (`style`, `basedOn`) that `sheet` does not hold yet, added
 /// as Word adds a built-in style to the file when it is first used.
-fn bring_in(sheet: &mut StyleSheet, v: &Value, keys: &[&str]) {
+fn bring_in(sheet: &mut StyleSheet, v: &Value, keys: &[&str], theme: &[wordcraft_doc::Rgb]) {
     for k in keys {
         if let Some(n) = p::str(v, k) {
-            sheet.use_style(n, StyleKind::Table);
+            sheet.use_style(n, StyleKind::Table, theme);
         }
     }
 }
@@ -136,7 +137,8 @@ fn build_new(sheet: &StyleSheet, v: &Value) -> Result<Style, CmdError> {
 }
 
 fn new_style(s: &mut Session, v: &Value) -> CmdResult {
-    bring_in(&mut s.doc.styles, v, &["basedOn"]);
+    let theme = s.doc.settings.theme_colors.clone();
+    bring_in(&mut s.doc.styles, v, &["basedOn"], &theme);
     let st = build_new(&s.doc.styles, v)?;
     let id = st.id.clone();
     s.doc.styles.upsert(st);
@@ -156,7 +158,8 @@ fn target(sheet: &StyleSheet, current: Option<String>, v: &Value) -> Result<Stri
 }
 
 fn modify_style(s: &mut Session, v: &Value) -> CmdResult {
-    bring_in(&mut s.doc.styles, v, &["style", "basedOn"]);
+    let theme = s.doc.settings.theme_colors.clone();
+    bring_in(&mut s.doc.styles, v, &["style", "basedOn"], &theme);
     let st = build_modified(&s.doc.styles, current_table_style(s), v)?;
     let id = st.id.clone();
     s.doc.styles.upsert(st);
@@ -207,7 +210,7 @@ pub fn preview(s: &Session, v: &Value) -> Option<TableStyleProps> {
     }
     let mut v = v.clone();
     let mut sheet = s.doc.styles.clone();
-    bring_in(&mut sheet, &v, &["style", "basedOn"]);
+    bring_in(&mut sheet, &v, &["style", "basedOn"], &s.doc.settings.theme_colors);
     let st = if p::str(&v, "style").is_some() {
         if let Some(o) = v.as_object_mut() {
             o.remove("name");

@@ -647,7 +647,7 @@ pub fn table_style_tile(ui: &mut Ui, app: &mut WordApp, style: &str) -> Response
         let doc = if doc.styles.get(style).is_none() {
             base = Document::new();
             base.styles = doc.styles.clone();
-            base.styles.use_style(style, wordcraft_doc::StyleKind::Table);
+            base.styles.use_style(style, wordcraft_doc::StyleKind::Table, &doc.settings.theme_colors);
             base.numbering = doc.numbering.clone();
             &base
         } else {

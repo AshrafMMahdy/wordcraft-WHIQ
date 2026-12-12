@@ -478,8 +478,14 @@ impl StyleSheet {
         }
     }
 
-    /// The built-in style set used for new documents.
+    /// The built-in style set used for new documents (its table styles in the default theme's colours).
     pub fn builtin() -> Self {
+        Self::builtin_themed(&crate::THEME_COLORS)
+    }
+
+    /// [`StyleSheet::builtin`] with its table styles coloured from `theme` (dk1 lt1 dk2 lt2 accent1..6 hlink folHlink, as
+    /// `Settings::theme_colors`): Word's built-in table styles take the document's theme colours (WHIQ item 71).
+    pub fn builtin_themed(theme: &[Rgb]) -> Self {
         let mut s = StyleSheet {
             default_chr: CharProps { font: Some(BODY_FONT.into()), size: Some(12.0), kern: Some(1.0), lang: Some("en-US".into()), ..chr() },
             default_para: ParaProps {
@@ -715,10 +721,12 @@ impl StyleSheet {
             para: ParaProps { space_after: Some(0.0), line_spacing: Some(LineSpacing::Multiple(1.0)), ..para() },
             priority: Some(59),
             builtin: true,
+            // (based on Normal Table, as Word's: WHIQ item 71)
+            based_on: Some("TableNormal".into()),
             table: Some(TableStyleParts { borders: Some(Borders::all(Border::single(0.5))), ..Default::default() }),
             ..Default::default()
         });
-        s.styles.extend(table_styles());
+        s.styles.extend(table_styles(theme));
         s
     }
 
@@ -732,7 +740,8 @@ impl StyleSheet {
     /// A built-in style the document does not hold yet ([`StyleSheet::builtin`]) is added on
     /// first use, with the styles it is based on, as Word adds a built-in style to the file when
     /// it is first applied.
-    pub fn use_style(&mut self, name_or_id: &str, kind: StyleKind) -> Option<String> {
+    /// `theme`: the document's theme colours (`Settings::theme_colors`), which a built-in table style takes.
+    pub fn use_style(&mut self, name_or_id: &str, kind: StyleKind, theme: &[Rgb]) -> Option<String> {
         let mine = |st: &StyleSheet| {
             st.styles
                 .iter()
@@ -743,7 +752,7 @@ impl StyleSheet {
         if let Some(id) = mine(self) {
             return Some(id);
         }
-        let builtin = StyleSheet::builtin();
+        let builtin = StyleSheet::builtin_themed(theme);
         let id = mine(&builtin)?;
         for b in builtin.chain(&id) {
             if self.get(&b.id).is_none() && self.find(&b.name).is_none() {
@@ -885,73 +894,119 @@ fn p_style() -> Style {
     Style { kind: StyleKind::Paragraph, builtin: true, ..Default::default() }
 }
 
-/// A few table styles of our own (grid, plain, light/medium accents).
-fn table_styles() -> Vec<Style> {
-    let thin = |c: Rgb| Border { style: BorderStyle::Single, width: 0.5, color: Some(c), space: 0.0 };
-    let mk = |id: &str, name: &str, parts: TableStyleParts| Style {
-        id: id.into(),
-        name: name.into(),
-        kind: StyleKind::Table,
-        based_on: Some("TableNormal".into()),
-        para: ParaProps { space_after: Some(0.0), line_spacing: Some(LineSpacing::Multiple(1.0)), ..ParaProps::default() },
-        priority: Some(60),
-        builtin: true,
-        table: Some(parts),
-        ..Default::default()
+/// Word's built-in table styles that WordCraft offers, as Word defines them in styles.xml (WHIQ item 71: they were styles of our
+/// own — "Grid Table 4 – Blue", id GridTable4AccentBlue, … — that Word did not know): Normal Table, Plain Table 1, Grid Table 1
+/// Light, and Grid Table 4 and List Table 3 in Accents 1–4. Their colours are `theme`'s (dk1 lt1 dk2 lt2 accent1..6), with Word's
+/// tints and shades (`w:themeTint`, `w:themeShade`); a theme that lacks a colour takes the default theme's, as the .docx writer
+/// does. Source: the definitions Word writes (sz in eighths of a point, tint and shade bytes out of 255).
+fn table_styles(theme: &[Rgb]) -> Vec<Style> {
+    use crate::THEME_COLORS;
+    let color = |i: usize| theme.get(i).copied().unwrap_or(THEME_COLORS[i]);
+    let (text1, background1) = (color(0), color(1));
+    let mix = |c: Rgb, f: &dyn Fn(u32) -> u32| Rgb(f(c.0 as u32) as u8, f(c.1 as u32) as u8, f(c.2 as u32) as u8);
+    // w:themeTint t: toward white; w:themeShade s: toward black — whole numbers, rounded down, as Word's own values are
+    // (accent1 4472C4 at tint 99 is 8EAADB)
+    let tint = |c: Rgb, t: u8| mix(c, &|v| (v * t as u32 + 255 * (255 - t as u32)) / 255);
+    let shade = |c: Rgb, s: u8| mix(c, &|v| v * s as u32 / 255);
+    let line = |style: BorderStyle, eighths: f32, c: Rgb| Border { style, width: eighths / 8.0, color: Some(c), space: 0.0 };
+    let single = |c: Rgb| line(BorderStyle::Single, 4.0, c);
+    let double = |c: Rgb, eighths: f32| line(BorderStyle::Double, eighths, c);
+    // w:val="nil": no border on that edge
+    let nil = Border { style: BorderStyle::None, width: 0.0, color: None, space: 0.0 };
+    let bold = CharProps { bold: Some(true), bold_cs: Some(true), ..CharProps::default() };
+    let part = |chr: &CharProps, fill: Option<Rgb>, borders: Option<Borders>| PartFormat { chr: chr.clone(), fill, borders, ..PartFormat::default() };
+    let edges = |top, left, bottom, right| Borders { top, left, bottom, right, ..Borders::default() };
+    let mk = |id: String, name: String, priority: u32, borders: Borders, regions: Vec<(TablePart, PartFormat)>| {
+        let mut parts = TableStyleParts { borders: Some(borders), band_size: Some(1), ..Default::default() };
+        for (p, f) in regions {
+            parts.set_part(p, f);
+        }
+        Style {
+            id,
+            name,
+            kind: StyleKind::Table,
+            based_on: Some("TableNormal".into()),
+            para: ParaProps { space_after: Some(0.0), line_spacing: Some(LineSpacing::Multiple(1.0)), ..ParaProps::default() },
+            priority: Some(priority),
+            builtin: true,
+            table: Some(parts),
+            ..Default::default()
+        }
     };
-    let accents = [
-        ("Blue", Rgb(0x15, 0x60, 0x82), Rgb(0xC1, 0xE4, 0xF5)),
-        ("Orange", Rgb(0xE9, 0x71, 0x32), Rgb(0xFB, 0xE2, 0xD5)),
-        ("Green", Rgb(0x19, 0x6B, 0x24), Rgb(0xC1, 0xF0, 0xC8)),
-        ("Purple", Rgb(0x71, 0x2E, 0x8D), Rgb(0xE5, 0xD2, 0xEE)),
-    ];
-    let mut v = vec![
-        Style { id: "TableNormal".into(), name: "Normal Table".into(), kind: StyleKind::Table, hidden: true, builtin: true, ..Default::default() },
-        mk(
-            "PlainTable1",
-            "Plain Table 1",
-            TableStyleParts {
-                borders: Some(Borders::all(thin(Rgb(0xBF, 0xBF, 0xBF)))),
-                header_chr: CharProps { bold: Some(true), ..CharProps::default() },
-                band_fill: Some(Rgb(0xF2, 0xF2, 0xF2)),
-                first_col_chr: CharProps { bold: Some(true), ..CharProps::default() },
-                ..Default::default()
-            },
-        ),
-        mk(
-            "GridTable1Light",
-            "Grid Table 1 Light",
-            TableStyleParts {
-                borders: Some(Borders::all(thin(Rgb(0x99, 0x99, 0x99)))),
-                header_chr: CharProps { bold: Some(true), ..CharProps::default() },
-                first_col_chr: CharProps { bold: Some(true), ..CharProps::default() },
-                ..Default::default()
-            },
-        ),
-    ];
-    for (name, dark, light) in accents {
+    let mut v = vec![Style { id: "TableNormal".into(), name: "Normal Table".into(), kind: StyleKind::Table, hidden: true, builtin: true, ..Default::default() }];
+    // Plain Table 1
+    let gray = shade(background1, 0xBF);
+    let band = shade(background1, 0xF2);
+    v.push(mk(
+        "PlainTable1".into(),
+        "Plain Table 1".into(),
+        41,
+        Borders::all(single(gray)),
+        vec![
+            (TablePart::FirstRow, part(&bold, None, None)),
+            (TablePart::LastRow, part(&bold, None, Some(edges(Some(double(gray, 4.0)), None, None, None)))),
+            (TablePart::FirstCol, part(&bold, None, None)),
+            (TablePart::LastCol, part(&bold, None, None)),
+            (TablePart::Band1Vert, part(&CharProps::default(), Some(band), None)),
+            (TablePart::Band1Horz, part(&CharProps::default(), Some(band), None)),
+        ],
+    ));
+    // Grid Table 1 Light
+    v.push(mk(
+        "GridTable1Light".into(),
+        "Grid Table 1 Light".into(),
+        46,
+        Borders::all(single(tint(text1, 0x66))),
+        vec![
+            (TablePart::FirstRow, part(&bold, None, Some(edges(None, None, Some(line(BorderStyle::Single, 12.0, tint(text1, 0x99))), None)))),
+            (TablePart::LastRow, part(&bold, None, Some(edges(Some(double(tint(text1, 0x99), 2.0)), None, None, None)))),
+            (TablePart::FirstCol, part(&bold, None, None)),
+            (TablePart::LastCol, part(&bold, None, None)),
+        ],
+    ));
+    let on_accent = CharProps { color: Some(TextColor::Rgb(background1)), ..bold.clone() };
+    for n in 1..=4usize {
+        let a = color(3 + n);
+        // Grid Table 4 Accent n
         v.push(mk(
-            &format!("GridTable4Accent{name}"),
-            &format!("Grid Table 4 – {name}"),
-            TableStyleParts {
-                borders: Some(Borders::all(thin(light))),
-                header_fill: Some(dark),
-                header_chr: CharProps { bold: Some(true), color: Some(TextColor::Rgb(Rgb::WHITE)), ..CharProps::default() },
-                band_fill: Some(light),
-                first_col_chr: CharProps { bold: Some(true), ..CharProps::default() },
-                ..Default::default()
-            },
+            format!("GridTable4-Accent{n}"),
+            format!("Grid Table 4 Accent {n}"),
+            49,
+            Borders::all(single(tint(a, 0x99))),
+            vec![
+                (
+                    TablePart::FirstRow,
+                    part(
+                        &on_accent,
+                        Some(a),
+                        Some(Borders { between: Some(nil), inside_v: Some(nil), ..edges(Some(single(a)), Some(single(a)), Some(single(a)), Some(single(a))) }),
+                    ),
+                ),
+                (TablePart::LastRow, part(&bold, None, Some(edges(Some(double(a, 4.0)), None, None, None)))),
+                (TablePart::FirstCol, part(&bold, None, None)),
+                (TablePart::LastCol, part(&bold, None, None)),
+                (TablePart::Band1Vert, part(&CharProps::default(), Some(tint(a, 0x33)), None)),
+                (TablePart::Band1Horz, part(&CharProps::default(), Some(tint(a, 0x33)), None)),
+            ],
         ));
+        // List Table 3 Accent n
         v.push(mk(
-            &format!("ListTable3Accent{name}"),
-            &format!("List Table 3 – {name}"),
-            TableStyleParts {
-                borders: Some(Borders::box_(thin(dark))),
-                header_fill: Some(dark),
-                header_chr: CharProps { bold: Some(true), color: Some(TextColor::Rgb(Rgb::WHITE)), ..CharProps::default() },
-                total_border_top: Some(thin(dark)),
-                ..Default::default()
-            },
+            format!("ListTable3-Accent{n}"),
+            format!("List Table 3 Accent {n}"),
+            48,
+            edges(Some(single(a)), Some(single(a)), Some(single(a)), Some(single(a))),
+            vec![
+                (TablePart::FirstRow, part(&on_accent, Some(a), None)),
+                (TablePart::LastRow, part(&bold, Some(background1), Some(edges(Some(double(a, 4.0)), None, None, None)))),
+                (TablePart::FirstCol, part(&bold, Some(background1), Some(edges(None, None, None, Some(nil))))),
+                (TablePart::LastCol, part(&bold, Some(background1), Some(edges(None, Some(nil), None, None)))),
+                (TablePart::Band1Vert, part(&CharProps::default(), None, Some(edges(None, Some(single(a)), None, Some(single(a)))))),
+                (TablePart::Band1Horz, part(&CharProps::default(), None, Some(Borders { between: Some(nil), ..edges(Some(single(a)), None, Some(single(a)), None) }))),
+                (TablePart::NeCell, part(&CharProps::default(), None, Some(edges(None, Some(nil), Some(nil), None)))),
+                (TablePart::NwCell, part(&CharProps::default(), None, Some(edges(None, None, Some(nil), Some(nil))))),
+                (TablePart::SeCell, part(&CharProps::default(), None, Some(edges(Some(double(a, 4.0)), Some(nil), None, None)))),
+                (TablePart::SwCell, part(&CharProps::default(), None, Some(edges(Some(double(a, 4.0)), None, None, Some(nil))))),
+            ],
         ));
     }
     v
@@ -1062,5 +1117,57 @@ mod tests {
         assert_eq!(s.new_id("My Style"), "MyStyle");
         assert_eq!(s.new_id("Normal"), "Normal1");
         assert_eq!(s.new_id("!!!"), "Style");
+    }
+}
+
+/// WHIQ item 71: the built-in table styles are Word's — ids, names and look as Word writes them — in the document's theme.
+#[cfg(test)]
+mod word_table_styles {
+    use super::*;
+
+    #[test]
+    fn they_carry_words_ids_names_and_colours() {
+        let s = StyleSheet::builtin();
+        let mut tables: Vec<(&str, &str)> = s.styles.iter().filter(|x| x.kind == StyleKind::Table).map(|x| (x.id.as_str(), x.name.as_str())).collect();
+        tables.sort();
+        let mut want = vec![("TableNormal", "Normal Table"), ("TableGrid", "Table Grid"), ("PlainTable1", "Plain Table 1"), ("GridTable1Light", "Grid Table 1 Light")];
+        let ids: Vec<(String, String)> =
+            (1..=4).flat_map(|n| [(format!("GridTable4-Accent{n}"), format!("Grid Table 4 Accent {n}")), (format!("ListTable3-Accent{n}"), format!("List Table 3 Accent {n}"))]).collect();
+        want.extend(ids.iter().map(|(a, b)| (a.as_str(), b.as_str())));
+        want.sort();
+        assert_eq!(tables, want);
+        // Word's Office 2013–2022 theme, accent1 4472C4: the borders are its tint 99 (8EAADB), the bands its tint 33 (D9E2F3) —
+        // the values Word itself writes for Grid Table 4 Accent 1 in that theme
+        let mut theme = crate::THEME_COLORS.to_vec();
+        theme[4] = Rgb(0x44, 0x72, 0xC4);
+        let t = StyleSheet::builtin_themed(&theme);
+        let g = t.get("GridTable4-Accent1").and_then(|x| x.table.as_ref()).unwrap();
+        assert_eq!(g.borders.and_then(|b| b.inside_v).and_then(|b| b.color), Some(Rgb(0x8E, 0xAA, 0xDB)));
+        assert_eq!(g.band_fill, Some(Rgb(0xD9, 0xE2, 0xF3)));
+        assert_eq!(g.header_fill, Some(Rgb(0x44, 0x72, 0xC4)));
+        // Grid Table 1 Light in black text1: 999999 lines, a 1.5 pt 666666 rule under the header row, no band shading
+        let l = t.get("GridTable1Light").and_then(|x| x.table.as_ref()).unwrap();
+        assert_eq!(l.borders.and_then(|b| b.top).and_then(|b| b.color), Some(Rgb(0x99, 0x99, 0x99)));
+        let head = l.part(TablePart::FirstRow).borders.and_then(|b| b.bottom).unwrap();
+        assert_eq!((head.width, head.color), (1.5, Some(Rgb(0x66, 0x66, 0x66))));
+        assert_eq!(l.band_fill, None);
+        // Plain Table 1: BFBFBF lines, F2F2F2 bands both ways
+        let p = t.get("PlainTable1").and_then(|x| x.table.as_ref()).unwrap();
+        assert_eq!((p.band_fill, p.col_band_fill), (Some(Rgb(0xF2, 0xF2, 0xF2)), Some(Rgb(0xF2, 0xF2, 0xF2))));
+        // List Table 3: a box, no inside lines, corner cells without the inner edges
+        let lt = t.get("ListTable3-Accent1").and_then(|x| x.table.as_ref()).unwrap();
+        assert_eq!(lt.borders.and_then(|b| b.between), None);
+        assert!(lt.part(TablePart::NwCell).borders.and_then(|b| b.right).is_some_and(|b| !b.is_visible()));
+    }
+
+    #[test]
+    fn a_document_takes_its_own_themes_colours() {
+        let mut theme = crate::THEME_COLORS.to_vec();
+        theme[5] = Rgb(0xED, 0x7D, 0x31);
+        let mut sheet = StyleSheet::empty();
+        let id = sheet.use_style("Grid Table 4 Accent 2", StyleKind::Table, &theme).unwrap();
+        assert_eq!(id, "GridTable4-Accent2");
+        assert_eq!(sheet.get(&id).and_then(|x| x.table.as_ref()).and_then(|t| t.header_fill), Some(Rgb(0xED, 0x7D, 0x31)));
+        assert!(sheet.get("TableNormal").is_some(), "its base too");
     }
 }

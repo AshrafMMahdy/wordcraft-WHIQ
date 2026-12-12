@@ -76,7 +76,7 @@ pub fn sample_document() -> Document {
         ["Light table", "North windows", "Anyone", "First come"],
     ];
     let mut t = Table::new(rows.len(), 4, 468.0);
-    t.props.style = Some("GridTable4AccentBlue".into());
+    t.props.style = Some("GridTable4-Accent1".into());
     for (r, row) in rows.iter().enumerate() {
         for (c, txt) in row.iter().enumerate() {
             if let Some(cell) = t.rows.get_mut(r).and_then(|x| x.cells.get_mut(c)) {

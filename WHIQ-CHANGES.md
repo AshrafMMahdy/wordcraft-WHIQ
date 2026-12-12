@@ -802,3 +802,12 @@ are refused in words while tracking is on (Word does not track them). See the pl
 - Faults fixed beside it: every bookmark of a `.doc` is read (its end table was read with the wrong element size, so the last
   third of the bookmarks were lost), each with its own end (nested bookmarks got each other's), and names over 40 characters or
   outside the BMP whole; an unmarked cap of 10,000 notes or bookmarks, which dropped all of them silently, removed.
+
+## Item 71 (2026-12-12): the built-in table styles are Word's
+
+WordCraft's built-in table styles were 13 of its own ("Grid Table 4 – Blue", id GridTable4AccentBlue …), which Word did not know.
+They are now Word's: Normal Table, Table Grid, Plain Table 1, Grid Table 1 Light, and Grid Table 4 and List Table 3 in Accents 1–4
+(GridTable4-Accent1 …, "Grid Table 4 Accent 1" …), each with Word's own definition (borders, header and total rows, first and
+last columns, bands and corner cells, from the definitions Word writes) and coloured from the document's theme with Word's tints
+and shades. Table Grid is based on Normal Table, as Word's. Also: the change report's 40 characters of context marked as agreed
+(item 70.7).

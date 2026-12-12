@@ -618,8 +618,8 @@ fn built_in_style_names_are_translated_for_display_and_user_styles_are_not() {
     // A built-in name without a translation stays English.
     assert_eq!(builtin_style_name("Some Future Style"), "Some Future Style");
     assert_eq!(builtin_style_name("Heading x"), "Heading x");
-    // Every built-in paragraph and character style shows in Russian. Table styles (`Grid Table 4 –
-    // Blue`) appear only as tooltips under Table Design and stay English for now.
+    // Every built-in paragraph and character style shows in Russian. Table styles (`Grid Table 4
+    // Accent 1`) appear only as tooltips under Table Design and stay English for now.
     let untranslated: Vec<&str> = sheet
         .styles
         .iter()
