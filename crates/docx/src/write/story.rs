@@ -1813,7 +1813,13 @@ const FILLS: [&str; 6] = ["a:noFill", "a:solidFill", "a:gradFill", "a:blipFill",
 /// model's line (`model`) keeping the kept line's dashes, joins and compound type; its fill while the colour is the one read (a
 /// theme colour or a gradient stays one when only the weight changes) and no colour was set by a command; and its ends while
 /// they are the ones read (an arrowhead's type and size) — or, `carry_ends`, always (a picture's, which the model does not hold).
-fn kept_line(w: &mut W, now: wordcraft_doc::para::Outline, kept: Option<&wordcraft_doc::para::DrawingKeep>, carry_ends: bool, model: impl FnOnce(&mut W)) {
+fn kept_line(
+    w: &mut W,
+    now: wordcraft_doc::para::Outline,
+    kept: Option<&wordcraft_doc::para::DrawingKeep>,
+    carry_ends: bool,
+    model: impl FnOnce(&mut W),
+) {
     use crate::xml::Node;
     let colour_set = kept.is_some_and(|k| k.ln_colour_set);
     let Some((ln, read)) = kept.and_then(|k| kept_part(k.ln.as_deref(), &["a:ln"]).zip(k.ln_read)) else { return model(w) };
@@ -1829,7 +1835,8 @@ fn kept_line(w: &mut W, now: wordcraft_doc::para::Outline, kept: Option<&wordcra
     };
     let unchanged = read == now && !colour_set;
     // CT_LineProperties' order: fill, dash, join, head end, tail end, extensions.
-    let groups: [&[&str]; 6] = [&FILLS[..], &["a:prstDash", "a:custDash"], &["a:round", "a:bevel", "a:miter"], &["a:headEnd"], &["a:tailEnd"], &["a:extLst"]];
+    let groups: [&[&str]; 6] =
+        [&FILLS[..], &["a:prstDash", "a:custDash"], &["a:round", "a:bevel", "a:miter"], &["a:headEnd"], &["a:tailEnd"], &["a:extLst"]];
     let mut out = old.clone();
     if unchanged {
         // Word's own line; a colour or weight it took from the style comes from the model.

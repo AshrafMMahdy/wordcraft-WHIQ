@@ -3068,7 +3068,10 @@ fn kept_word_formatting_edge_cases() {
     let mut d = wordcraft_docx::read(&docx(&shape(arrow, style), &[], &[])).unwrap();
     first_object(&mut d).set_size(80.0, 40.0);
     let out = save(&d);
-    assert!(out.contains(r#"<a:ln w="6350"><a:solidFill><a:srgbClr val=""#) && out.contains(r#"<a:tailEnd type="stealth" w="lg" len="lg"/>"#), "{out}");
+    assert!(
+        out.contains(r#"<a:ln w="6350"><a:solidFill><a:srgbClr val=""#) && out.contains(r#"<a:tailEnd type="stealth" w="lg" len="lg"/>"#),
+        "{out}"
+    );
     // (6) Recoloured: the arrowhead keeps its type and size.
     if let InlineObject::Shape { stroke, .. } = first_object(&mut d) {
         *stroke = Some(Rgb(0xC0, 0, 0));
