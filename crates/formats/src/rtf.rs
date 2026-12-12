@@ -70,7 +70,9 @@ fn picprop(line: Option<(Rgb, f32)>) -> String {
         Some((c, lw)) => {
             let color = u32::from(c.0) | (u32::from(c.1) << 8) | (u32::from(c.2) << 16);
             let emu = (lw.clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH) * 12_700.0).round() as u32;
-            format!("{{\\*\\picprop{{\\sp{{\\sn fLine}}{{\\sv 1}}}}{{\\sp{{\\sn lineColor}}{{\\sv {color}}}}}{{\\sp{{\\sn lineWidth}}{{\\sv {emu}}}}}}}")
+            format!(
+                "{{\\*\\picprop{{\\sp{{\\sn fLine}}{{\\sv 1}}}}{{\\sp{{\\sn lineColor}}{{\\sv {color}}}}}{{\\sp{{\\sn lineWidth}}{{\\sv {emu}}}}}}}"
+            )
         }
         None => String::new(),
     }

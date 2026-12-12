@@ -1395,7 +1395,9 @@ pub fn inlines_html(inlines: &[Inline]) -> String {
             Inline::Image(img) => {
                 // Its Picture Border: Word's outline, centred on the picture's edge (a weight of 0 is the thinnest line).
                 let style = match img.line {
-                    Some((c, lw)) if lw > 0.0 => format!(" style=\"outline:{}pt solid #{};outline-offset:-{}pt\"", trim_num(lw), c.hex(), trim_num(lw / 2.0)),
+                    Some((c, lw)) if lw > 0.0 => {
+                        format!(" style=\"outline:{}pt solid #{};outline-offset:-{}pt\"", trim_num(lw), c.hex(), trim_num(lw / 2.0))
+                    }
                     Some((c, _)) => format!(" style=\"outline:1px solid #{}\"", c.hex()),
                     None => String::new(),
                 };

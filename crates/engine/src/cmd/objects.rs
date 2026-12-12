@@ -989,7 +989,9 @@ fn outline_params(v: &Value) -> Result<(Option<Option<Rgb>>, Option<f32>), CmdEr
         return Err(CmdError::Params("send `color` (RRGGBB, or null for No Outline), `width` (points), or both; nothing was done".into()));
     }
     if c == Some(None) && w.is_some() {
-        return Err(CmdError::Params("`color` null is No Outline, which has no weight; send `width` with a colour, or `color` null alone; nothing was done".into()));
+        return Err(CmdError::Params(
+            "`color` null is No Outline, which has no weight; send `width` with a colour, or `color` null alone; nothing was done".into(),
+        ));
     }
     Ok((c, w))
 }

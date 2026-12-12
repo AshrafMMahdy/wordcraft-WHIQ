@@ -509,10 +509,7 @@ impl<'a> Builder<'a> {
                     let key = self.doc.add_media(img.data.to_vec(), &img.ext);
                     let (w, h) = (finite_or(img.w, 72.0).clamp(1.0, 1584.0), finite_or(img.h, 72.0).clamp(1.0, 1584.0));
                     // Room for the border's outer half, as Word keeps it.
-                    let float = wordcraft_doc::para::Float {
-                        effect: img.line.map_or([0.0; 4], |(_, lw)| [lw / 2.0; 4]),
-                        ..Default::default()
-                    };
+                    let float = wordcraft_doc::para::Float { effect: img.line.map_or([0.0; 4], |(_, lw)| [lw / 2.0; 4]), ..Default::default() };
                     let obj = InlineObject::Image {
                         media: key,
                         w,
@@ -914,13 +911,27 @@ fn flow_paras_in(doc: &Document, p: &Paragraph, tracked: bool) -> Vec<Para> {
                     // WHIQ: a picture kept on disk is not read back here: the exporters stream it.
                     if let Some(pic) = doc.media.picture(media).filter(wordcraft_doc::media::Picture::is_spilled) {
                         let ext = media_ext(media, &pic.head(32));
-                        out.inlines.push(Inline::Image(Img { ext, data: Arc::new(Vec::new()), disk: Some(pic), w: *w, h: *h, alt: alt.clone(), line }));
+                        out.inlines.push(Inline::Image(Img {
+                            ext,
+                            data: Arc::new(Vec::new()),
+                            disk: Some(pic),
+                            w: *w,
+                            h: *h,
+                            alt: alt.clone(),
+                            line,
+                        }));
                         continue;
                     }
                     match doc.media.get(media) {
-                        Some(data) => {
-                            out.inlines.push(Inline::Image(Img { ext: media_ext(media, &data), data, disk: None, w: *w, h: *h, alt: alt.clone(), line }))
-                        }
+                        Some(data) => out.inlines.push(Inline::Image(Img {
+                            ext: media_ext(media, &data),
+                            data,
+                            disk: None,
+                            w: *w,
+                            h: *h,
+                            alt: alt.clone(),
+                            line,
+                        })),
                         None if !alt.is_empty() => buf.push_str(alt),
                         None => {}
                     }
