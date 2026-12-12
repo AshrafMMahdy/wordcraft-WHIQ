@@ -585,8 +585,8 @@ fn item_in(doc: &Document, it: &Placed, opts: &DisplayOptions, alpha: f32, outer
     match it {
         Placed::Fill { rect, color } => out.push(Draw::Fill { rect: *rect, color: *color, alpha, text_bg: false }),
         Placed::Rule { x0, y0, x1, y1, border } => out.push(rule(*x0, *y0, *x1, *y1, border, alpha)),
-        Placed::Image { rect, media, crop, spin, .. } => {
-            spun(*spin, *rect, vec![Draw::Image { rect: *rect, media: media.clone(), crop: *crop, alpha, alt: String::new() }], out)
+        Placed::Image { rect, media, crop, stroke, stroke_width, spin, .. } => {
+            spun(*spin, *rect, picture_draws(*rect, media, *crop, alpha, String::new(), *stroke, *stroke_width), out)
         }
         Placed::Shape { rect, kind, fill, stroke, stroke_width, effects, freeform, spin, extra } => {
             let mut items = Vec::new();
@@ -1366,7 +1366,7 @@ fn shape_draws(
     if f.is_ink() && opts.hide_ink {
         return;
     }
-    let width = if stroke_width.is_finite() { stroke_width.clamp(0.0, 200.0) } else { 0.75 };
+    let width = if stroke_width.is_finite() { stroke_width.clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH) } else { 0.75 };
     for (pts, closed) in f.placed(rect.x, rect.y, rect.w, rect.h) {
         if f.is_ink() || (!closed && fill.is_none()) {
             if let Some(color) = stroke {
@@ -1414,7 +1414,7 @@ fn path_arrowhead(points: &[(f32, f32)], color: Rgb, stroke_width: f32) -> Optio
         return None;
     }
     let (dx, dy) = (dx / length, dy / length);
-    let width = if stroke_width.is_finite() { stroke_width.clamp(0.25, 200.0) } else { 0.75 };
+    let width = if stroke_width.is_finite() { stroke_width.clamp(0.25, wordcraft_doc::MAX_LINE_WIDTH) } else { 0.75 };
     let len = (width * 3.5).max(7.0);
     let (bx, by) = (tip.0 - dx * len, tip.1 - dy * len);
     let (nx, ny) = (-dy * len * 0.45, dx * len * 0.45);
@@ -1454,7 +1454,7 @@ fn line_draws(
     // to the bottom-right.
     let (start, end) =
         if kind == ShapeKind::Line { ((rect.x, rect.bottom()), (rect.right(), rect.y)) } else { ((rect.x, rect.y), (rect.right(), rect.bottom())) };
-    let width = if stroke_width.is_finite() { stroke_width.clamp(0.25, 200.0) } else { 0.75 };
+    let width = if stroke_width.is_finite() { stroke_width.clamp(0.25, wordcraft_doc::MAX_LINE_WIDTH) } else { 0.75 };
     let len = (width * 3.5).max(7.0);
     for (on, tip, at_end) in [(extra.arrow_start, start, false), (extra.arrow_end, end, true)] {
         if !on {
@@ -1561,14 +1561,32 @@ fn spun(spin: Spin, rect: Rect, items: Vec<Draw>, out: &mut Vec<Draw>) {
     }
 }
 
+/// A picture in `rect` and its Picture Border: the outline Word draws centred on the picture's
+/// frame, over its pixels' edge (`a:ln` on the picture, ECMA-376 §20.1.2.2.24).
+fn picture_draws(rect: Rect, media: &str, crop: [f32; 4], alpha: f32, alt: String, stroke: Option<Rgb>, stroke_width: f32) -> Vec<Draw> {
+    let mut v = vec![Draw::Image { rect, media: media.to_string(), crop, alpha, alt }];
+    if let Some(c) = stroke {
+        v.push(Draw::Shape {
+            rect,
+            kind: ShapeKind::Rectangle,
+            fill: None,
+            stroke: Some(c),
+            stroke_width,
+            effects: Default::default(),
+            corner: None,
+        });
+    }
+    v
+}
+
 /// A picture, shape or group drawn in `rect` (its unturned frame), turned by its own spin about
 /// the rect's centre; a group's members are turned inside it. `outer` is the spin it is already
 /// drawn inside (its group's). Nothing for anything else.
 fn object_draws(o: &InlineObject, rect: Rect, outer: Spin, alpha: f32, opts: &DisplayOptions, out: &mut Vec<Draw>) {
     let own = o.frame().map(|(_, _, f)| f.spin()).unwrap_or_default();
     match o {
-        InlineObject::Image { media, crop, alt, .. } => {
-            spun(own, rect, vec![Draw::Image { rect, media: media.clone(), crop: *crop, alpha, alt: alt.clone() }], out)
+        InlineObject::Image { media, crop, alt, stroke, stroke_width, .. } => {
+            spun(own, rect, picture_draws(rect, media, *crop, alpha, alt.clone(), *stroke, *stroke_width), out)
         }
         InlineObject::Shape { kind, fill, stroke, stroke_width, effects, freeform, extra, .. } => {
             let effects = effects_in(*effects, own.within(outer));

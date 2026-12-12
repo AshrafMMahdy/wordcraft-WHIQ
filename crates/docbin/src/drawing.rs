@@ -171,12 +171,27 @@ fn spa_float(flags: u16, p: &crate::officeart::Props) -> Float {
     }
 }
 
+/// A picture's outline (colour, weight in points): only when the shape says it has a line. A
+/// picture frame has none by default, unlike other shapes ([MS-ODRAW] fLine's default is for
+/// shapes; Word writes fLine for a picture with a border).
+pub(crate) fn picture_line(p: &crate::officeart::Props) -> Option<(Rgb, f32)> {
+    (p.line == Some(true))
+        .then(|| (p.line_color.unwrap_or(Rgb::BLACK), p.line_width.map_or(0.75, |e| (e as f32 / 12_700.0).clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH))))
+}
+
 /// One shape as a picture or a drawn shape, `w` × `h` points.
 fn leaf(sp: &Sp, w: f32, h: f32, float: Float, b: &Build, pics: &mut Pictures) -> Option<InlineObject> {
     let p = &sp.props;
     if let Some(pib) = p.pib {
         let media = pics.bse(pib, b.bstore, b.delay)?;
-        return Some(InlineObject::Image { media, w, h, alt: p.alt.clone(), float, crop: p.crop, ole: None });
+        let line = picture_line(p);
+        let mut float = float;
+        if let Some((_, lw)) = line {
+            // Word keeps room for the outer half of a picture's outline (its effect extent).
+            float.effect = [lw / 2.0; 4];
+        }
+        let (stroke, stroke_width) = line.map_or((None, 0.0), |(c, lw)| (Some(c), lw));
+        return Some(InlineObject::Image { media, w, h, alt: p.alt.clone(), float, crop: p.crop, ole: None, stroke, stroke_width });
     }
     let story = b.stories.get(&sp.spid).copied().filter(|_| sp.textbox || sp.spt == 202);
     let mut kind = match sp.spt {
@@ -202,7 +217,7 @@ fn leaf(sp: &Sp, w: f32, h: f32, float: Float, b: &Build, pics: &mut Pictures) -
     let fill = if line || p.filled == Some(false) { None } else { Some(p.fill_color.unwrap_or(Rgb::WHITE)) };
     let stroke = if p.line == Some(false) { None } else { Some(p.line_color.unwrap_or(Rgb::BLACK)) };
     // Line widths are EMUs; Word's default is 0.75 pt.
-    let stroke_width = p.line_width.map_or(0.75, |e| (e as f32 / 12_700.0).clamp(0.0, 100.0));
+    let stroke_width = p.line_width.map_or(0.75, |e| (e as f32 / 12_700.0).clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH));
     Some(InlineObject::Shape {
         kind,
         w,
@@ -257,5 +272,24 @@ fn members_into(nodes: &[Node], t: (f32, f32, f32, f32), depth: usize, b: &Build
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod picture_line_tests {
+    use super::*;
+
+    /// Item 72: a picture's line only when its shape says it has one (a picture frame has none by default).
+    #[test]
+    fn a_pictures_line_only_when_the_shape_says_so() {
+        let mut p = crate::officeart::Props::default();
+        assert_eq!(picture_line(&p), None);
+        p.line_color = Some(Rgb(0, 0x70, 0xC0));
+        p.line_width = Some(25_400);
+        assert_eq!(picture_line(&p), None, "a colour alone is not a line");
+        p.line = Some(true);
+        assert_eq!(picture_line(&p), Some((Rgb(0, 0x70, 0xC0), 2.0)));
+        p.line = Some(false);
+        assert_eq!(picture_line(&p), None);
     }
 }

@@ -387,6 +387,14 @@ pub enum InlineObject {
         /// [`crate::graphic::Embedded`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ole: Option<std::sync::Arc<crate::graphic::Embedded>>,
+        /// Picture Format › Picture Border: the outline Word draws around the picture (DrawingML's
+        /// `a:ln` on `pic:spPr`), centred on its edge; the picture's pixels are not touched.
+        /// `None`: No Outline.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stroke: Option<crate::props::Rgb>,
+        /// The outline's weight, points (0 to [`crate::MAX_LINE_WIDTH`]).
+        #[serde(default, skip_serializing_if = "is_zero")]
+        stroke_width: f32,
     },
     /// A chart or SmartArt diagram (see [`crate::graphic`]).
     Graphic {

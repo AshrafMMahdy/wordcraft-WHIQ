@@ -832,11 +832,11 @@ impl<'a> Walker<'a> {
                 ));
             }
             _ if hidden => {}
-            InlineObject::Image { media, w, h, alt, float, crop, .. } => {
+            InlineObject::Image { media, w, h, alt, float, crop, stroke, stroke_width, .. } => {
                 if float.hidden {
                     return;
                 }
-                let (html, md) = self.picture(media, *w, *h, alt, *crop, Some(float));
+                let (html, md) = self.picture(media, *w, *h, alt, *crop, Some(float), stroke.map(|c| (c, *stroke_width)));
                 segs.push(raw(html, md));
             }
             InlineObject::Graphic { w, h, alt, graphic, float } => {
@@ -870,8 +870,8 @@ impl<'a> Walker<'a> {
                 let (mut html, mut md) = (String::from("<div class=\"tbx\">"), String::new());
                 for c in children {
                     match &c.obj {
-                        InlineObject::Image { media, w, h, alt, crop, .. } => {
-                            let (a, b) = self.picture(media, *w, *h, alt, *crop, None);
+                        InlineObject::Image { media, w, h, alt, crop, stroke, stroke_width, .. } => {
+                            let (a, b) = self.picture(media, *w, *h, alt, *crop, None, stroke.map(|c| (c, *stroke_width)));
                             html.push_str(&a);
                             md.push_str(&b);
                             md.push(' ');
@@ -953,7 +953,7 @@ impl<'a> Walker<'a> {
         (html, if md.is_empty() { md } else { format!("> [text box] {}", md.replace('\n', "\n> ")) })
     }
 
-    fn picture(&mut self, media: &str, w: f32, h: f32, alt: &str, crop: [f32; 4], float: Option<&Float>) -> (String, String) {
+    fn picture(&mut self, media: &str, w: f32, h: f32, alt: &str, crop: [f32; 4], float: Option<&Float>, line: Option<(Rgb, f32)>) -> (String, String) {
         let w = if w.is_finite() { w.clamp(1.0, 4000.0) } else { 72.0 };
         let h = if h.is_finite() { h.clamp(1.0, 4000.0) } else { 72.0 };
         let md = format!("![{}](picture:{} {}x{}pt)", md_text(alt).replace(']', "\\]"), media.replace([' ', ')'], "_"), f(w), f(h));
@@ -1018,6 +1018,11 @@ impl<'a> Walker<'a> {
                 }
                 _ => {}
             }
+        }
+        // Picture Border: Word's outline is centred on the picture's edge.
+        if let Some((c, lw)) = line {
+            let lw = if lw.is_finite() && lw > 0.0 { lw.min(wordcraft_doc::MAX_LINE_WIDTH) } else { 0.75 };
+            box_css.push_str(&format!("outline:{}pt solid #{};outline-offset:-{}pt;", f(lw), c.hex(), f(lw / 2.0)));
         }
         // A negative side is Word's crop outward (space around the picture)
         let cropped = crop.iter().any(|c| c.is_finite() && c.abs() > 0.0005);
@@ -2567,6 +2572,29 @@ mod tests {
     }
 
     #[test]
+    fn a_pictures_border_shows_in_the_preview() {
+        // Item 72: Word's outline, centred on the picture's edge.
+        let mut d = Document::new();
+        d.media.insert("image1.png".into(), Arc::new(png(4, 2)));
+        let mut p = Paragraph::with_text("Logo: ", CharProps::default());
+        let img = InlineObject::Image {
+            media: "image1.png".into(),
+            w: 40.0,
+            h: 20.0,
+            alt: "the logo".into(),
+            float: Default::default(),
+            crop: [0.0; 4],
+            ole: None,
+            stroke: Some(Rgb(0, 0, 255)),
+            stroke_width: 6.0,
+        };
+        p.insert_object(p.len(), img, &CharProps::default()).unwrap();
+        d.body = vec![para_block(p)];
+        let r = render_html(&d, &Options::default(), Window::Part(1)).unwrap();
+        assert!(r.text.contains("outline:6pt solid #0000FF;outline-offset:-3pt;"), "{}", r.text);
+    }
+
+    #[test]
     fn pictures_are_embedded_as_data_uris_and_charts_drawn() {
         let mut d = Document::new();
         let bytes = png(4, 2);
@@ -2579,7 +2607,7 @@ mod tests {
             alt: "the logo".into(),
             float: Default::default(),
             crop: [0.0; 4],
-            ole: None,
+            ole: None, stroke: None, stroke_width: 0.0,
         };
         p.insert_object(p.len(), img, &CharProps::default()).unwrap();
         d.body = vec![para_block(p)];

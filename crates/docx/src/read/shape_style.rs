@@ -141,7 +141,7 @@ pub(crate) fn shape_paint(sppr: Option<&El>, style: Option<&El>, theme: &[Rgb]) 
         .or(themed_width)
         // Word's default outline when the file names none (no outline: no width).
         .unwrap_or(if stroke.is_some() { 0.75 } else { 0.0 })
-        .clamp(0.0, 100.0);
+        .clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH);
     ShapePaint { fill, stroke, stroke_width }
 }
 

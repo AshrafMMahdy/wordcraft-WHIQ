@@ -884,7 +884,7 @@ fn draw(ctx: &mut RenderContext, doc: &Document, it: &Draw, view: Affine, visibl
             }
             if let Some(s) = stroke {
                 // Width 0 (or none) is a hairline.
-                let w = if stroke_width.is_finite() && *stroke_width > 0.0 { stroke_width.clamp(0.25, 200.0) } else { 0.75 };
+                let w = if stroke_width.is_finite() && *stroke_width > 0.0 { stroke_width.clamp(0.25, wordcraft_doc::MAX_LINE_WIDTH) } else { 0.75 };
                 ctx.set_paint(color(opts.ink(*s), 1.0));
                 ctx.set_stroke(kurbo::Stroke::new(w as f64));
                 ctx.stroke_path(&path);
@@ -923,7 +923,7 @@ fn draw(ctx: &mut RenderContext, doc: &Document, it: &Draw, view: Affine, visibl
             }
             ctx.set_transform(view);
             ctx.set_paint(color(opts.ink(*c), *alpha));
-            let w = if width.is_finite() { width.clamp(0.25, 200.0) } else { 1.0 };
+            let w = if width.is_finite() { width.clamp(0.25, wordcraft_doc::MAX_LINE_WIDTH) } else { 1.0 };
             ctx.set_stroke(kurbo::Stroke::new(w as f64).with_caps(kurbo::Cap::Round).with_join(kurbo::Join::Round));
             ctx.stroke_path(&path);
         }
@@ -934,7 +934,7 @@ fn draw(ctx: &mut RenderContext, doc: &Document, it: &Draw, view: Affine, visibl
             let fx = effects.sanitized();
             let can_fill = *kind != ShapeKind::Line && fill.is_some();
             if !fx.is_empty() && (can_fill || stroke.is_some()) {
-                let sw = if stroke_width.is_finite() { stroke_width.clamp(0.25, 200.0) as f64 } else { 0.75 };
+                let sw = if stroke_width.is_finite() { stroke_width.clamp(0.25, wordcraft_doc::MAX_LINE_WIDTH) as f64 } else { 0.75 };
                 // The shape's silhouette grown by `g` points and moved by `d`, in the current paint.
                 let silhouette = |ctx: &mut RenderContext, g: f32, d: kurbo::Vec2| {
                     let g = g as f64;
@@ -1381,7 +1381,7 @@ mod tests {
             alt: String::new(),
             float: Default::default(),
             crop: [0.0; 4],
-            ole: None,
+            ole: None, stroke: None, stroke_width: 0.0,
         };
         hp.insert_object(0, obj, &Default::default()).unwrap();
         let id = d.add_part(wordcraft_doc::PartKind::Header, vec![wordcraft_doc::para_block(hp)]);
@@ -1556,7 +1556,7 @@ mod tests {
             alt: String::new(),
             float: Default::default(),
             crop: [0.0; 4],
-            ole: None,
+            ole: None, stroke: None, stroke_width: 0.0,
         };
         p.insert_object(0, obj, &Default::default()).unwrap();
         d.body = vec![wordcraft_doc::para_block(p)];
@@ -1577,6 +1577,43 @@ mod tests {
         assert!(left[..3].iter().all(|c| *c > 200), "left half should be paper, not the grey box: {left:?}");
     }
 
+    /// Item 72: a picture's border is Word's outline, centred on its edge, over the picture; the pixels inside are its own.
+    #[test]
+    fn a_picture_border_is_drawn_round_the_picture() {
+        let mut d = Document::new();
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(10, 10, image::Rgb([255, 255, 255])))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let media = d.add_media(png, "png");
+        let mut p = wordcraft_doc::Paragraph::new();
+        let obj = wordcraft_doc::para::InlineObject::Image {
+            media,
+            w: 70.0,
+            h: 70.0,
+            alt: String::new(),
+            float: wordcraft_doc::para::Float { effect: [3.0; 4], ..Default::default() },
+            crop: [0.0; 4],
+            ole: None,
+            stroke: Some(wordcraft_doc::Rgb(0, 0, 255)),
+            stroke_width: 6.0,
+        };
+        p.insert_object(0, obj, &Default::default()).unwrap();
+        d.body = vec![wordcraft_doc::para_block(p)];
+        let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions::default());
+        let opts = RenderOptions::default();
+        let items = page_display(&d, &l.pages[0], &opts.display);
+        let rect = items.iter().find_map(|i| if let Draw::Image { rect, .. } = i { Some(*rect) } else { None }).expect("a picture");
+        let img = render_page(&d, &l.pages[0], 1.0, &opts);
+        let y = (rect.y + rect.h / 2.0) as u32;
+        for x in [rect.x - 2.0, rect.x + 2.0, rect.right() - 2.0, rect.right() + 2.0] {
+            let px = img.pixel(x as u32, y);
+            assert!(px[2] > 200 && px[0] < 60 && px[1] < 60, "the border, both sides of the edge, at x {x}: {px:?}");
+        }
+        let mid = img.pixel((rect.x + rect.w / 2.0) as u32, y);
+        assert!(mid[..3].iter().all(|c| *c > 240), "the picture's own pixels inside: {mid:?}");
+    }
+
     #[test]
     fn cosmetic_metafile_pen_is_one_device_pixel_wide() {
         // MOVETO (0, 50), LINETO (100, 50) with the default cosmetic black pen: a hairline across the middle.
@@ -1592,7 +1629,7 @@ mod tests {
             alt: String::new(),
             float: Default::default(),
             crop: [0.0; 4],
-            ole: None,
+            ole: None, stroke: None, stroke_width: 0.0,
         };
         p.insert_object(0, obj, &Default::default()).unwrap();
         d.body = vec![wordcraft_doc::para_block(p)];
@@ -1626,7 +1663,7 @@ mod tests {
             alt: String::new(),
             float: Default::default(),
             crop: [0.0; 4],
-            ole: None,
+            ole: None, stroke: None, stroke_width: 0.0,
         };
         p.insert_object(0, obj, &Default::default()).unwrap();
         d.body = vec![wordcraft_doc::para_block(p)];

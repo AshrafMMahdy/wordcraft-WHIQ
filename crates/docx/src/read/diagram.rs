@@ -216,7 +216,7 @@ fn fill_of(sp: &El, sppr: Option<&El>, theme: &[Rgb]) -> Option<Rgb> {
 /// A shape's outline colour and width in points (`a:ln`, else the style's line at 0.75 pt).
 fn line_of(sp: &El, sppr: Option<&El>, theme: &[Rgb]) -> (Option<Rgb>, f32) {
     let ln = sppr.and_then(|p| p.child("a:ln"));
-    let width = ln.and_then(|l| l.attr("w")).and_then(int).map_or(0.75, |v| (v as f64 / EMU_PT).clamp(0.0, 100.0) as f32);
+    let width = ln.and_then(|l| l.attr("w")).and_then(int).map_or(0.75, |v| (v as f64 / EMU_PT).clamp(0.0, f64::from(wordcraft_doc::MAX_LINE_WIDTH)) as f32);
     let own = ln.and_then(|l| l.els().find(|e| matches!(e.name.as_str(), "a:solidFill" | "a:noFill" | "a:gradFill")));
     match own {
         Some(e) if e.name == "a:noFill" => (None, 0.0),

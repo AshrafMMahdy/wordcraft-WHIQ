@@ -2917,3 +2917,42 @@ fn equation_in_alternate_content_is_read() {
     assert_eq!(equations(p), vec![("x+1".to_string(), false)]);
     assert!(!p.plain_text().contains("[picture]"));
 }
+
+/// Item 72: a picture's border as Word writes it (its own `a:ln`, a theme colour here) is read, drawn and saved back; a VML
+/// picture has a border only when it says it is stroked (its picture-frame shapetype, written once in a document, says not).
+#[test]
+fn a_pictures_border_is_read_as_word_writes_it() {
+    let img = "\u{89}PNG stand-in";
+    let rels = [("rIdImg", "image", "media/image1.png")];
+    let parts = [("word/media/image1.png", img)];
+    let pic = |ln: &str| {
+        format!(
+            r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/><wp:effectExtent l="6350" t="6350" r="6350" b="6350"/><wp:docPr id="1" name="Picture 1"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="p"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{ln}</pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
+        )
+    };
+    let d = wordcraft_docx::read(&docx(&pic(r#"<a:ln w="12700"><a:solidFill><a:schemeClr val="accent2"/></a:solidFill></a:ln>"#), &rels, &parts)).unwrap();
+    let InlineObject::Image { stroke, stroke_width, float, .. } = &paras(&d)[0].objects[0] else { panic!() };
+    assert_eq!((*stroke, *stroke_width), (Some(d.settings.theme_colors[5]), 1.0), "accent2 at 1 pt");
+    assert_eq!(float.effect, [0.5; 4]);
+    // Changed, it is written from the model: Word's own line on the picture.
+    let mut d = d;
+    if let InlineObject::Image { stroke_width, .. } = first_object(&mut d) {
+        *stroke_width = 3.0;
+    }
+    let accent2 = d.settings.theme_colors[5].hex();
+    let body = text(&unzip(&wordcraft_docx::write(&d).unwrap()), "word/document.xml");
+    assert!(body.contains(&format!(r#"<a:ln w="38100"><a:solidFill><a:srgbClr val="{accent2}"/></a:solidFill></a:ln></pic:spPr>"#)), "{body}");
+    // No outline, and an outline with no fill: no border.
+    for ln in ["", r#"<a:ln w="12700"><a:noFill/></a:ln>"#] {
+        let d = wordcraft_docx::read(&docx(&pic(ln), &rels, &parts)).unwrap();
+        assert!(matches!(&paras(&d)[0].objects[0], InlineObject::Image { stroke: None, stroke_width: 0.0, .. }), "{ln}");
+    }
+    // VML: stroked said on the picture, or nothing said (its shapetype is in another w:pict).
+    let vml = |attrs: &str| {
+        format!(r##"<w:p><w:r><w:pict><v:shape type="#_x0000_t75" style="width:1in;height:36pt" {attrs}><v:imagedata r:id="rIdImg" o:title=""/></v:shape></w:pict></w:r></w:p>"##)
+    };
+    let d = wordcraft_docx::read(&docx(&vml(r#"stroked="t" strokecolor="red" strokeweight="2pt""#), &rels, &parts)).unwrap();
+    assert!(matches!(&paras(&d)[0].objects[0], InlineObject::Image { stroke: Some(Rgb(255, 0, 0)), stroke_width: 2.0, .. }), "{:?}", paras(&d)[0].objects[0]);
+    let d = wordcraft_docx::read(&docx(&vml(""), &rels, &parts)).unwrap();
+    assert!(matches!(&paras(&d)[0].objects[0], InlineObject::Image { stroke: None, .. }));
+}

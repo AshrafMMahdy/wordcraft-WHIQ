@@ -74,6 +74,11 @@ pub enum DocError {
 
 pub type Result<T> = std::result::Result<T, DocError>;
 
+// AGREED LIMIT (owner, 2026-11-28): 1584 pt — the heaviest outline of a picture, shape, text box or canvas (Word's Format Shape ›
+// Line › Width, "between 0 pt and 1584 pt"), read from a file, written and drawn — why: item 26 rule 6, "Necessary limits - agreed"
+// (the same 1584 pt as the engine's word_limits::MEASURE) — necessary (Word's own limit).
+pub const MAX_LINE_WIDTH: f32 = 1584.0;
+
 /// A free id, `min` or more, for something new (a part, a list, a comment): one past `largest`, the
 /// largest id in use, so ids keep growing; once that would pass `u32::MAX` (a file can use any id),
 /// the lowest one `used` (every id in use) doesn't hold. `None` when every id from `min` up is taken.
@@ -537,6 +542,11 @@ pub struct Settings {
     /// comments and tracked changes are saved without `w:date`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub remove_date_time: bool,
+    /// The document's default resolution for pictures, ppi (File › Options › Advanced › Image Size and Quality,
+    /// `w14:defaultImageDpi`, [MS-DOCX] 2.6.1.12): what Compress Pictures' "Use default resolution" compresses to.
+    /// `None`: the document names none, and Word's own default applies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_image_dpi: Option<u32>,
 }
 
 /// A saved zoom: a percentage, or a fit mode (the percentage it last came to).
@@ -651,6 +661,7 @@ impl Default for Settings {
             zoom: None,
             remove_personal_info: false,
             remove_date_time: false,
+            default_image_dpi: None,
         }
     }
 }

@@ -2395,10 +2395,22 @@ fn picture_format(app: &mut WordApp, ui: &mut Ui) {
                 mi(ui, app, l, "picture.style", json!({"style": s}));
             }
         });
-        menu_button(ui, app, "picture", Some("Border"), "Picture border", true, "picture.border", |ui, app| {
-            for (l, w) in [("Thin", 2), ("Medium", 4), ("Thick", 8)] {
-                mi(ui, app, l, "picture.border", json!({"width": w}));
-            }
+        // Word's Picture Border: the picture's outline (colour, No Outline, Weight).
+        let theme = app.session.doc.settings.theme_colors.clone();
+        menu_button(ui, app, "picture", Some("Border"), "Picture Border", true, "picture.border", |ui, app| {
+            mi(ui, app, "No Outline", "picture.border", json!({"color": null}));
+            crate::colors::menu(ui, app, &theme, Target::cmd("picture.border"));
+            ui.separator();
+            ui.menu_button(tl!("Weight"), |ui| {
+                let stroke = match wordcraft_engine::cmd::objects::selected(&app.session) {
+                    Some((_, wordcraft_doc::para::InlineObject::Image { stroke, .. })) => stroke,
+                    _ => None,
+                };
+                let color = stroke.unwrap_or(wordcraft_doc::Rgb::BLACK).hex();
+                for w in [0.25, 0.5, 0.75, 1.0, 1.5, 2.25, 3.0, 4.5, 6.0] {
+                    mi(ui, app, &format!("{w} pt"), "picture.border", json!({"color": color, "width": w}));
+                }
+            });
         });
     });
     alt_text_group(ui, app);

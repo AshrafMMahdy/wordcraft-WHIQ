@@ -1380,7 +1380,10 @@ impl Reader<'_> {
                 }
             }
         }
-        Some(InlineObject::Image { media, w, h, alt, float, crop, ole: None })
+        // Picture Border: the picture's own outline (`a:ln` on `pic:spPr`), or its style's line.
+        let paint = shape_paint(pic.find("pic:spPr"), pic.find("pic:style"), &self.doc.settings.theme_colors);
+        let (stroke, stroke_width) = (paint.stroke, if paint.stroke.is_some() { paint.stroke_width } else { 0.0 });
+        Some(InlineObject::Image { media, w, h, alt, float, crop, ole: None, stroke, stroke_width })
     }
 
     /// A `wpg:wgp` group (`w` × `h`): its pictures, shapes and text boxes, nested groups
@@ -1417,7 +1420,7 @@ impl Reader<'_> {
         let style = wordcraft_doc::para::CanvasStyle {
             fill: solid(c.child("wpc:bg")),
             stroke: solid(ln),
-            stroke_width: ln.and_then(|l| l.attr("w")).and_then(|v| measure(v, 12_700.0)).unwrap_or(0.0).clamp(0.0, 100.0),
+            stroke_width: ln.and_then(|l| l.attr("w")).and_then(|v| measure(v, 12_700.0)).unwrap_or(0.0).clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH),
         };
         let mut children = Vec::new();
         self.group_members(sc, c, rels, (0.0, 0.0, 1.0, 1.0), 0, &mut children);
@@ -1729,20 +1732,27 @@ impl Reader<'_> {
             }
             None => vml_float(shape, style),
         };
-        if let Some(img) = shape.find("v:imagedata") {
-            let id = img.attr("r:id").or_else(|| img.attr("r:pict"))?;
-            let media = self.media_for(rels, id)?;
-            let alt = shape.attr("alt").or_else(|| img.attr("o:title")).unwrap_or("").to_string();
-            return Some(InlineObject::Image { media, w, h, alt, float, crop: [0.0; 4], ole: None });
-        }
         // The shapetype the shape is drawn from (its `type`, ECMA-376 Part 4 VML), when written in
         // the same picture: what the shape leaves out, it takes from there.
         let type_id = shape.attr("type").map(|t| t.trim().trim_start_matches('#'));
         let shapetype = type_id.and_then(|id| pict.els().find(|e| e.name == "v:shapetype" && e.attr("id") == Some(id)));
         let attr = |name: &str| shape.attr(name).or_else(|| shapetype.and_then(|t| t.attr(name)));
         let on = |name: &str| attr(name).is_none_or(|v| !matches!(v, "f" | "false" | "0"));
+        let stroke_width = attr("strokeweight").and_then(|v| measure(v, 1.0)).unwrap_or(0.75).clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH);
+        if let Some(img) = shape.find("v:imagedata") {
+            let id = img.attr("r:id").or_else(|| img.attr("r:pict"))?;
+            let media = self.media_for(rels, id)?;
+            let alt = shape.attr("alt").or_else(|| img.attr("o:title")).unwrap_or("").to_string();
+            // A picture's border: only when the picture says it is stroked. Its shapetype (Word's
+            // picture frame, `_x0000_t75`, "stroked=f") is written once in a document, so a later
+            // picture's own `w:pict` may not hold it, and VML's "stroked unless said" would outline
+            // every such picture.
+            let stroked = attr("stroked").is_some_and(|v| matches!(v, "t" | "true" | "1"));
+            let stroke = stroked.then(|| attr("strokecolor").map_or(Some(Rgb::BLACK), vml_color)).flatten();
+            let stroke_width = if stroke.is_some() { stroke_width } else { 0.0 };
+            return Some(InlineObject::Image { media, w, h, alt, float, crop: [0.0; 4], ole: None, stroke, stroke_width });
+        }
         let stroke = on("stroked").then(|| attr("strokecolor").map_or(Some(Rgb::BLACK), vml_color)).flatten();
-        let stroke_width = attr("strokeweight").and_then(|v| measure(v, 1.0)).unwrap_or(0.75).clamp(0.0, 100.0);
         let fill = on("filled").then(|| attr("fillcolor").map_or(Some(Rgb::WHITE), vml_color)).flatten();
         let kind = match shape.local() {
             "line" => Some(ShapeKind::Line),

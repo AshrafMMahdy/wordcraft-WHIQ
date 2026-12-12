@@ -211,14 +211,6 @@ pub fn specs() -> Vec<CommandSpec> {
         })
         .params(r#"{"tolerance"?: 0..255}"#)
         .when(has_picture),
-        CommandSpec::new("picture.compress", "Compress Pictures", "Picture Format › Adjust", |s, v| {
-            // WHIQ (item 67): refused in words outside 32 to 20,000 px (it was moved into range without a word); to be rebuilt as Word's
-            // Compress Pictures (a resolution in ppi) — ledger item 72, the owner's 67.6
-            let max = p::u64_in(v, "maxPixels", 32, 20_000)?.unwrap_or(1600) as u32;
-            adjust(s, move |img| if img.width().max(img.height()) > max { img.resize(max, max, image::imageops::FilterType::Lanczos3) } else { img })
-        })
-        .params(r#"{"maxPixels"?: n}"#)
-        .when(has_picture),
         CommandSpec::new("picture.reset", "Reset Picture", "Picture Format › Adjust", reset).when(has_picture),
         CommandSpec::new("picture.change", "Change Picture", "Picture Format › Adjust", |s, v| {
             let bytes = if let Some(d) = p::str(v, "data") {
@@ -244,15 +236,9 @@ pub fn specs() -> Vec<CommandSpec> {
         })
         .params(r#"{"style": "simpleFrame|thickFrame|rounded|softEdge|shadow"}"#)
         .when(has_picture),
-        CommandSpec::new("picture.border", "Picture Border", "Picture Format › Picture Styles", |s, v| {
-            // WHIQ (item 67): a colour that is not RRGGBB, or a width outside 1 to 200 px, is refused in words (read as black, or
-            // moved into range, without a word); to be rebuilt as Word's picture outline — ledger item 72, the owner's 67.6
-            let c = super::word_limits::color(v, "color")?.unwrap_or(Rgb::BLACK);
-            let w = p::u64_in(v, "width", 1, 200)?.unwrap_or(4) as u32;
-            adjust(s, move |img| frame(img, w, [c.0, c.1, c.2, 255]))
-        })
-        .params(r#"{"color"?: "RRGGBB", "width"?: px}"#)
-        .when(has_picture),
+        CommandSpec::new("picture.border", "Picture Border", "Picture Format › Picture Styles", picture_border)
+            .params(r#"{"color"?: "RRGGBB" | null, "width"?: pt}  (Word's picture outline, drawn round the picture; its pixels are not touched. null: No Outline; width: the weight, 0 to 1584 pt)"#)
+            .when(has_picture),
         CommandSpec::new("arrange.rotate", "Rotate", "Layout › Arrange", |s, v| {
             // Turns and flips are the object's angle and mirroring (DrawingML `a:xfrm`): the
             // picture's pixels are never rewritten. A flip mirrors what is on the page, so a
@@ -401,23 +387,34 @@ pub fn specs() -> Vec<CommandSpec> {
         .when(has_shape_or_canvas),
         CommandSpec::new("shape.outline", "Shape Outline", "Shape Format › Shape Styles", |s, v| {
             // WHIQ (item 67): an RRGGBB colour and Word's 0 to 1584 pt line, refused in words otherwise (read as none, or cut at 72 pt)
-            let c = super::word_limits::color(v, "color")?;
-            let w = p::f32_in(v, "width", 0.0, super::word_limits::MEASURE, " pt")?;
+            // WHIQ (item 72): a width alone keeps the colour (it removed the outline); with no outline it is refused in words
+            let (c, w) = outline_params(v)?;
+            let has = selected(s).and_then(|(_, o)| match &o {
+                InlineObject::Shape { stroke, .. } => Some(stroke.is_some()),
+                o => o.canvas_style().map(|st| st.stroke.is_some()),
+            });
+            if c.is_none() && has == Some(false) {
+                return Err(no_outline_yet("shape"));
+            }
             with_obj(s, |o| {
                 if let InlineObject::Shape { stroke, stroke_width, .. } = o {
-                    *stroke = c;
+                    if let Some(c) = c {
+                        *stroke = c;
+                    }
                     if let Some(w) = w {
                         *stroke_width = w;
                     }
                 } else if let Some(style) = super::canvas::style_mut(o) {
-                    style.stroke = c;
+                    if let Some(c) = c {
+                        style.stroke = c;
+                    }
                     if let Some(w) = w {
                         style.stroke_width = w;
                     }
                 }
             })
         })
-        .params(r#"{"color": "RRGGBB" | null, "width"?: pt}  (a selected drawing canvas: its border)"#)
+        .params(r#"{"color"?: "RRGGBB" | null, "width"?: pt}  (null: No Outline; a selected drawing canvas: its border)"#)
         .when(has_shape_or_canvas),
         CommandSpec::new("shape.effects", "Shape Effects", "Shape Format › Shape Styles", shape_effects)
             .params(
@@ -965,6 +962,79 @@ fn alt_text(s: &mut Session, v: &Value) -> CmdResult {
     })
 }
 
+/// An outline's `color` (outer `None`: not sent; `Some(None)`: null, No Outline) and `width` (points, Word's 0 to 1584), refused
+/// in words when neither is sent or one is not what Word takes.
+fn outline_params(v: &Value) -> Result<(Option<Option<Rgb>>, Option<f32>), CmdError> {
+    let c = match v.get("color") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(_)) => Some(super::word_limits::color(v, "color")?),
+        Some(other) => {
+            return Err(CmdError::Params(format!(
+                "`color` is a colour as RRGGBB (hex, e.g. 1F4E79), or null for No Outline; it was sent as {other}, so nothing was done"
+            )));
+        }
+    };
+    let w = p::f32_in(v, "width", 0.0, super::word_limits::MEASURE, " pt")?;
+    if c.is_none() && w.is_none() {
+        return Err(CmdError::Params("send `color` (RRGGBB, or null for No Outline), `width` (points), or both; nothing was done".into()));
+    }
+    Ok((c, w))
+}
+
+/// The refusal for a weight alone on an object without an outline: Word gives the line a colour too.
+fn no_outline_yet(what: &str) -> CmdError {
+    CmdError::Params(format!("the {what} has no outline, so a weight alone has no line to set; send `color` with `width`; nothing was done"))
+}
+
+/// Picture Format › Picture Border: Word's outline round the picture (DrawingML's `a:ln` on the picture), centred on its edge;
+/// the pixels are not touched. A colour on a picture with no outline gives Word's default weight, 0.75 pt. Word keeps room
+/// for the outline's outer half (the picture's effect extent): it follows the weight unless something larger (a shadow read
+/// from the file) already takes more.
+fn picture_border(s: &mut Session, v: &Value) -> CmdResult {
+    let (c, w) = outline_params(v)?;
+    let Some((_, InlineObject::Image { stroke: old, stroke_width: old_w, ole, .. })) = selected(s) else {
+        return Err(CmdError::Disabled("no picture selected".into()));
+    };
+    if ole.is_some() {
+        return Err(CmdError::Disabled(
+            "the selected picture is an embedded object's, which is saved as the object wrote it, so its border cannot be changed here; nothing was done".into(),
+        ));
+    }
+    if c.is_none() && old.is_none() {
+        return Err(no_outline_yet("picture"));
+    }
+    let defaulted = old.is_none() && matches!(c, Some(Some(_))) && w.is_none();
+    let new = match c {
+        Some(c) => c,
+        None => old,
+    };
+    let new_w = match (new, w) {
+        (None, _) => 0.0,
+        (Some(_), Some(w)) => w,
+        (Some(_), None) if old.is_some() => old_w,
+        (Some(_), None) => DEFAULT_PICTURE_BORDER,
+    };
+    let (before, after) = (if old.is_some() { old_w / 2.0 } else { 0.0 }, new_w / 2.0);
+    let mut out = with_obj(s, |o| {
+        if let InlineObject::Image { stroke, stroke_width, float, .. } = o {
+            *stroke = new;
+            *stroke_width = new_w;
+            for e in float.effect.iter_mut() {
+                let cur = wordcraft_geom::finite(*e).max(0.0);
+                *e = if (cur - before).abs() < 0.01 { after } else { cur.max(after) };
+            }
+        }
+    })?;
+    if defaulted {
+        out["note"] = json!("no width was sent and the picture had no outline, so it has Word's default weight, 0.75 pt");
+    }
+    Ok(out)
+}
+
+/// Word's weight for a picture border given a colour only (its Picture Border › Weight starts at ¾ pt).
+const DEFAULT_PICTURE_BORDER: f32 = 0.75;
+
 fn with_obj(s: &mut Session, f: impl Fn(&mut InlineObject)) -> CmdResult {
     let (pos, _) = selected(s).ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
     let o = edit_obj(s, &pos, f)?;
@@ -1121,6 +1191,11 @@ fn size(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 /// Apply an image operation to the selected picture's bitmap (stored as a new PNG).
+// AGREED LIMIT (owner, 2026-11-28): 80 million pixels — the largest picture the picture commands (adjustments, effects,
+// transparency, Compress Pictures) decode — larger is refused, or left by Compress Pictures, with the reason — why: item 26
+// rule 5, "Timers, memory, and safety - agreed" — necessary because a picture is decoded into memory (4 bytes a pixel).
+pub(crate) const MAX_EDIT_PIXELS: u64 = 80_000_000;
+
 fn adjust(s: &mut Session, f: impl Fn(image::DynamicImage) -> image::DynamicImage) -> CmdResult {
     let (_, o) = selected(s).ok_or_else(|| CmdError::Disabled("no picture".into()))?;
     let InlineObject::Image { media, .. } = o else { return Err(CmdError::Disabled("not a picture".into())) };
@@ -1132,10 +1207,16 @@ fn adjust(s: &mut Session, f: impl Fn(image::DynamicImage) -> image::DynamicImag
 /// Picture keeps working.
 fn adjust_media(s: &mut Session, base: &str, f: impl Fn(image::DynamicImage) -> image::DynamicImage) -> CmdResult {
     let bytes = s.doc.media.get(base).ok_or_else(|| CmdError::Failed("picture data missing".into()))?;
-    let img = image::load_from_memory(&bytes).map_err(|e| CmdError::Failed(format!("can't decode the picture: {e}")))?;
-    if (img.width() as u64) * (img.height() as u64) > 80_000_000 {
-        return Err(CmdError::Failed("picture is too large to edit".into()));
+    // WHIQ (item 72): the size is read from the header first, so a picture past the limit is refused before it is decoded
+    let reader = image::ImageReader::new(std::io::Cursor::new(&bytes[..])).with_guessed_format().map_err(|e| CmdError::Failed(e.to_string()))?;
+    if let Ok((w, h)) = reader.into_dimensions()
+        && u64::from(w) * u64::from(h) > MAX_EDIT_PIXELS
+    {
+        return Err(CmdError::Failed(format!(
+            "the picture is {w} × {h} pixels, more than the 80 million a picture is decoded at, so nothing was done; Compress Pictures (picture.compress) cannot reduce it either: insert a smaller copy (picture.change)"
+        )));
     }
+    let img = image::load_from_memory(&bytes).map_err(|e| CmdError::Failed(format!("can't decode the picture: {e}")))?;
     let out = f(img);
     let mut png = Vec::new();
     out.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| CmdError::Failed(e.to_string()))?;
@@ -1165,9 +1246,20 @@ fn reset(s: &mut Session, _: &Value) -> CmdResult {
     let InlineObject::Image { media, .. } = o else { return Err(CmdError::Disabled("not a picture".into())) };
     let orig = s.originals.get(&media).cloned().unwrap_or(media);
     with_obj(s, |o| {
-        if let InlineObject::Image { media, crop, .. } = o {
+        if let InlineObject::Image { media, crop, stroke, stroke_width, float, .. } = o {
             *media = orig.clone();
             *crop = [0.0; 4];
+            // WHIQ (item 72): Word's Reset Picture discards the picture's formatting, its border too, and the room kept for it
+            if stroke.is_some() {
+                let half = *stroke_width / 2.0;
+                for e in float.effect.iter_mut() {
+                    if (*e - half).abs() < 0.01 {
+                        *e = 0.0;
+                    }
+                }
+            }
+            *stroke = None;
+            *stroke_width = 0.0;
         }
     })
 }

@@ -7,6 +7,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::officeart;
+use wordcraft_doc::Rgb;
 
 /// `PICF.cbHeader` — the fixed size of the PICF structure.
 const CB_HEADER: usize = 0x44;
@@ -61,6 +62,8 @@ pub(crate) struct Inline {
     pub(crate) h: f32,
     pub(crate) crop: [f32; 4],
     pub(crate) alt: String,
+    /// Its border (colour, weight in points): the shape's line, else the PICF's own borders.
+    pub(crate) stroke: Option<(Rgb, f32)>,
 }
 
 impl Pictures {
@@ -90,11 +93,11 @@ impl Pictures {
             Found::Range(pic) => {
                 let bytes = data.get(pic.range.clone()).filter(|b| b.len() <= room)?.to_vec();
                 let key = self.insert(bytes, pic.ext, false)?;
-                Some(Inline { key, w: pic.w, h: pic.h, crop: [0.0; 4], alt: String::new() })
+                Some(Inline { key, w: pic.w, h: pic.h, crop: [0.0; 4], alt: String::new(), stroke: pic.border })
             }
-            Found::Shape { w, h, blip, props } => {
+            Found::Shape { w, h, blip, props, border } => {
                 let key = self.insert(blip.bytes, blip.ext, blip.placeholder)?;
-                Some(Inline { key, w, h, crop: props.crop, alt: props.alt })
+                Some(Inline { key, w, h, crop: props.crop, stroke: crate::drawing::picture_line(&props).or(border), alt: props.alt })
             }
         }
     }
@@ -145,13 +148,14 @@ struct Located {
     h: f32,
     range: Range<usize>,
     ext: &'static str,
+    border: Option<(Rgb, f32)>,
 }
 
 /// What a `PICFAndOfficeArtData` holds: raw image bytes (older writers), or an
 /// `OfficeArtInlineSpContainer` (Word 97 and later) whose BLIP is decoded.
 enum Found {
     Range(Located),
-    Shape { w: f32, h: f32, blip: officeart::Blip, props: officeart::Props },
+    Shape { w: f32, h: f32, blip: officeart::Blip, props: officeart::Props, border: Option<(Rgb, f32)> },
 }
 
 /// `PICF.mfpf.mm` values of pictures stored as a shape (`MM_SHAPE`) or a shape with a file
@@ -174,6 +178,7 @@ fn locate(data: &[u8], fc_pic: u32, room: usize) -> Option<Found> {
     let mx = u16::from_le_bytes([m[4], m[5]]) as f32;
     let my = u16::from_le_bytes([m[6], m[7]]) as f32;
     let scale = |r: f32| if r > 0.0 { (r / 1000.0).clamp(0.01, 100.0) } else { 1.0 };
+    let border = picmid_border(pic);
     let end = lcb.min(pic.len());
     if mm == MM_SHAPE || mm == MM_SHAPEFILE {
         let mut at = cb_header;
@@ -185,7 +190,7 @@ fn locate(data: &[u8], fc_pic: u32, room: usize) -> Option<Found> {
         let [cl, ct, cr, cb] = props.crop;
         let w = (dxa_goal / 20.0 * (1.0 - cl - cr).max(0.01) * scale(mx)).clamp(1.0, 1584.0);
         let h = (dya_goal / 20.0 * (1.0 - ct - cb).max(0.01) * scale(my)).clamp(1.0, 1584.0);
-        return Some(Found::Shape { w, h, blip, props });
+        return Some(Found::Shape { w, h, blip, props, border });
     }
     let w = (dxa_goal / 20.0 * scale(mx)).clamp(1.0, 1584.0);
     let h = (dya_goal / 20.0 * scale(my)).clamp(1.0, 1584.0);
@@ -193,7 +198,21 @@ fn locate(data: &[u8], fc_pic: u32, room: usize) -> Option<Found> {
     let at = sniff(body)?;
     let image = body.get(at..)?;
     let start = base.checked_add(cb_header)?.checked_add(at)?;
-    Some(Found::Range(Located { w, h, range: start..start.checked_add(image.len())?, ext: ext_of(image) }))
+    Some(Found::Range(Located { w, h, range: start..start.checked_add(image.len())?, ext: ext_of(image), border }))
+}
+
+/// The picture's own borders (`PICMID.brcTop80`, `brcLeft80`, `brcBottom80`, `brcRight80`, [MS-DOC]
+/// §2.9.193), as one outline: Word's picture border is one line round the picture. When the sides
+/// differ (Word 97's Borders and Shading could set each), the heaviest side is taken.
+fn picmid_border(pic: &[u8]) -> Option<(Rgb, f32)> {
+    let at = OFF_PICMID + 18;
+    let sides = pic.get(at..at + 16)?;
+    sides
+        .chunks_exact(4)
+        .filter_map(crate::table::brc80)
+        .filter(|b| b.style != wordcraft_doc::props::BorderStyle::None)
+        .max_by(|a, b| a.width.total_cmp(&b.width))
+        .map(|b| (b.color.unwrap_or(Rgb::BLACK), b.width))
 }
 
 /// An `OfficeArtInlineSpContainer`: the picture shape, then the `OfficeArtFBSE` records its

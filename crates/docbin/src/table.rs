@@ -429,7 +429,7 @@ fn table_borders(operand: &[u8]) -> Option<Borders> {
 }
 
 /// One Brc80: width in 1/8 pt, type, palette colour, space/flags byte.
-fn brc80(b: &[u8]) -> Option<Border> {
+pub(crate) fn brc80(b: &[u8]) -> Option<Border> {
     let [w, ty, ico, flags] = b else { return None };
     let style = match ty {
         0x00 => BorderStyle::None,

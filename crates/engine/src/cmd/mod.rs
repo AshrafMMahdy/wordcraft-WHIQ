@@ -6,6 +6,7 @@ pub mod caret;
 pub mod chart;
 pub mod citations;
 pub mod column;
+pub mod compress;
 pub mod connectors;
 pub mod controls;
 pub mod design;
@@ -65,6 +66,7 @@ pub fn registry() -> Registry {
     v.extend(text::specs());
     v.extend(caret::specs());
     v.extend(column::specs());
+    v.extend(compress::specs());
     v.extend(edit::specs());
     v.extend(paste::specs());
     v.extend(format::specs());

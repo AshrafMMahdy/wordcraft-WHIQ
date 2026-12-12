@@ -295,7 +295,7 @@ fn place_picture(s: &mut Session, bytes: Vec<u8>, width: Option<f32>, alt: &str)
         w *= k;
         h *= k;
     }
-    let obj = InlineObject::Image { media: key.clone(), w, h, alt: alt.to_string(), float: Float::default(), crop: [0.0; 4], ole: None };
+    let obj = InlineObject::Image { media: key.clone(), w, h, alt: alt.to_string(), float: Float::default(), crop: [0.0; 4], ole: None, stroke: None, stroke_width: 0.0 };
     // A selected Drawing Canvas takes it in.
     if let Some((i, cw, ch)) = super::canvas::add_member(s, obj.clone())? {
         // The size it got in the canvas, so a fit is said

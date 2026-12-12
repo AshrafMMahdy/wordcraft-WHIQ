@@ -831,7 +831,7 @@ impl Writer<'_> {
                         w.close("wpc:bg");
                         w.open("wpc:whole", &[]);
                         match c.stroke {
-                            Some(_) => w.open("a:ln", &[("w", &emu(c.stroke_width.clamp(0.0, 100.0)))]),
+                            Some(_) => w.open("a:ln", &[("w", &emu(c.stroke_width.clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH)))]),
                             None => w.open("a:ln", &[]),
                         }
                         solid_fill(w, c.stroke);
@@ -1093,7 +1093,7 @@ impl Writer<'_> {
 
     /// A picture's `pic:pic` (the image in `media/{file}`), at `off` in its group (or 0, 0).
     fn pic(&mut self, w: &mut W, o: &InlineObject, file: &str, off: (f32, f32), rels: &mut PartRels) {
-        let InlineObject::Image { media, w: iw, h: ih, alt, crop, float, .. } = o else { return };
+        let InlineObject::Image { media, w: iw, h: ih, alt, crop, float, stroke, stroke_width, .. } = o else { return };
         let rid = rels.add(rt::IMAGE, &format!("media/{file}"), false);
         self.used_media.insert(media.clone());
         w.open("pic:pic", &[]);
@@ -1119,6 +1119,14 @@ impl Writer<'_> {
         w.open("a:prstGeom", &[("prst", "rect")]);
         w.empty("a:avLst", &[]);
         w.close("a:prstGeom");
+        // Picture Border, as Word writes it: the picture's own line.
+        if let Some(c) = stroke {
+            w.open("a:ln", &[("w", &emu(stroke_width.clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH)))]);
+            w.open("a:solidFill", &[]);
+            w.empty("a:srgbClr", &[("val", &c.hex())]);
+            w.close("a:solidFill");
+            w.close("a:ln");
+        }
         w.close("pic:spPr");
         w.close("pic:pic");
     }
@@ -1198,7 +1206,7 @@ impl Writer<'_> {
         }
         match stroke {
             Some(c) => {
-                let width = emu(stroke_width.clamp(0.0, 100.0));
+                let width = emu(stroke_width.clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH));
                 let ln: &[(&str, &str)] = if ink { &[("w", width.as_str()), ("cap", "rnd")] } else { &[("w", width.as_str())] };
                 w.open("a:ln", ln);
                 w.open("a:solidFill", &[]);

@@ -1463,6 +1463,42 @@ fn inline_png_picture() {
     assert_eq!(bytes.as_slice(), png.as_slice());
 }
 
+/// Item 72: an inline picture's own borders (PICF.picmid brcTop80 … brcRight80, a Word 97 picture border) are read as the
+/// picture's outline, the heaviest side when they differ, with room kept for its outer half.
+#[test]
+fn inline_picture_border_from_its_picf() {
+    let text = "Pic\u{1}!\r";
+    let ccp = text.chars().count() as u32;
+    let png: Vec<u8> = [b"\x89PNG\r\n\x1a\n".as_slice(), &[0u8; 16]].concat();
+    let doc = |brcs: [[u8; 4]; 4]| {
+        let mut picf = vec![0u8; 0x44];
+        let lcb = (0x44 + png.len()) as u32;
+        picf[0..4].copy_from_slice(&lcb.to_le_bytes());
+        picf[4..6].copy_from_slice(&0x44u16.to_le_bytes());
+        picf[28..30].copy_from_slice(&1440i16.to_le_bytes());
+        picf[30..32].copy_from_slice(&720i16.to_le_bytes());
+        picf[32..34].copy_from_slice(&1000u16.to_le_bytes());
+        picf[34..36].copy_from_slice(&1000u16.to_le_bytes());
+        for (i, b) in brcs.iter().enumerate() {
+            picf[46 + i * 4..50 + i * 4].copy_from_slice(b);
+        }
+        let data: Vec<u8> = [picf, png.clone()].concat();
+        let spec = StructSpec { text, data_stream: data, chpx_runs: vec![(0, grpprl(&[(0x6A03, &0u32.to_le_bytes())]))], ..structured_spec(text, ccp) };
+        let doc = read(&struct_doc(&spec)).expect("opens");
+        let p0 = doc.body.first().and_then(|b| b.as_para()).expect("para").clone();
+        p0.objects.first().cloned().expect("image object")
+    };
+    // A 1.5 pt single red border on every side (width in eighths of a point, type 1, ico 6 = red).
+    let red = [12u8, 1, 6, 0];
+    let wordcraft_doc::para::InlineObject::Image { stroke, stroke_width, float, .. } = doc([red; 4]) else { panic!() };
+    assert_eq!((stroke, stroke_width, float.effect), (Some(wordcraft_doc::Rgb(255, 0, 0)), 1.5, [0.75; 4]));
+    // Sides that differ: the heaviest; none: no outline.
+    let thin = [4u8, 1, 1, 0];
+    let wordcraft_doc::para::InlineObject::Image { stroke_width, .. } = doc([thin, red, thin, thin]) else { panic!() };
+    assert_eq!(stroke_width, 1.5);
+    assert!(matches!(doc([[0; 4]; 4]), wordcraft_doc::para::InlineObject::Image { stroke: None, stroke_width: 0.0, .. }));
+}
+
 /// The D4 hostile-input fixture: notes, a field, a bookmark and a picture in one file.
 fn extras_doc() -> Vec<u8> {
     let png: Vec<u8> = [b"\x89PNG\r\n\x1a\n".as_slice(), &[0u8; 8]].concat();

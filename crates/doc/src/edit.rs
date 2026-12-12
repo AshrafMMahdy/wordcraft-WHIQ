@@ -66,7 +66,7 @@ const MAX_PASTED_BOXES: usize = 4096;
 /// Call `f` on every paragraph of a block, in document order, however deep its tables nest. The
 /// walk keeps its own stack instead of recursing, so it is complete: a text box it doesn't reach
 /// is shown nowhere, which pruning relies on (#1339). `_depth` is unused (callers keep passing it).
-pub(crate) fn each_para<'a>(b: &'a Block, _depth: usize, f: &mut dyn FnMut(&'a Paragraph)) {
+pub fn each_para<'a>(b: &'a Block, _depth: usize, f: &mut dyn FnMut(&'a Paragraph)) {
     // Most blocks are paragraphs, which need no stack.
     if let Block::Para(p) = b {
         return f(p);

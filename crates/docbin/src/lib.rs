@@ -556,14 +556,21 @@ fn walk(ctx: &WalkCtx, cp_start: u32, cp_end: u32, pics: &mut media::Pictures) -
                 match fc_pic.and_then(|at| pics.get(ctx.data, at)) {
                     Some(p) => {
                         pb.push('\u{FFFC}', marked());
+                        let mut float = wordcraft_doc::para::Float::default();
+                        if let Some((_, lw)) = p.stroke {
+                            // Word keeps room for the outer half of a picture's outline (its effect extent).
+                            float.effect = [lw / 2.0; 4];
+                        }
                         pb.objects.push(InlineObject::Image {
                             media: p.key,
                             w: p.w,
                             h: p.h,
                             alt: p.alt,
-                            float: Default::default(),
+                            float,
                             crop: p.crop,
                             ole: None,
+                            stroke: p.stroke.map(|(c, _)| c),
+                            stroke_width: p.stroke.map_or(0.0, |(_, lw)| lw),
                         });
                     }
                     None => pics.dropped(cp),

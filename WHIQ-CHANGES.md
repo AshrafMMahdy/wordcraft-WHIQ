@@ -815,3 +815,25 @@ styles alone. Table Grid is based on Normal Table, and Normal Table carries Word
 the left/right edges a header, band or corner cell sets between inner cells are kept (they were lost), and an edge two cells
 share is drawn once, by Word's conflict rule (both were drawn). The old names' translations are gone. Also: the change report's 40 characters of context marked as agreed
 (item 70.7).
+
+## Item 72 (2026-12-12): Picture Border and Compress Pictures, Word's way
+
+- **Picture Border** is Word's outline round the picture (DrawingML's `a:ln` on the picture, centred on its edge); the picture's
+  pixels are not touched (it painted a 1–200 px frame into them). `picture.border {color?: RRGGBB | null, width?: pt}` takes Word's
+  0–1584 pt weight; a colour on a picture with no outline gets Word's 0.75 pt, said in the answer; null is No Outline; a weight
+  alone keeps the colour, and with no outline is refused in words. Word keeps room for the outline's outer half (the effect
+  extent), and so does WordCraft. Reset Picture discards the border, as Word's does. An embedded object's picture is refused:
+  it is saved as the object wrote it. The ribbon's Picture Border is Word's (No Outline, colours, Weight).
+- Read and drawn: a Word document's picture borders were dropped on open (`a:ln` on `pic:spPr`, a theme colour included; a VML
+  picture's when it says it is stroked; a `.doc` picture's line, or its PICF borders, the heaviest side when they differ). They
+  are drawn in pages, PDF and pictures, and shown in the agent's preview.
+- **Compress Pictures** is Word's: `picture.compress {ppi?: 330|220|150|96|"highFidelity", deleteCropped?: bool, all?: bool}`
+  resamples each picture to that resolution for the size it is shown at (in a group, as the group stretches it), never enlarges
+  it, and deletes cropped-away areas unless told not to (a side cropped outward stays). No ppi: the document's default
+  resolution (`w14:defaultImageDpi`), Word's 220 ppi when it names none. A photo stays a JPEG; the rest is saved as PNG (it made
+  every picture a PNG, a photo bigger than before). Each picture left as it was is listed with the reason. It shrank the longest
+  side to a pixel count (32–20,000).
+- Faults fixed beside it: an outline wider than 100 pt was cut to 100 pt when read or saved, and to 200 pt when drawn, without a
+  word (shapes, canvases and SmartArt too); Word's 1584 pt is the limit everywhere. `shape.outline` with a width alone removed
+  the outline; it keeps the colour now. A picture command on a picture over 80 million pixels decoded it before refusing; the size
+  is read first, and the refusal says what to do (the limit is marked as agreed).

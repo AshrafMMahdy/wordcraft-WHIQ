@@ -266,6 +266,9 @@ pub enum Placed {
         rect: Rect,
         media: String,
         crop: [f32; 4],
+        /// Its Picture Border (colour, weight in points).
+        stroke: Option<Rgb>,
+        stroke_width: f32,
         story: StoryRef,
         path: Path,
         off: usize,
@@ -2963,8 +2966,18 @@ fn float_items(o: &InlineObject, rect: Rect, outer: (Spin, Point), story: StoryR
     let rect = carried(rect, ospin, oc);
     let spin = own.within(ospin);
     match o {
-        InlineObject::Image { media, crop, .. } => {
-            vec![Placed::Image { rect, media: media.clone(), crop: *crop, story, path: Path(path.to_vec()), off, spin }]
+        InlineObject::Image { media, crop, stroke, stroke_width, .. } => {
+            vec![Placed::Image {
+                rect,
+                media: media.clone(),
+                crop: *crop,
+                stroke: *stroke,
+                stroke_width: *stroke_width,
+                story,
+                path: Path(path.to_vec()),
+                off,
+                spin,
+            }]
         }
         InlineObject::Shape { kind, fill, stroke, stroke_width, effects, freeform, extra, .. } => {
             vec![Placed::Shape {

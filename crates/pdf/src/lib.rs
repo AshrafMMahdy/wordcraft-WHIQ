@@ -765,7 +765,7 @@ fn shape_effects(
     stroked: bool,
     sw: f32,
 ) {
-    let sw = if sw.is_finite() { sw.clamp(0.25, 200.0) } else { 0.75 };
+    let sw = if sw.is_finite() { sw.clamp(0.25, wordcraft_doc::MAX_LINE_WIDTH) } else { 0.75 };
     let silhouette = |s: &mut Surface, c: Rgb, a: f32, g: f32, dx: f32, dy: f32| {
         if filled {
             let grow = g + if stroked { sw / 2.0 } else { 0.0 };
@@ -1229,7 +1229,7 @@ impl Exporter<'_> {
                 s.set_stroke(stroke.map(|c| Stroke {
                     paint: rgb::Color::new(c.0, c.1, c.2).into(),
                     // Width 0 (or none) is a hairline.
-                    width: if stroke_width.is_finite() && *stroke_width > 0.0 { stroke_width.clamp(0.25, 200.0) } else { 0.75 },
+                    width: if stroke_width.is_finite() && *stroke_width > 0.0 { stroke_width.clamp(0.25, wordcraft_doc::MAX_LINE_WIDTH) } else { 0.75 },
                     ..Default::default()
                 }));
                 if f.is_some() || stroke.is_some() {
@@ -1259,7 +1259,7 @@ impl Exporter<'_> {
                 s.set_fill(None);
                 s.set_stroke(Some(Stroke {
                     paint: rgb::Color::new(color.0, color.1, color.2).into(),
-                    width: if width.is_finite() { width.clamp(0.25, 200.0) } else { 1.0 },
+                    width: if width.is_finite() { width.clamp(0.25, wordcraft_doc::MAX_LINE_WIDTH) } else { 1.0 },
                     opacity: norm(*alpha),
                     line_cap: LineCap::Round,
                     line_join: LineJoin::Round,
@@ -1291,7 +1291,7 @@ impl Exporter<'_> {
                 s.set_fill(f.filter(|_| can_fill).map(|c| fill(c, 1.0)));
                 s.set_stroke(stroke.map(|c| Stroke {
                     paint: rgb::Color::new(c.0, c.1, c.2).into(),
-                    width: if stroke_width.is_finite() { stroke_width.clamp(0.25, 200.0) } else { 0.75 },
+                    width: if stroke_width.is_finite() { stroke_width.clamp(0.25, wordcraft_doc::MAX_LINE_WIDTH) } else { 0.75 },
                     ..Default::default()
                 }));
                 if f.is_some() && can_fill || stroke.is_some() {

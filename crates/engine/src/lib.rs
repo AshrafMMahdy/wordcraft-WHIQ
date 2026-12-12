@@ -338,6 +338,8 @@ mod tests_fonts;
 #[cfg(test)]
 mod tests_input_limits;
 #[cfg(test)]
+mod tests_pictures;
+#[cfg(test)]
 mod tests_revision_checks;
 #[cfg(test)]
 mod tests_tracked_rows;

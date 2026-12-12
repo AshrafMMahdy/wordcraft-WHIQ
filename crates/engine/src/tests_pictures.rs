@@ -1,0 +1,145 @@
+//! WHIQ (item 72): Picture Border and Compress Pictures as Word does them.
+
+use serde_json::{Value, json};
+use wordcraft_doc::para::InlineObject;
+use wordcraft_doc::props::Rgb;
+
+use crate::Session;
+
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let img = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 7 % 256) as u8, (y * 5 % 256) as u8, ((x ^ y) % 256) as u8]));
+    let mut out = Vec::new();
+    image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+    out
+}
+
+/// A document holding one picture of `w` × `h` pixels shown `width` points wide, selected.
+fn with_picture(w: u32, h: u32, width: f32) -> Session {
+    let mut s = Session::new(wordcraft_doc::Document::from_text("Hello"));
+    s.run("insert.picture", &json!({"data": crate::cmd::insert::base64_encode(&png(w, h)), "width": width})).unwrap();
+    s
+}
+
+fn picture(s: &Session) -> InlineObject {
+    crate::cmd::objects::selected(s).expect("the picture").1
+}
+
+fn refused(s: &mut Session, id: &str, v: Value) -> String {
+    let before = s.doc.clone();
+    let e = s.run(id, &v).expect_err(id).to_string();
+    assert_eq!(s.doc, before, "{id} {v}: refused, nothing changed");
+    e
+}
+
+#[test]
+fn a_picture_border_is_the_pictures_outline_not_its_pixels() {
+    let mut s = with_picture(40, 20, 100.0);
+    let InlineObject::Image { media: before, .. } = picture(&s) else { panic!() };
+    // A colour on a picture with no outline: Word's default weight, said in the answer.
+    let r = s.run("picture.border", &json!({"color": "C00000"})).unwrap();
+    assert!(r["note"].as_str().unwrap().contains("0.75 pt"), "{r}");
+    let InlineObject::Image { media, stroke, stroke_width, float, .. } = picture(&s) else { panic!() };
+    assert_eq!((media, stroke, stroke_width), (before.clone(), Some(Rgb(0xC0, 0, 0)), 0.75), "the pixels are not touched");
+    assert_eq!(float.effect, [0.375; 4], "room for the outline's outer half, as Word keeps it");
+    // The weight alone keeps the colour; the room follows it.
+    s.run("picture.border", &json!({"width": 6})).unwrap();
+    let InlineObject::Image { stroke, stroke_width, float, .. } = picture(&s) else { panic!() };
+    assert_eq!((stroke, stroke_width, float.effect), (Some(Rgb(0xC0, 0, 0)), 6.0, [3.0; 4]));
+    // Through .docx: Word's a:ln on the picture, read back.
+    let docx = wordcraft_docx::write(&s.doc).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&docx)).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    assert!(xml.contains(r#"<a:ln w="76200"><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></a:ln></pic:spPr>"#), "{xml}");
+    let back = wordcraft_docx::read(&docx).unwrap();
+    let json = serde_json::to_string(&back.body).unwrap();
+    assert!(json.contains(r#""effect":[3.0,3.0,3.0,3.0]},"crop":[0.0,0.0,0.0,0.0],"stroke":[192,0,0],"stroke_width":6.0"#), "{json}");
+    // No Outline: the line and its room go.
+    s.run("picture.border", &json!({"color": null})).unwrap();
+    let InlineObject::Image { stroke, stroke_width, float, .. } = picture(&s) else { panic!() };
+    assert_eq!((stroke, stroke_width, float.effect), (None, 0.0, [0.0; 4]));
+    // Refused in words: a weight with no outline, nothing sent, Word's range, a colour that is not one.
+    let e = refused(&mut s, "picture.border", json!({"width": 2}));
+    assert!(e.contains("has no outline") && e.contains("send `color` with `width`"), "{e}");
+    let e = refused(&mut s, "picture.border", json!({}));
+    assert!(e.contains("send `color`"), "{e}");
+    let e = refused(&mut s, "picture.border", json!({"color": "C00000", "width": 2000}));
+    assert!(e.contains("`width` is from 0 pt to 1584 pt"), "{e}");
+    let e = refused(&mut s, "picture.border", json!({"color": 12}));
+    assert!(e.contains("or null for No Outline"), "{e}");
+    // Reset Picture discards the border, as Word's does.
+    s.run("picture.border", &json!({"color": "0070C0", "width": 3})).unwrap();
+    s.run("picture.reset", &json!({})).unwrap();
+    let InlineObject::Image { stroke, float, .. } = picture(&s) else { panic!() };
+    assert_eq!((stroke, float.effect), (None, [0.0; 4]));
+}
+
+#[test]
+fn a_shapes_weight_alone_keeps_its_colour() {
+    let mut s = Session::new(wordcraft_doc::Document::from_text("Hello"));
+    s.run("insert.shape", &json!({"shape": "rect"})).unwrap();
+    s.run("shape.outline", &json!({"color": "00B050", "width": 1})).unwrap();
+    s.run("shape.outline", &json!({"width": 4})).unwrap();
+    let Some((_, InlineObject::Shape { stroke, stroke_width, .. })) = crate::cmd::objects::selected(&s) else { panic!() };
+    assert_eq!((stroke, stroke_width), (Some(Rgb(0, 0xB0, 0x50)), 4.0), "it removed the outline before");
+    s.run("shape.outline", &json!({"color": null})).unwrap();
+    let e = refused(&mut s, "shape.outline", json!({"width": 2}));
+    assert!(e.contains("the shape has no outline"), "{e}");
+}
+
+#[test]
+fn compress_pictures_takes_words_resolutions_for_the_size_shown() {
+    // 1440 × 720 px shown 144 pt (2 in) wide: 150 ppi needs 300 × 150.
+    let mut s = with_picture(1440, 720, 144.0);
+    let r = s.run("picture.compress", &json!({"ppi": 150})).unwrap();
+    assert_eq!((r["pictures"].as_u64(), r["resolution"].as_str()), (Some(1), Some("Web, 150 ppi")), "{r}");
+    let InlineObject::Image { media, .. } = picture(&s) else { panic!() };
+    let img = image::load_from_memory(&s.doc.media.get(&media).unwrap()).unwrap();
+    assert_eq!((img.width(), img.height()), (300, 150));
+    // At or under the resolution: left as it was, with the reason; never enlarged.
+    let r = s.run("picture.compress", &json!({"ppi": 220})).unwrap();
+    assert_eq!(r["pictures"], 0, "{r}");
+    assert!(r["leftAsTheyWere"][0]["why"].as_str().unwrap().contains("already at or under"), "{r}");
+    // No ppi: the document's default resolution, else Word's 220, named in the answer.
+    let mut s = with_picture(1440, 720, 144.0);
+    let r = s.run("picture.compress", &json!({})).unwrap();
+    assert!(r["resolution"].as_str().unwrap().contains("Word's default resolution, 220 ppi"), "{r}");
+    let InlineObject::Image { media, .. } = picture(&s) else { panic!() };
+    assert_eq!(image::load_from_memory(&s.doc.media.get(&media).unwrap()).unwrap().width(), 440);
+    let mut s = with_picture(1440, 720, 144.0);
+    s.doc.settings.default_image_dpi = Some(96);
+    let r = s.run("picture.compress", &json!({})).unwrap();
+    assert!(r["resolution"].as_str().unwrap().contains("the document's default resolution, 96 ppi"), "{r}");
+    // A resolution Word does not offer is refused, naming Word's.
+    let e = refused(&mut s, "picture.compress", json!({"ppi": 200}));
+    assert!(e.contains("330 (HD), 220 (Print), 150 (Web), 96 (E-mail)") && e.contains("highFidelity"), "{e}");
+}
+
+#[test]
+fn compress_pictures_deletes_cropped_areas_and_reaches_every_picture() {
+    let mut s = with_picture(400, 400, 100.0);
+    s.run("picture.crop", &json!({"left": 0.5})).unwrap();
+    // High fidelity: every pixel kept, only the cropped half deleted.
+    let r = s.run("picture.compress", &json!({"ppi": "highFidelity"})).unwrap();
+    assert_eq!(r["pictures"], 1, "{r}");
+    let InlineObject::Image { media, crop, .. } = picture(&s) else { panic!() };
+    assert_eq!(crop, [0.0; 4]);
+    let img = image::load_from_memory(&s.doc.media.get(&media).unwrap()).unwrap();
+    assert_eq!((img.width(), img.height()), (200, 400));
+    // all: every picture in the document, the selected one or not.
+    let mut s = with_picture(1000, 1000, 72.0);
+    s.run("caret.docEnd", &json!({})).unwrap();
+    s.run("insert.picture", &json!({"data": crate::cmd::insert::base64_encode(&png(800, 800)), "width": 72})).unwrap();
+    s.run("caret.docStart", &json!({})).unwrap();
+    let r = s.run("picture.compress", &json!({"ppi": 96, "all": true})).unwrap();
+    assert_eq!(r["pictures"], 2, "{r}");
+    let mut sizes = Vec::new();
+    s.doc.objects_mut(&|o| matches!(o, InlineObject::Image { .. }), &mut |o| {
+        if let InlineObject::Image { media, .. } = o {
+            sizes.push(media.clone());
+        }
+    });
+    for m in sizes {
+        assert_eq!(image::load_from_memory(&s.doc.media.get(&m).unwrap()).unwrap().width(), 96);
+    }
+}
