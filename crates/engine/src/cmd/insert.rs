@@ -123,13 +123,16 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("insert.textFromFile", "Text from File", "Insert › Text › Object", |s, v| {
             let path = p::req_str(v, "path")?;
             // WHIQ (item 68): a file Word does not insert as text is refused saying what to bring instead (a workbook gave "not a
-            // Word document: root element is …:workbook")
-            let ext = std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            // Word document: root element is …:workbook"). By its extension, as Word's file dialog lists them; a missing file
+            // is left to the reader, which says it is not there.
+            let file = std::path::Path::new(path);
+            let ext = file.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
             let what = match ext.as_str() {
-                "xlsx" | "xlsm" | "xlsb" | "xls" | "xltx" | "xltm" | "ods" => Some(
+                _ if !file.is_file() => None,
+                "xlsx" | "xlsm" | "xlsb" | "xls" | "xltx" | "xltm" | "xlt" | "xlam" | "ods" | "numbers" => Some(
                     "a workbook: to bring a range of it in as a table, save that range as a web page (.html) from the spreadsheet and insert that file here, or send its rows to insert.spreadsheet",
                 ),
-                "pptx" | "pptm" | "ppt" | "potx" | "odp" => Some("a presentation: export its slides as pictures and insert them with insert.picture"),
+                "pptx" | "pptm" | "ppt" | "potx" | "potm" | "pot" | "ppsx" | "ppsm" | "pps" | "odp" | "key" => Some("a presentation: export its slides as pictures and insert them with insert.picture"),
                 "pdf" => Some("a PDF: insert its pages as pictures (render them to PNG), or its text saved as a .txt or .html file"),
                 _ => None,
             };
@@ -181,9 +184,12 @@ fn table(s: &mut Session, v: &Value) -> CmdResult {
     let mut t = Table::new(rows, cols, width);
     // A table style only; a built-in one the file does not hold yet (Table Grid without one) is added on first use, as in Word
     t.props.style = match p::str(v, "style") {
-        Some(st) => {
-            Some(s.doc.styles.use_style(st, wordcraft_doc::StyleKind::Table, &s.doc.settings.theme_colors.clone()).ok_or_else(|| super::table_style::no_table_style(&s.doc.styles, st))?)
-        }
+        Some(st) => Some(
+            s.doc
+                .styles
+                .use_style(st, wordcraft_doc::StyleKind::Table, &s.doc.settings.theme_colors.clone())
+                .ok_or_else(|| super::table_style::no_table_style(&s.doc.styles, st))?,
+        ),
         None => super::table_style::grid_style(s),
     };
     // WHIQ (item 66): with Track Changes on, a new table's rows are tracked insertions, as Word marks them

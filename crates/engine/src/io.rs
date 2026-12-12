@@ -248,22 +248,71 @@ pub(crate) fn fit_pictures(doc: &mut Document) {
 }
 
 /// WHIQ (item 68): a web page's table that gave no column widths fits its contents, as Word imports one: the widths AutoFit
-/// Contents gives are stored on it, against `avail` (default the document's text width; the layout would fit such a table the
-/// same way, and the .docx then carries them for Word).
+/// Contents gives are stored on it, against `avail` (default the document's text width), or shared out to the table's own width
+/// when it states one (`width="100%"`). A table inside a cell fits that cell. (The layout fits such a table the same way; the
+/// .docx then carries the widths for Word.)
 pub(crate) fn fit_automatic_tables(doc: &mut Document, avail: Option<f32>) {
     let avail = avail.unwrap_or_else(|| text_width(doc));
     for i in 0..doc.body.len() {
-        let widths = match &*doc.body[i] {
-            wordcraft_doc::Block::Table(t) if crate::cmd::table::is_automatic(t) => {
-                wordcraft_layout::autofit_widths(&wordcraft_layout::measure_table_columns(doc, t), avail)
-            }
+        let mut t = match &*doc.body[i] {
+            wordcraft_doc::Block::Table(t) if crate::cmd::table::cells_automatic(t) => t.clone(),
             _ => continue,
         };
-        if let wordcraft_doc::Block::Table(t) = std::sync::Arc::make_mut(&mut doc.body[i]) {
-            t.grid = widths.iter().map(|w| w.max(6.0)).collect();
-            crate::cmd::table::sync_cell_widths(t);
+        fit_table(doc, &mut t, avail);
+        doc.body[i] = std::sync::Arc::new(wordcraft_doc::Block::Table(t));
+    }
+}
+
+/// Fit `t` (its cells' widths automatic) within `avail`, the tables in its cells first at their natural widths and again within
+/// their cells once its columns are set.
+fn fit_table(doc: &Document, t: &mut wordcraft_doc::Table, avail: f32) {
+    // each automatic table in a cell, with the room its cell's columns give (less the cell's margins)
+    fn nested(doc: &Document, t: &mut wordcraft_doc::Table, f: &mut dyn FnMut(&mut wordcraft_doc::Table, f32)) {
+        let grid = t.grid.clone();
+        let sides: Vec<Vec<f32>> = (0..t.rows.len())
+            .map(|r| {
+                (0..t.rows[r].cells.len()).map(|c| wordcraft_layout::cell_margins(doc, t, r, c)).map(|m| m[1].max(0.0) + m[3].max(0.0)).collect()
+            })
+            .collect();
+        for (r, row) in t.rows.iter_mut().enumerate() {
+            let mut g = 0usize;
+            for (c, cell) in row.cells.iter_mut().enumerate() {
+                let span = cell.span();
+                let room: f32 = grid.get(g..(g + span).min(grid.len())).map(|w| w.iter().sum()).unwrap_or(0.0);
+                let room = room - sides.get(r).and_then(|s| s.get(c)).copied().unwrap_or(0.0);
+                g += span;
+                for b in &mut cell.blocks {
+                    if let wordcraft_doc::Block::Table(inner) = std::sync::Arc::make_mut(b)
+                        && crate::cmd::table::cells_automatic(inner)
+                    {
+                        f(inner, room);
+                    }
+                }
+            }
         }
     }
+    nested(doc, t, &mut |inner, _| fit_table(doc, inner, avail));
+    let target = match (t.props.width_pct, t.props.width) {
+        (Some(p), _) => Some(avail * p / 100.0),
+        (_, Some(w)) => Some(w),
+        _ => None,
+    };
+    let mut widths = wordcraft_layout::autofit_widths(&wordcraft_layout::measure_table_columns(doc, t), target.unwrap_or(avail));
+    // a stated width is shared out over the columns, each in proportion to what it holds
+    if let Some(tw) = target {
+        let sum: f32 = widths.iter().sum();
+        if sum > 0.0 {
+            widths.iter_mut().for_each(|w| *w *= tw / sum);
+        }
+    }
+    t.grid = widths.iter().map(|w| w.max(6.0)).collect();
+    crate::cmd::table::sync_cell_widths(t);
+    // the tables in its cells, again within their cells when they are wider
+    nested(doc, t, &mut |inner, room| {
+        if room > 0.0 && inner.grid.iter().sum::<f32>() > room {
+            fit_table(doc, inner, room);
+        }
+    });
 }
 
 /// Does the file hold a different document format than its Word or RTF extension says? An RTF

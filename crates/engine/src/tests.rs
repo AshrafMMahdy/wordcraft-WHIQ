@@ -1158,10 +1158,14 @@ fn a_web_pages_table_comes_in_as_word_takes_it() {
     std::fs::write(&xlsx, b"PK\x03\x04").unwrap();
     let e = s.run("insert.textFromFile", &json!({"path": xlsx.to_str().unwrap()})).unwrap_err().to_string();
     assert!(e.contains("is a workbook") && e.contains("web page (.html)") && e.contains("nothing was inserted"), "{e}");
-    for (name, what) in [("deck.pptx", "a presentation"), ("drawing.pdf", "a PDF")] {
+    for (name, what) in [("deck.pptx", "a presentation"), ("show.ppsx", "a presentation"), ("drawing.pdf", "a PDF"), ("book.xlt", "a workbook")] {
+        std::fs::write(dir.join(name), b"x").unwrap();
         let e = s.run("insert.object", &json!({"path": dir.join(name).to_str().unwrap()})).unwrap_err().to_string();
         assert!(e.contains(what), "{e}");
     }
+    // a missing file is said to be missing, not judged by its name
+    let e = s.run("insert.textFromFile", &json!({"path": dir.join("gone.xlsx").to_str().unwrap()})).unwrap_err().to_string();
+    assert!(!e.contains("is a workbook"), "{e}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1191,8 +1195,6 @@ fn paste_special_html_and_rtf_keep_bold() {
     // Asking for a format the clipboard lacks is an error, not a panic.
     assert!(s.run("edit.pasteSpecial", &json!({"as": "rtf", "text": "plain"})).is_err());
     assert!(s.run("edit.pasteSpecial", &json!({"as": "bogus", "text": "plain"})).is_err());
-    let huge = "a".repeat(crate::cmd::paste::MAX_PASTE_BYTES + 1);
-    assert!(s.run("edit.pasteSpecial", &json!({"as": "text", "text": huge})).is_err());
 }
 
 #[test]
@@ -1253,6 +1255,28 @@ fn paste_keeps_source_formatting_from_other_programs() {
     assert_eq!(text(&s), "win");
     assert!(bold_at(&s, 0, 0));
     assert_eq!(crate::cmd::paste::html_fragment("Version:1\r\nStartFragment:99999\r\nEndFragment:5\r\n<i>x</i>"), "<i>x</i>");
+    // (item 68) The whole page is read where the header gives it: a copy of cells keeps the
+    // page's stylesheet and the <table> around the fragment's rows, as Excel puts them.
+    run(&mut s, "document.setText", json!({"text": ""}));
+    let page = "<html><head><style>td{font-weight:bold}</style></head><body><table><!--StartFragment--><tr><td>cell</td></tr><!--EndFragment--></table></body></html>";
+    let head = "Version:0.9\r\nStartHTML:HHHHHHHHHH\r\nEndHTML:IIIIIIIIII\r\nStartFragment:SSSSSSSSSS\r\nEndFragment:EEEEEEEEEE\r\n";
+    let at = |k: usize| format!("{k:010}");
+    let cf = format!("{head}{page}")
+        .replace("HHHHHHHHHH", &at(head.len()))
+        .replace("IIIIIIIIII", &at(head.len() + page.len()))
+        .replace("SSSSSSSSSS", &at(head.len() + page.find("<tr>").unwrap()))
+        .replace("EEEEEEEEEE", &at(head.len() + page.find("<!--EndFragment").unwrap()));
+    run(&mut s, "edit.paste", json!({"text": "cell", "html": cf}));
+    assert!(s.doc.body.iter().any(|b| matches!(&**b, wordcraft_doc::Block::Table(_))), "the fragment's rows came in as a table");
+    assert!(s.doc.plain_text(StoryRef::Body).contains("cell"));
+    let bold = s.doc.body.iter().find_map(|b| match &**b {
+        wordcraft_doc::Block::Table(t) => t.rows[0].cells[0].blocks.iter().find_map(|b| match &**b {
+            wordcraft_doc::Block::Para(p) => p.runs.first().map(|r| r.props.bold == Some(true)),
+            _ => None,
+        }),
+        _ => None,
+    });
+    assert_eq!(bold, Some(true), "the page's stylesheet was read");
 
     // RTF when there is no HTML.
     run(&mut s, "document.setText", json!({"text": ""}));
@@ -1260,16 +1284,11 @@ fn paste_keeps_source_formatting_from_other_programs() {
     assert!(text(&s).starts_with("bold"), "{}", text(&s));
     assert!(bold_at(&s, 0, 0));
 
-    // HTML with nothing to paste (a web picture by address) or too large: the text is pasted.
+    // HTML with nothing to paste (a web picture by address): the text is pasted. (HTML too large
+    // to read: tests/paste_budget.rs, which sets a small memory budget in a process of its own.)
     run(&mut s, "document.setText", json!({"text": ""}));
     run(&mut s, "edit.paste", json!({"text": "alt", "html": "<img src='https://example.com/a.png'>"}));
     assert_eq!(text(&s), "alt");
-    let huge = format!("<b>{}</b>", "a".repeat(crate::cmd::paste::MAX_PASTE_BYTES));
-    let _ = wordcraft_doc::notes::take();
-    run(&mut s, "edit.paste", json!({"text": "!", "html": huge}));
-    assert_eq!(text(&s), "alt!");
-    // (item 68) and it is said
-    assert!(wordcraft_doc::notes::take().iter().any(|n| n.contains("the clipboard's HTML is 16 MB") && n.contains("its text was pasted")));
     assert!(s.run("edit.paste", &json!({"html": "<p> </p>"})).is_err(), "nothing to paste is an error");
     assert!(s.run("edit.pasteMerge", &json!({"rtf": "not rtf"})).is_err());
     assert!(s.run("edit.pasteText", &json!({})).is_err());
@@ -7405,4 +7424,26 @@ fn vertical_align_command_sets_justified() {
         assert_eq!(va(&s), want, "{name}");
         assert_eq!(serde_json::to_value(crate::cmd::page::sect(&s)).unwrap()["valign"], json!(name));
     }
+}
+
+#[test]
+fn a_bold_header_is_fitted_on_one_line() {
+    // WHIQ (item 68, review): a <th>'s bold text is measured bold, so AutoFit Contents leaves it on one line
+    let mut widths = Vec::new();
+    for cell in ["th", "td"] {
+        let html = format!(
+            "<html><head><style>body {{ font: 13px Arial }}</style></head><body><table border=1><tr><{cell}>Activity ID</{cell}><{cell}>Total Float</{cell}></tr><tr><td>x</td><td>y</td></tr></table></body></html>"
+        );
+        let mut d = wordcraft_formats::html::import(&html);
+        crate::io::fit_automatic_tables(&mut d, Some(450.0));
+        let l = wordcraft_layout::layout(&d, &mut wordcraft_layout::LayoutCache::new(), &wordcraft_layout::LayoutOptions::default());
+        for it in l.pages.iter().flat_map(|p| &p.items) {
+            if let wordcraft_layout::Placed::Lines { para, path, .. } = it {
+                assert_eq!(para.lines.len(), 1, "{cell} {path:?} wrapped");
+            }
+        }
+        let t = d.body.iter().find_map(|b| if let wordcraft_doc::Block::Table(t) = &**b { Some(t.clone()) } else { None }).unwrap();
+        widths.push(t.grid[0]);
+    }
+    assert!(widths[0] > widths[1], "bold is wider than plain: {widths:?}");
 }

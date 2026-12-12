@@ -17,10 +17,17 @@ use wordcraft_doc::{Block, Document, Paragraph};
 use super::{delete_selection, sel_result};
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
-/// Largest clipboard payload Paste Special accepts, in bytes.
-pub const MAX_PASTE_BYTES: usize = 16 << 20;
-/// Largest clipboard picture Paste Special accepts (base64), in bytes.
-pub const MAX_PICTURE_BYTES: usize = 96 << 20;
+/// Largest clipboard payload (text, HTML, RTF, or a picture as base64) the paste commands read: the
+/// process's memory budget, as for a file read whole (item 26 rule 5). WHIQ (item 68): this was a
+/// fixed 16 MB (96 MB for a picture), which no one agreed.
+pub fn max_paste_bytes() -> usize {
+    usize::try_from(wordcraft_doc::memory::budget()).unwrap_or(usize::MAX)
+}
+
+/// Why a clipboard payload is not read: it is over [`max_paste_bytes`].
+fn too_large(what: &str) -> String {
+    format!("the clipboard's {what} is larger than this process's {} MB memory budget (--max-memory-mb)", max_paste_bytes() >> 20)
+}
 /// Nesting depth we follow when adjusting pasted tables.
 const MAX_DEPTH: usize = 64;
 
@@ -88,13 +95,10 @@ fn formats_json(ids: &[&str]) -> Value {
 }
 
 fn paste_special(s: &mut Session, v: &Value) -> CmdResult {
-    for k in ["text", "html", "rtf"] {
-        if p::str(v, k).is_some_and(|t| t.len() > MAX_PASTE_BYTES) {
-            return Err(CmdError::Params(format!("`{k}` is larger than {} MB", MAX_PASTE_BYTES >> 20)));
+    for k in ["text", "html", "rtf", "picture"] {
+        if p::str(v, k).is_some_and(|t| t.len() > max_paste_bytes()) {
+            return Err(CmdError::Params(format!("{}: paste less at a time, or raise the engine's memory limit", too_large(&format!("`{k}`")))));
         }
-    }
-    if p::str(v, "picture").is_some_and(|t| t.len() > MAX_PICTURE_BYTES) {
-        return Err(CmdError::Params(format!("`picture` is larger than {} MB", MAX_PICTURE_BYTES >> 20)));
     }
     let ids = available(s, v);
     let Some(fmt) = p::str(v, "as") else {
@@ -150,8 +154,10 @@ fn paste_special(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 /// The HTML itself from a Windows "HTML Format" (CF_HTML) clipboard payload — a `Version:` header
-/// giving byte offsets — or the text unchanged. Hostile offsets fall back to the text after the
-/// header.
+/// giving byte offsets — or the text unchanged. The whole page (`StartHTML`..`EndHTML`) is read
+/// where the header gives it: the fragment alone drops the page's stylesheet and, for a copy of
+/// cells, the `<table>` tag that carries the table's formatting (WHIQ item 68). Hostile offsets
+/// fall back to the fragment, then to the text after the header.
 pub fn html_fragment(html: &str) -> &str {
     if !html.starts_with("Version:") {
         return html;
@@ -161,10 +167,13 @@ pub fn html_fragment(html: &str) -> &str {
         let digits: &str = html.get(at..)?.split(['\r', '\n']).next()?;
         digits.trim().parse().ok()
     };
-    if let (Some(a), Some(b)) = (offset("StartFragment:"), offset("EndFragment:"))
-        && let Some(frag) = html.get(a..b)
-    {
-        return frag;
+    for (start, end) in [("StartHTML:", "EndHTML:"), ("StartFragment:", "EndFragment:")] {
+        if let (Some(a), Some(b)) = (offset(start), offset(end))
+            && let Some(part) = html.get(a..b)
+            && part.contains('<')
+        {
+            return part;
+        }
     }
     html.find('<').and_then(|i| html.get(i..)).unwrap_or("")
 }
@@ -177,21 +186,20 @@ fn has_content(d: &Document) -> bool {
     })
 }
 
+/// The formatted copies (HTML, RTF) on the clipboard too large to read, by name.
+fn oversized(v: &Value) -> Vec<&'static str> {
+    [("html", "HTML"), ("rtf", "RTF")]
+        .into_iter()
+        .filter(|(k, _)| p::str(v, k).is_some_and(|t| t.len() > max_paste_bytes()))
+        .map(|(_, w)| w)
+        .collect()
+}
+
 /// Another program's formatted copy, from the system clipboard's HTML, else its RTF (#687), as a
 /// fragment of this document. `None` when neither is given, either is larger than
-/// [`MAX_PASTE_BYTES`], or it holds nothing to paste (the caller pastes the text then).
+/// [`max_paste_bytes`], or it holds nothing to paste (the caller pastes the text then).
 pub fn rich_fragment(s: &mut Session, v: &Value) -> Option<Fragment> {
-    // WHIQ (item 68): a formatted copy too large to read is said, not left out without a word
-    for (k, what) in [("html", "HTML"), ("rtf", "RTF")] {
-        if let Some(t) = p::str(v, k).filter(|t| t.len() > MAX_PASTE_BYTES) {
-            wordcraft_doc::notes::note(format!(
-                "the clipboard's {what} is {} MB, over the {} MB Paste reads, so it was not read; its text was pasted",
-                t.len() >> 20,
-                MAX_PASTE_BYTES >> 20
-            ));
-        }
-    }
-    let fits = |k: &str| p::str(v, k).filter(|t| !t.trim().is_empty() && t.len() <= MAX_PASTE_BYTES);
+    let fits = |k: &str| p::str(v, k).filter(|t| !t.trim().is_empty() && t.len() <= max_paste_bytes());
     let doc = fits("html").map(|html| wordcraft_formats::html::import(html_fragment(html)));
     let doc = match doc.filter(has_content) {
         Some(mut d) => {
@@ -200,7 +208,11 @@ pub fn rich_fragment(s: &mut Session, v: &Value) -> Option<Fragment> {
         }
         None => {
             let rtf = fits("rtf").filter(|t| looks_like_rtf(t))?;
-            wordcraft_formats::rtf::import(rtf.as_bytes()).ok().filter(has_content)?
+            let doc = wordcraft_formats::rtf::import(rtf.as_bytes()).ok().filter(has_content)?;
+            if oversized(v).contains(&"HTML") {
+                wordcraft_doc::notes::note(format!("{}, so it was not read; its RTF was pasted", too_large("HTML")));
+            }
+            doc
         }
     };
     Some(adopt(s, doc))
@@ -219,9 +231,22 @@ pub fn paste_fragment(s: &mut Session, v: &Value) -> Result<Fragment, CmdError> 
     if let Some(f) = rich_fragment(s, v) {
         return Ok(f);
     }
+    // WHIQ (item 68): a formatted copy too large to read is said, never left out without a word
+    let big = oversized(v);
     match text {
-        Some(t) if !t.is_empty() => Ok(Fragment::from_text(&t)),
-        _ => Err(CmdError::Failed("the clipboard is empty".into())),
+        Some(t) if !t.is_empty() => {
+            for what in big {
+                wordcraft_doc::notes::note(format!("{}, so it was not read; its text was pasted", too_large(what)));
+            }
+            Ok(Fragment::from_text(&t))
+        }
+        _ => Err(CmdError::Failed(match big.first() {
+            Some(what) => format!(
+                "{} and the clipboard has no text, so nothing was pasted: copy less at a time, or raise the engine's memory limit",
+                too_large(what)
+            ),
+            None => "the clipboard is empty".into(),
+        })),
     }
 }
 

@@ -502,25 +502,22 @@ impl Css {
     fn add(&mut self, sheet: &str) {
         let text = strip_css_comments(sheet);
         let text = text.trim().trim_start_matches("<!--").trim_end_matches("-->");
-        let b = text.as_bytes();
         let mut i = 0usize;
-        while i < b.len() {
-            let Some(open) = text[i..].find('{').map(|k| i + k) else { break };
-            let prelude = text[i..open].trim();
-            // the block's end, nested blocks counted (an @media block holds rules)
-            let mut depth = 0usize;
-            let mut close = b.len();
-            for (k, &c) in b.iter().enumerate().skip(open) {
-                if c == b'{' {
-                    depth += 1;
-                } else if c == b'}' {
-                    depth -= 1;
-                    if depth == 0 {
-                        close = k;
-                        break;
-                    }
+        while i < text.len() {
+            // an at-rule without a block (`@charset "utf-8";`, `@import url(x.css);`) ends at its `;`
+            let rest = text[i..].trim_start();
+            i = text.len() - rest.len();
+            if rest.starts_with('@') {
+                let (semi, brace) = (unquoted(text, i, b';'), unquoted(text, i, b'{'));
+                if let Some(s) = semi.filter(|s| brace.is_none_or(|b| *s < b)) {
+                    i = s + 1;
+                    continue;
                 }
             }
+            let Some(open) = unquoted(text, i, b'{') else { break };
+            let prelude = text[i..open].trim();
+            // the block's end, nested blocks counted (an @media block holds rules), braces in quoted strings not
+            let close = block_end(text, open);
             let body = text.get(open + 1..close).unwrap_or("");
             if !prelude.starts_with('@') {
                 for sel in prelude.split(',') {
@@ -534,12 +531,64 @@ impl Css {
         }
     }
 
-    /// The declarations that apply to `el`, least specific first (an element's own `style` goes after them).
-    fn decls_for(&self, el: &Tag, ancestors: &[Tag]) -> String {
+    /// The declarations that apply to `el`, least specific first: (normal, `!important`).
+    fn decls_for(&self, el: &Tag, ancestors: &[Tag]) -> (String, String) {
         let mut hits: Vec<&Rule> = self.rules.iter().filter(|r| r.sel.matches(el, ancestors)).collect();
         hits.sort_by_key(|r| (r.sel.spec, r.order));
-        hits.iter().map(|r| r.decls.trim()).collect::<Vec<_>>().join(";")
+        let (mut normal, mut important) = (Vec::new(), Vec::new());
+        for r in hits {
+            let (n, i) = by_weight(&r.decls);
+            normal.extend(n);
+            important.extend(i);
+        }
+        (normal.join(";"), important.join(";"))
     }
+}
+
+/// The next `want` in `text` from `from` that is not inside a quoted string.
+fn unquoted(text: &str, from: usize, want: u8) -> Option<usize> {
+    let b = text.as_bytes();
+    let (mut i, mut quote) = (from, None::<u8>);
+    while i < b.len() {
+        let c = b[i];
+        match quote {
+            Some(_) if c == b'\\' => i += 1,
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == b'"' || c == b'\'' => quote = Some(c),
+            None if c == want => return Some(i),
+            None => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The `}` that closes the block opened at `open`.
+fn block_end(text: &str, open: usize) -> usize {
+    let mut depth = 0usize;
+    let mut i = open;
+    loop {
+        match [unquoted(text, i, b'{'), unquoted(text, i, b'}')] {
+            [Some(o), Some(c)] if o < c => {
+                depth += 1;
+                i = o + 1;
+            }
+            [_, Some(c)] => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return c;
+                }
+                i = c + 1;
+            }
+            _ => return text.len(),
+        }
+    }
+}
+
+/// `css`'s declarations split by `!important`: (normal, important).
+fn by_weight(css: &str) -> (Vec<&str>, Vec<&str>) {
+    css.split(';').filter(|d| !d.trim().is_empty()).partition(|d| !d.trim_end().to_ascii_lowercase().ends_with("!important"))
 }
 
 /// The declarations of `css` without the ones named `skip`.
@@ -561,66 +610,124 @@ fn border_width_pt(v: &str) -> Option<f32> {
     }
 }
 
-/// One side of a CSS border (`1px solid #d0d0d0`, `none`): `Some(None)` for no border, `None` when the value says nothing.
-fn css_border(v: &str) -> Option<Option<wordcraft_doc::props::Border>> {
-    use wordcraft_doc::props::{Border, BorderStyle};
-    let mut style: Option<BorderStyle> = None;
-    let mut width: Option<f32> = None;
-    let mut color = None;
-    for tok in v.split_whitespace() {
-        let t = tok.to_ascii_lowercase();
-        match t.as_str() {
-            "none" | "hidden" => return Some(None),
-            "solid" | "groove" | "ridge" | "inset" | "outset" => style = Some(BorderStyle::Single),
-            "dashed" => style = Some(BorderStyle::Dashed),
-            "dotted" => style = Some(BorderStyle::Dotted),
-            "double" => style = Some(BorderStyle::Double),
-            _ => {
-                if let Some(w) = border_width_pt(&t) {
-                    width = Some(w);
-                } else if let Some(c) = parse_color(tok) {
-                    color = Some(c);
-                }
-            }
-        }
-    }
-    // CSS: a border with no style is not drawn
-    let style = style?;
-    let width = width.unwrap_or(2.25);
-    if width <= 0.0 {
-        return Some(None);
-    }
-    Some(Some(Border { style, width: width.min(wordcraft_doc::MAX_LINE_WIDTH), color, space: 0.0 }))
+/// A CSS border style name as Word's.
+fn css_border_style(t: &str) -> Option<Option<wordcraft_doc::props::BorderStyle>> {
+    use wordcraft_doc::props::BorderStyle;
+    Some(match t {
+        "none" | "hidden" => None,
+        "solid" | "groove" | "ridge" | "inset" | "outset" => Some(BorderStyle::Single),
+        "dashed" => Some(BorderStyle::Dashed),
+        "dotted" => Some(BorderStyle::Dotted),
+        "double" => Some(BorderStyle::Double),
+        _ => return None,
+    })
 }
 
-/// A cell's own borders from its CSS (`border`, `border-top` …), when it sets any.
+/// One side of a cell's border as its CSS declares it.
+#[derive(Clone, Copy, Default)]
+struct BorderSide {
+    declared: bool,
+    style: Option<Option<wordcraft_doc::props::BorderStyle>>,
+    width: Option<f32>,
+    color: Option<wordcraft_doc::Rgb>,
+}
+
+/// CSS's one-to-four values (top, right, bottom, left).
+fn four<T: Clone>(v: &[T]) -> Option<[T; 4]> {
+    Some(match v {
+        [a] => [a.clone(), a.clone(), a.clone(), a.clone()],
+        [a, b] => [a.clone(), b.clone(), a.clone(), b.clone()],
+        [a, b, c] => [a.clone(), b.clone(), c.clone(), b.clone()],
+        [a, b, c, d] => [a.clone(), b.clone(), c.clone(), d.clone()],
+        _ => return None,
+    })
+}
+
+/// A cell's own borders from its CSS — the `border` shorthands and the `border-width`, `border-style` and `border-color`
+/// longhands, a later declaration over an earlier one — when it sets any. A side whose style is none (or not given: CSS draws
+/// no border without a style) is an explicit no border.
 fn css_cell_borders(css: &str) -> Option<wordcraft_doc::props::Borders> {
-    let mut b = wordcraft_doc::props::Borders::default();
-    let mut any = false;
+    use wordcraft_doc::props::{Border, BorderStyle, Borders};
+    let mut sides = [BorderSide::default(); 4]; // top, right, bottom, left
+    let side_of = |s: &str| match s {
+        "top" => Some(0),
+        "right" => Some(1),
+        "bottom" => Some(2),
+        "left" => Some(3),
+        _ => None,
+    };
     for decl in css.split(';') {
         let Some((k, v)) = decl.split_once(':') else { continue };
         let v = v.trim().trim_end_matches("!important").trim();
         let k = k.trim().to_ascii_lowercase();
-        let sides: &[u8] = match k.as_str() {
-            "border" => b"tlbr",
-            "border-top" => b"t",
-            "border-left" => b"l",
-            "border-bottom" => b"b",
-            "border-right" => b"r",
-            _ => continue,
+        let Some(rest) = k.strip_prefix("border") else { continue };
+        let toks: Vec<&str> = v.split_whitespace().collect();
+        let (which, prop): (Vec<usize>, &str) = match rest.trim_start_matches('-').split_once('-') {
+            None if rest.is_empty() => ((0..4).collect(), ""),
+            None => match side_of(rest.trim_start_matches('-')) {
+                Some(i) => (vec![i], ""),
+                None => ((0..4).collect(), rest.trim_start_matches('-')),
+            },
+            Some((side, prop)) => match side_of(side) {
+                Some(i) => (vec![i], prop),
+                None => continue,
+            },
         };
-        let Some(side) = css_border(v) else { continue };
-        any = true;
-        for s in sides {
-            match s {
-                b't' => b.top = side,
-                b'l' => b.left = side,
-                b'b' => b.bottom = side,
-                _ => b.right = side,
+        match prop {
+            // a shorthand sets all three, what it leaves out at its initial value
+            "" => {
+                let mut side = BorderSide { declared: true, ..Default::default() };
+                for tok in &toks {
+                    let t = tok.to_ascii_lowercase();
+                    if let Some(st) = css_border_style(&t) {
+                        side.style = Some(st);
+                    } else if let Some(w) = border_width_pt(&t) {
+                        side.width = Some(w);
+                    } else if let Some(c) = parse_color(tok) {
+                        side.color = Some(c);
+                    }
+                }
+                for i in which {
+                    sides[i] = side;
+                }
             }
+            "style" | "width" | "color" => {
+                let set = |s: &mut BorderSide, tok: &str| {
+                    let t = tok.to_ascii_lowercase();
+                    s.declared = true;
+                    match prop {
+                        "style" => s.style = css_border_style(&t).or(s.style),
+                        "width" => s.width = border_width_pt(&t).or(s.width),
+                        _ => s.color = parse_color(tok).or(s.color),
+                    }
+                };
+                if which.len() == 1 {
+                    if let Some(tok) = toks.first() {
+                        set(&mut sides[which[0]], tok);
+                    }
+                } else if let Some(vals) = four(&toks) {
+                    for (i, tok) in vals.iter().enumerate() {
+                        set(&mut sides[i], tok);
+                    }
+                }
+            }
+            _ => {}
         }
     }
-    any.then_some(b)
+    if !sides.iter().any(|s| s.declared) {
+        return None;
+    }
+    let border = |s: &BorderSide| -> Option<Border> {
+        if !s.declared {
+            return None;
+        }
+        let width = s.width.unwrap_or(2.25);
+        Some(match s.style.flatten() {
+            Some(style) if width > 0.0 => Border { style, width: width.min(wordcraft_doc::MAX_LINE_WIDTH), color: s.color, space: 0.0 },
+            _ => Border { style: BorderStyle::None, width: 0.0, color: None, space: 0.0 },
+        })
+    };
+    Some(Borders { top: border(&sides[0]), right: border(&sides[1]), bottom: border(&sides[2]), left: border(&sides[3]), ..Default::default() })
 }
 
 /// A column's or cell's width in points: its CSS `width` (an absolute length), else its `width` attribute (pixels). A
@@ -683,6 +790,9 @@ struct TableB {
     cols: Vec<Option<f32>>,
     /// The widths its first row's cells give, one per grid column (`None`: not given, or a merged cell's).
     first: Vec<Option<f32>>,
+    /// Its own width: points, or a percentage of the text width.
+    width: Option<f32>,
+    width_pct: Option<f32>,
 }
 
 /// Whether an element's `border` attribute or its CSS (the stylesheet's rules for it and its `style`) declares a visible border.
@@ -1180,19 +1290,27 @@ impl<'r> Builder<'r> {
                         t.rows.push(r);
                     }
                     let borderless = !t.bordered;
-                    // Keep at most MAX_ROWS rows (the model drops the rest anyway): bounds the
-                    // O(rows × rowspan) work of `insert_covered` on a table of millions of `<tr>`.
-                    let rows: Vec<_> = t.rows.into_iter().filter(|r| !r.is_empty()).take(wordcraft_doc::table::MAX_ROWS).collect();
-                    // WHIQ (item 68): the columns' widths when every column has one (from its `<col>`, else its first-row cell);
-                    // with none, the columns fit their contents, as Word imports a web page's table
-                    let given = |w: &Vec<Option<f32>>| {
-                        (!w.is_empty() && w.iter().all(Option::is_some)).then(|| w.iter().flatten().copied().collect::<Vec<f32>>())
-                    };
-                    let widths = given(&t.cols).or_else(|| given(&t.first)).unwrap_or_default();
-                    let auto = widths.is_empty();
-                    let mut ft = FTable { rows, widths, borderless, auto };
+                    // A Word table holds 32,767 rows: the rows past them are left out, and said
+                    let all: Vec<_> = t.rows.into_iter().filter(|r| !r.is_empty()).collect();
+                    let max_rows = wordcraft_doc::table::MAX_ROWS;
+                    if all.len() > max_rows {
+                        wordcraft_doc::notes::note(format!(
+                            "a table of {} rows is more than a Word table holds ({max_rows}): the rows past {max_rows} were left out",
+                            all.len()
+                        ));
+                    }
+                    let rows: Vec<_> = all.into_iter().take(max_rows).collect();
+                    let mut ft = FTable { rows, widths: Vec::new(), borderless, auto: true, width: t.width, width_pct: t.width_pct };
                     if !ft.rows.is_empty() {
                         ft.insert_covered();
+                        // WHIQ (item 68): the columns' widths when every column has one (from its `<col>`, else its first-row
+                        // cell); with none or only some, the columns fit their contents, as Word imports a web page's table
+                        let ncols = ft.cols();
+                        let given = |w: &Vec<Option<f32>>| {
+                            (w.len() == ncols && w.iter().all(Option::is_some)).then(|| w.iter().flatten().copied().collect::<Vec<f32>>())
+                        };
+                        ft.widths = given(&t.cols).or_else(|| given(&t.first)).unwrap_or_default();
+                        ft.auto = ft.widths.is_empty();
                         self.container().push(FBlock::Table(ft));
                     }
                 }
@@ -1355,6 +1473,14 @@ impl<'r> Builder<'r> {
             _ => {}
         }
         // WHIQ (item 68): a table's column widths, as Word reads them from `<col width=…>` (Excel's web pages write them)
+        if name == "colgroup"
+            && let Some(span) = attr(attrs, "span").and_then(|v| v.trim().parse::<usize>().ok())
+            && let Some(t) = self.tables.last_mut()
+        {
+            // a column group's own span (its <col> children, when it has them, give the widths instead)
+            let w = width_pt(attrs, attr(attrs, "style").unwrap_or(""));
+            t.cols.extend(std::iter::repeat_n(w, span.clamp(1, wordcraft_doc::table::MAX_COLS + 1)));
+        }
         if name == "col" && !self.tables.is_empty() {
             let tag = Tag::of(name, attrs);
             let css = self.css_for(&tag, attrs, true);
@@ -1432,6 +1558,12 @@ impl<'r> Builder<'r> {
         if name == "center" {
             align = Some(Align::Center);
         }
+        // a row's or a table's `bgcolor` shades its cells (a cell's own is read with the cell), under any CSS background
+        if matches!(name, "tr" | "table" | "thead" | "tbody" | "tfoot")
+            && let Some(c) = attr(attrs, "bgcolor").and_then(parse_color)
+        {
+            fmt.background = Some(c);
+        }
         // The stylesheet's rules for this element, then its own `style` (WHIQ item 68). A background from the stylesheet shades
         // a table, its rows and cells, or a run of text; on the page or a paragraph it is not a highlight of every word in it.
         let tag = Tag::of(name, attrs);
@@ -1443,13 +1575,31 @@ impl<'r> Builder<'r> {
             preserve = true;
         }
         match kind {
-            ElKind::Table => self.tables.push(TableB {
-                rows: Vec::new(),
-                row: None,
-                bordered: declares_border(attrs, &css, true),
-                cols: Vec::new(),
-                first: Vec::new(),
-            }),
+            ElKind::Table => {
+                // its own width, as Word takes it: a percentage of the text width, or a length
+                let stated = css
+                    .split(';')
+                    .filter_map(|d| d.split_once(':'))
+                    .filter(|(k, _)| k.trim().eq_ignore_ascii_case("width"))
+                    .last()
+                    .map(|(_, v)| v.trim().trim_end_matches("!important").trim().to_string())
+                    .or_else(|| attr(attrs, "width").map(str::to_string));
+                let pct = stated
+                    .as_deref()
+                    .and_then(|v| v.trim().strip_suffix('%'))
+                    .and_then(|v| v.trim().parse::<f32>().ok())
+                    .filter(|p| p.is_finite() && *p > 0.0);
+                let width = if pct.is_some() { None } else { width_pt(&[("width".into(), stated.unwrap_or_default())], "") };
+                self.tables.push(TableB {
+                    rows: Vec::new(),
+                    row: None,
+                    bordered: declares_border(attrs, &css, true),
+                    cols: Vec::new(),
+                    first: Vec::new(),
+                    width,
+                    width_pct: pct,
+                })
+            }
             ElKind::Tr => {
                 if let Some(t) = self.tables.last_mut()
                     && let Some(r) = t.row.take()
@@ -1459,11 +1609,7 @@ impl<'r> Builder<'r> {
             }
             ElKind::Cell => {
                 let tb = self.find_open(|e| e.kind == ElKind::Tr, |e| e.kind == ElKind::Table).is_none();
-                if let Some(t) = self.tables.last_mut()
-                    && declares_border(attrs, &css, false)
-                {
-                    t.bordered = true;
-                }
+                // (item 68) a cell's own borders are its own (they turned on every cell's grid lines)
                 if tb && let Some(t) = self.tables.last_mut() {
                     // A cell without a row: start one.
                     if let Some(r) = t.row.take() {
@@ -1505,20 +1651,31 @@ impl<'r> Builder<'r> {
     /// The CSS that applies to an element about to open: the stylesheet's rules for it among the open elements, then its own
     /// `style`. `shades`: a background from the stylesheet is kept (see `start`).
     fn css_for(&self, tag: &Tag, attrs: &[(String, String)], shades: bool) -> String {
-        let mut css = if self.css.rules.is_empty() {
-            String::new()
+        let (sheet, sheet_important) = if self.css.rules.is_empty() {
+            (String::new(), String::new())
         } else {
-            let ancestors: Vec<Tag> = self.stack.iter().map(|e| e.tag.clone()).collect();
-            let sheet = self.css.decls_for(tag, &ancestors);
-            if shades && !matches!(tag.name.as_str(), "html" | "body") { sheet } else { without(&sheet, &["background", "background-color"]) }
-        };
-        if let Some(st) = attr(attrs, "style") {
-            if !css.is_empty() {
-                css.push(';');
+            // a row straight in a table sits in a `tbody`, as a browser reads it
+            let mut ancestors: Vec<Tag> = Vec::with_capacity(self.stack.len() + 1);
+            for e in &self.stack {
+                if e.tag.name == "tr" && ancestors.last().is_some_and(|t| t.name == "table") {
+                    ancestors.push(Tag { name: "tbody".into(), ..Tag::default() });
+                }
+                ancestors.push(e.tag.clone());
             }
-            css.push_str(st);
-        }
-        css
+            if tag.name == "tr" && ancestors.last().is_some_and(|t| t.name == "table") {
+                ancestors.push(Tag { name: "tbody".into(), ..Tag::default() });
+            }
+            self.css.decls_for(tag, &ancestors)
+        };
+        let keep =
+            |c: String| if shades && !matches!(tag.name.as_str(), "html" | "body") { c } else { without(&c, &["background", "background-color"]) };
+        // the stylesheet, then the element's own style, then what either marks !important (the element's last)
+        let (own, own_important) = by_weight(attr(attrs, "style").unwrap_or(""));
+        [keep(sheet), own.join(";"), keep(sheet_important), own_important.join(";")]
+            .into_iter()
+            .filter(|c| !c.is_empty())
+            .collect::<Vec<_>>()
+            .join(";")
     }
 
     fn end(&mut self, name: &str) {
@@ -1863,7 +2020,12 @@ fn para_html(p: &Para) -> String {
 }
 
 fn table_html(t: &FTable, out: &mut String, depth: usize) {
-    out.push_str("<table style=\"border-collapse:collapse\">\n");
+    // the table's own border too (item 68): a reader takes a border on the cells as those cells', not a grid over the table
+    out.push_str(if t.borderless {
+        "<table style=\"border-collapse:collapse\">\n"
+    } else {
+        "<table border=\"1\" style=\"border-collapse:collapse\">\n"
+    });
     for row in &t.rows {
         out.push_str("<tr>");
         for c in row {
@@ -2067,7 +2229,11 @@ mod tests {
         assert_eq!(table_style("<table border=0><tr><td style='border: 0px none'>a</table>").as_deref(), Some(""));
         assert_eq!(table_style("<table border=1><tr><td>a</table>").as_deref(), Some("TableGrid"));
         assert_eq!(table_style("<table style='border:1px solid #000'><tr><td>a</table>").as_deref(), Some("TableGrid"));
-        assert_eq!(table_style("<table><tr><td style='border:1px solid #999'>a</table>").as_deref(), Some("TableGrid"));
+        // (item 68) a cell's own border is that cell's, not a grid over the whole table (Word draws only the cells that have one)
+        assert_eq!(table_style("<table><tr><td style='border:1px solid #999'>a<td>b</table>").as_deref(), Some(""));
+        let f = parse("<table><tr><td style='border:1px solid #999'>a<td>b</table>");
+        let t = first_table(&f);
+        assert!(t.rows[0][0].borders.and_then(|b| b.top).is_some() && t.rows[0][1].borders.is_none());
     }
 
     #[test]
@@ -2279,9 +2445,11 @@ mod tests {
         assert_eq!(fmt_of(&rows[0][0][0]).color, Some(wordcraft_doc::Rgb(1, 1, 1)), "type");
         assert_eq!(fmt_of(&rows[0][1][0]).color, Some(wordcraft_doc::Rgb(3, 3, 3)), "type.class over .class");
         assert_eq!(fmt_of(&rows[0][2][0]).color, Some(wordcraft_doc::Rgb(4, 4, 4)), "an id over classes");
-        // `tr` sits straight in `table` in this markup: the child combinator matches; there is no div around the table
-        assert!(all_bold(&rows[0][0][0]));
+        // a browser puts the rows in an implied <tbody>, so `table > tr > td` does not match (and there is no div)
+        assert!(!all_bold(&rows[0][0][0]));
         assert!(!fmt_of(&rows[0][0][0]).italic);
+        let f = parse("<style>table > tbody > tr > td { font-weight: bold }</style><table><tr><td>a</td></tr></table>");
+        assert!(all_bold(&cell_paras(&f)[0][0][0]), "the implied tbody is matched");
         // the element's own style wins over the stylesheet
         let f = parse("<style>td { color: #010101 }</style><table><tr><td style='color:#050505'>own</td></tr></table>");
         assert_eq!(fmt_of(&cell_paras(&f)[0][0][0]).color, Some(wordcraft_doc::Rgb(5, 5, 5)));

@@ -265,6 +265,9 @@ pub struct FTable {
     /// WHIQ (item 68): the source gave no column widths and its columns fit their contents (a web page's table, as Word
     /// imports one): the document table's widths are left automatic, so the layout sizes the columns by what they hold.
     pub auto: bool,
+    /// WHIQ (item 68): the table's own width, in points or as a percentage of the text width, when the source states one.
+    pub width: Option<f32>,
+    pub width_pct: Option<f32>,
 }
 
 impl FTable {
@@ -274,43 +277,64 @@ impl FTable {
     /// After an importer that gives `rowspan` but no placeholder cells (HTML): insert covered
     /// cells into the rows below each spanning cell.
     pub fn insert_covered(&mut self) {
-        // Each spanning cell touches up to `rowspan - 1` rows below it; a table of many rows each
-        // carrying a large rowspan would otherwise be O(rows × rowspan) covered cells, each of
-        // which becomes a document cell downstream. Cap the total touched so a small file can't
-        // multiply into a huge table, whatever the rowspans claim.
-        const MAX_COVERED_WORK: usize = 1 << 17;
-        let mut work = 0usize;
+        // WHIQ (item 68): HTML's table model. A cell spanning rows covers its columns in the rows below, as far as the table goes
+        // (a rowspan was cut at 1,000, and the whole step stopped without a word past 131,072 covered cells); the work is the
+        // table's own size, each row at most Word's 63 columns. A cell that would start past column 63 cannot be in a Word table:
+        // it is left out, and said.
+        let max_cols = wordcraft_doc::table::MAX_COLS;
         let nrows = self.rows.len();
+        // per grid column: the rows a span above still covers there, and the span's width when the column is its first
+        let mut active: Vec<(usize, u32)> = vec![(0, 1); max_cols];
+        let mut dropped = 0usize;
         for r in 0..nrows {
+            let own = std::mem::take(&mut self.rows[r]);
+            let mut out: Vec<Cell> = Vec::with_capacity(own.len());
+            let mut own = own.into_iter();
             let mut g = 0usize;
-            let mut ci = 0usize;
-            while let Some(c) = self.rows.get(r).and_then(|row| row.get(ci)) {
-                let (span, rs, covered) = (c.colspan.clamp(1, 63) as usize, c.rowspan.clamp(1, 1000) as usize, c.covered);
-                if rs > 1 && !covered {
-                    for k in 1..rs {
-                        work += 1;
-                        if work > MAX_COVERED_WORK {
-                            return;
+            loop {
+                // the columns a span from above covers here
+                if g < max_cols && active[g].0 > 0 {
+                    let span = active[g].1.max(1) as usize;
+                    out.push(Cell { colspan: span as u32, covered: true, ..Default::default() });
+                    for x in g..(g + span).min(max_cols) {
+                        active[x].0 -= 1;
+                    }
+                    g += span;
+                    continue;
+                }
+                let Some(mut c) = own.next() else {
+                    // past this row's own cells: what spans from above still cover to the right
+                    match (g..max_cols).find(|&x| active[x].0 > 0) {
+                        Some(x) => {
+                            g = x;
+                            continue;
                         }
-                        let Some(row) = self.rows.get_mut(r + k) else { break };
-                        // Find the index in that row at grid column `g`.
-                        let mut x = 0usize;
-                        let mut at = row.len();
-                        for (i, cc) in row.iter().enumerate() {
-                            if x >= g {
-                                at = i;
-                                break;
-                            }
-                            x += cc.colspan.clamp(1, 63) as usize;
-                        }
-                        if row.len() < 64 {
-                            row.insert(at, Cell { colspan: span as u32, covered: true, ..Default::default() });
-                        }
+                        None => break,
+                    }
+                };
+                if g >= max_cols {
+                    dropped += 1;
+                    continue;
+                }
+                let span = (c.colspan.max(1) as usize).min(max_cols - g);
+                c.colspan = span as u32;
+                let rows_below = (c.rowspan.max(1) as usize).min(nrows - r) - 1;
+                c.rowspan = rows_below as u32 + 1;
+                if rows_below > 0 {
+                    active[g] = (rows_below, span as u32);
+                    for x in g + 1..g + span {
+                        active[x] = (rows_below, 0);
                     }
                 }
+                out.push(c);
                 g += span;
-                ci += 1;
             }
+            self.rows[r] = out;
+        }
+        if dropped > 0 {
+            wordcraft_doc::notes::note(format!(
+                "a table had cells past column {max_cols}, more than a Word table holds: {dropped} of them were left out"
+            ));
         }
     }
 }
@@ -645,6 +669,9 @@ impl<'a> Builder<'a> {
             tb.grid = t.widths.iter().map(|w| w.clamp(6.0, 1584.0)).collect();
         }
         let auto = t.auto && t.widths.is_empty();
+        // WHIQ (item 68): the table's own width (Word keeps it; the columns share it)
+        tb.props.width = t.width.filter(|w| w.is_finite() && *w > 0.0).map(|w| w.min(1584.0));
+        tb.props.width_pct = t.width_pct.filter(|p| p.is_finite() && *p > 0.0);
         tb.rows.clear();
         for r in rows {
             let mut row =
@@ -1050,7 +1077,7 @@ fn flow_table(doc: &Document, t: &Table, depth: usize, tracked: bool) -> FTable 
     let visible = |b: &Option<wordcraft_doc::props::Borders>| b.as_ref().is_some_and(|b| b.any_visible());
     let borderless =
         t.props.style.is_none() && !visible(&t.props.borders) && t.rows.iter().flat_map(|r| &r.cells).all(|c| !visible(&c.props.borders));
-    FTable { rows, widths: t.grid.clone(), borderless, auto: false }
+    FTable { rows, widths: t.grid.clone(), borderless, auto: false, width: None, width_pct: None }
 }
 
 /// The document body as a flow.
@@ -1345,9 +1372,24 @@ mod tests {
             widths: Vec::new(),
             borderless: false,
             auto: false,
+            width: None,
+            width_pct: None,
         };
         t.insert_covered();
-        assert!(t.rows.iter().all(|r| r.len() <= 64), "a row grew past the column cap");
+        assert!(t.rows.iter().all(|r| r.len() <= wordcraft_doc::table::MAX_COLS), "a row grew past Word's 63 columns");
+        // (item 68) a merge of 1,500 rows covers all of them (it stopped at 1,000)
+        let mut t = FTable {
+            rows: (0..1500)
+                .map(|i| if i == 0 { vec![Cell { rowspan: 1500, ..Default::default() }, Cell::default()] } else { vec![Cell::default()] })
+                .collect(),
+            widths: Vec::new(),
+            borderless: false,
+            auto: false,
+            width: None,
+            width_pct: None,
+        };
+        t.insert_covered();
+        assert!(t.rows[1..].iter().all(|r| r.len() == 2 && r[0].covered && !r[1].covered));
     }
 
     #[test]
@@ -1389,6 +1431,8 @@ mod tests {
             widths: vec![],
             borderless: false,
             auto: false,
+            width: None,
+            width_pct: None,
         };
         t.insert_covered();
         assert_eq!(t.rows[1].len(), 2);

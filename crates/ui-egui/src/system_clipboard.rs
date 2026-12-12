@@ -4,10 +4,9 @@
 //! another program's formatted copy as HTML or RTF (Paste keeps its formatting, Merge Formatting
 //! its emphasis), a picture for Paste Special, and the names of the formats there so a paste that
 //! finds nothing usable says what the clipboard holds instead of "empty". Everything read here
-//! comes from other programs: sizes are capped before it reaches the engine.
+//! comes from other programs: the engine refuses or notes what is too large to read, in words.
 
 use serde_json::Value;
-use wordcraft_engine::cmd::paste::{MAX_PASTE_BYTES, MAX_PICTURE_BYTES};
 
 use crate::{WordApp, paste_picture};
 
@@ -49,20 +48,17 @@ pub(crate) fn fill(app: &mut WordApp, id: &str, params: &mut Value) -> Option<Re
     if id == "edit.pasteText" || ["html", "rtf", "picture"].iter().any(|k| o.contains_key(*k)) {
         return None;
     }
-    let fits = |t: &String| !t.trim().is_empty() && t.len() <= MAX_PASTE_BYTES;
-    if let Some(html) = app.services.clipboard_html.as_ref().and_then(|f| f()).filter(fits) {
+    let given = |t: &String| !t.trim().is_empty();
+    if let Some(html) = app.services.clipboard_html.as_ref().and_then(|f| f()).filter(given) {
         o.insert("html".into(), Value::String(html));
     }
-    if let Some(rtf) = app.services.clipboard_rtf.as_ref().and_then(|f| f()).filter(fits) {
+    if let Some(rtf) = app.services.clipboard_rtf.as_ref().and_then(|f| f()).filter(given) {
         o.insert("rtf".into(), Value::String(rtf));
     }
     if id == "edit.pasteSpecial"
         && let Some(png) = paste_picture::clipboard_png(app)
     {
-        let data = wordcraft_engine::cmd::insert::base64_encode(&png);
-        if data.len() <= MAX_PICTURE_BYTES {
-            o.insert("picture".into(), Value::String(data));
-        }
+        o.insert("picture".into(), Value::String(wordcraft_engine::cmd::insert::base64_encode(&png)));
     }
     None
 }
@@ -184,19 +180,20 @@ mod tests {
         assert_eq!(ids, ["html", "text"]);
     }
 
-    /// RTF is used where the clipboard has no HTML; oversized payloads are dropped, not pasted.
+    /// RTF is used where the clipboard's HTML holds nothing to paste. (A payload over the memory
+    /// budget is the engine's to refuse or note: `crates/engine/tests/paste_budget.rs`.)
     #[test]
-    fn rtf_and_oversized_clipboard_payloads() {
+    fn rtf_where_the_html_holds_nothing() {
         let services = Services {
             clipboard_text: Some(Box::new(|| Some("bold".into()))),
-            clipboard_html: Some(Box::new(|| Some(format!("<b>{}</b>", "x".repeat(MAX_PASTE_BYTES))))),
+            clipboard_html: Some(Box::new(|| Some("<p> </p>".into()))),
             clipboard_rtf: Some(Box::new(|| Some(r"{\rtf1\ansi {\b bold}}".into()))),
             ..Default::default()
         };
         let mut a = app(services);
         a.run("edit.paste", json!({})).unwrap();
         assert_eq!(first_para(&a), "bold");
-        assert!(bold_at(&a, 0), "the RTF's bold, not the oversized HTML");
+        assert!(bold_at(&a, 0), "the RTF's bold");
     }
 
     /// Paste Special lists a picture on the system clipboard and pastes it.

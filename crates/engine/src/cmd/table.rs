@@ -261,11 +261,9 @@ fn autofit(s: &mut Session, v: &Value) -> CmdResult {
     }
 }
 
-/// A table with no preferred width anywhere (the table's and every cell's automatic): its columns follow their contents.
-pub(crate) fn is_automatic(t: &Table) -> bool {
-    t.props.width.is_none()
-        && t.props.width_pct.is_none()
-        && t.rows.iter().all(|r| r.cells.iter().all(|c| c.props.width.is_none() && c.props.width_pct.is_none()))
+/// A table none of whose cells has a preferred width: its columns follow their contents (within its own width, when it has one).
+pub(crate) fn cells_automatic(t: &Table) -> bool {
+    t.rows.iter().all(|r| r.cells.iter().all(|c| c.props.width.is_none() && c.props.width_pct.is_none()))
 }
 
 /// Give every cell the width of the grid columns it spans, so the cells' preferred widths

@@ -865,3 +865,43 @@ the file (a picture fill) are not kept; Change Shape takes the new kind's geomet
 a recoloured line keeps its arrowheads' type and size, a line given only a new weight keeps Word's colour, and each effect stays
 Word's while unchanged; the .wordcraft JSON keeps everything kept; kept XML is written only when well-formed and of the right
 kind; a colour picked makes a gradient or theme-coloured fill or line that solid colour.
+
+## Item 68 (2026-12-12): a web page's table comes in as Word takes it
+
+The door for a table that is already in another file (a schedule report, a spreadsheet range): Word's own Insert Text from File
+with a web page, as Office moves a table between its apps as HTML.
+
+- **The page's stylesheet applies** (`crates/formats/src/html.rs`): the rules of its `<style>` elements before an element's own
+  `style` — type, class, id and universal selectors, descendant and child combinators, the more specific over the less, the later
+  over the earlier. A rule the reader cannot judge (an attribute selector, a pseudo-class, a sibling combinator) is not applied, nor
+  the rules inside an @-block (`@media`, `@page`). A background from the stylesheet shades a table, row, cell or run, never the page
+  or a paragraph's every word. The `font` shorthand is read (what it leaves out is normal, as in CSS).
+- **A cell's own borders** (`border`, `border-top` …: width, style, colour) become the Word cell's borders.
+- **Column widths** from `<col width=… style="width:…">` (with `span`), else from the first row's cells; a table that gives none
+  fits its contents: the widths AutoFit Contents gives are stored when the file is read (`io::fit_automatic_tables`, also on Paste,
+  against the destination's text width).
+- Insert Text from File (and Insert Object) given a workbook, a presentation or a PDF is refused saying what to bring instead (it
+  answered "not a Word document: root element is …:workbook").
+- The style reader stopped after 64 declarations and the tag reader kept 64 attributes, without a word: gone. A `rowspan` goes to
+  Word's 32,767 rows (it stopped at 1,000).
+- Only WordCraft's own recovered files (`.docx`, `.docm`) are listed; another engine's in the same folder was offered as this
+  server's unsaved work.
+- The MCP instructions said an unknown argument "is ignored with a warnings entry": it is refused (item 64).
+- **Paste's sizes are the memory budget** (`cmd/paste.rs`, `ui-egui/src/system_clipboard.rs`): the fixed 16 MB for a clipboard's
+  text, HTML or RTF and 96 MB for a picture, which no one agreed, are gone. A payload over this process's memory budget is said: with
+  text beside it, the text (or the RTF) is pasted and a note says why the HTML was not read; with nothing else, it is refused in words
+  (it said "the clipboard is empty"); Paste Special refuses it naming the field. A picture stays within the agreed 200 MB.
+- **A Windows clipboard's whole page is read** (`html_fragment`): the `StartHTML`..`EndHTML` part, not the fragment alone, which
+  dropped the page's stylesheet and, for a copy of cells, the `<table>` around the rows.
+
+Review fixes (blind review, item 68):
+- CSS as browsers match it: a table's rows sit in an implied `<tbody>` (`table > tr > td` does not match), `!important` wins over
+  later rules, quoted values and `;` inside them are read whole, an at-rule without a block (`@import …;`) is skipped.
+- A cell's own border is that cell's (Word draws only the cells that have one): it no longer turned on a grid over the whole table.
+  The HTML writer puts `border="1"` on a bordered table so its own page reopens with its grid.
+- AutoFit fits a table in a cell within that cell (the inner tables first, then the outer one, then each inner one again within its
+  cell's room), and shares a table's stated width (`width` / `width="50%"`) over its columns by what each holds.
+- Rows: a `rowspan` past the rows left is clipped to them; a merge is built on HTML's table model (an active span per column), so a
+  1,500-row merge no longer took quadratic time; `bgcolor` on a row, table or row group shades its cells.
+- Insert Text from File refuses by extension only a file that is there (a missing one is said to be missing) and knows more of
+  Office's names (.ppsx, .ppsm, .pps, .potm, .pot, .key, .xlt, .xlam, .numbers).
