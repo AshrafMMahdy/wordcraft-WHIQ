@@ -1483,7 +1483,8 @@ fn inline_picture_border_from_its_picf() {
             picf[46 + i * 4..50 + i * 4].copy_from_slice(b);
         }
         let data: Vec<u8> = [picf, png.clone()].concat();
-        let spec = StructSpec { text, data_stream: data, chpx_runs: vec![(0, grpprl(&[(0x6A03, &0u32.to_le_bytes())]))], ..structured_spec(text, ccp) };
+        let spec =
+            StructSpec { text, data_stream: data, chpx_runs: vec![(0, grpprl(&[(0x6A03, &0u32.to_le_bytes())]))], ..structured_spec(text, ccp) };
         let doc = read(&struct_doc(&spec)).expect("opens");
         let p0 = doc.body.first().and_then(|b| b.as_para()).expect("para").clone();
         p0.objects.first().cloned().expect("image object")

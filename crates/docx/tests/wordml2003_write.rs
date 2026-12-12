@@ -69,7 +69,17 @@ fn sample() -> Document {
     let mut img = Paragraph::new();
     img.insert_object(
         0,
-        InlineObject::Image { media: key, w: 30.0, h: 20.0, alt: "dot".into(), float: Default::default(), crop: [0.0; 4], ole: None, stroke: None, stroke_width: 0.0 },
+        InlineObject::Image {
+            media: key,
+            w: 30.0,
+            h: 20.0,
+            alt: "dot".into(),
+            float: Default::default(),
+            crop: [0.0; 4],
+            ole: None,
+            stroke: None,
+            stroke_width: 0.0,
+        },
         &CharProps::default(),
     )
     .unwrap();
@@ -140,6 +150,28 @@ fn round_trips_through_the_2003_reader() {
 }
 
 /// Features 2003 XML can't carry drop out without an error, and the text stays.
+/// Item 72: a picture's border is carried into the 2003 file as its VML stroke, and read back.
+#[test]
+fn a_pictures_border_is_written_as_its_vml_stroke() {
+    let mut d = sample();
+    for b in d.body.iter_mut() {
+        if let Block::Para(p) = Arc::make_mut(b) {
+            for o in p.objects.iter_mut() {
+                if let InlineObject::Image { stroke, stroke_width, .. } = o {
+                    *stroke = Some(Rgb(0xC0, 0, 0));
+                    *stroke_width = 2.25;
+                }
+            }
+        }
+    }
+    let xml = write_wordml2003(&d).expect("write");
+    let text = std::str::from_utf8(&xml).expect("utf-8");
+    assert!(text.contains(r##"stroked="t" strokecolor="#C00000" strokeweight="2.25pt""##), "{text}");
+    let back = read_xml(&xml).expect("read");
+    let pic = paras(&back).iter().flat_map(|p| p.objects.iter()).find(|o| matches!(o, InlineObject::Image { .. })).cloned();
+    assert!(matches!(pic, Some(InlineObject::Image { stroke: Some(Rgb(0xC0, 0, 0)), stroke_width: 2.25, .. })), "{pic:?}");
+}
+
 #[test]
 fn control_characters_and_unsupported_content_do_not_break_the_file() {
     let mut d = Document::new();

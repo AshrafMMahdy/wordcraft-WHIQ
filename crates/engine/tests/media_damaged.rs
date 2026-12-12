@@ -19,7 +19,17 @@ fn a_picture_that_cannot_be_read_back_refuses_the_save() {
         let end = p.len();
         p.insert_object(
             end,
-            InlineObject::Image { media: key, w: 10.0, h: 10.0, alt: String::new(), float: Float::default(), crop: [0.0; 4], ole: None, stroke: None, stroke_width: 0.0 },
+            InlineObject::Image {
+                media: key,
+                w: 10.0,
+                h: 10.0,
+                alt: String::new(),
+                float: Float::default(),
+                crop: [0.0; 4],
+                ole: None,
+                stroke: None,
+                stroke_width: 0.0,
+            },
             &CharProps::default(),
         )
         .unwrap();

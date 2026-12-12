@@ -311,13 +311,20 @@ impl<'a> Conv<'a> {
         let alt = drawing.find("wp:docPr").and_then(|d| d.attr("descr")).unwrap_or("").to_string();
         let shape_id = format!("_x0000_i{}", self.next_shape);
         self.next_shape = self.next_shape.saturating_add(1);
+        // WHIQ (item 72): the picture's border (its own `a:ln`, as written from the model: an RGB colour) as VML's stroke.
+        let ln = drawing.find("pic:spPr").and_then(|s| s.child("a:ln"));
+        let line = ln.and_then(|l| {
+            let colour = l.child("a:solidFill")?.child("a:srgbClr")?.attr("val")?.to_string();
+            let emu = l.attr("w").and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(0.0);
+            Some((colour, (emu / 12700.0).clamp(0.0, f64::from(wordcraft_doc::MAX_LINE_WIDTH))))
+        });
         let mut kids: Vec<Node> = std::mem::take(&mut self.bins).into_iter().map(Node::El).collect();
-        kids.push(Node::El(self.shape_frame(&shape_id, &style, &src, &alt)));
+        kids.push(Node::El(self.shape_frame(&shape_id, &style, &src, &alt, line)));
         vec![Node::El(plain("w:pict", kids))]
     }
 
-    /// The `v:shape` holding a picture's `v:imagedata`.
-    fn shape_frame(&self, id: &str, style: &str, src: &str, alt: &str) -> El {
+    /// The `v:shape` holding a picture's `v:imagedata`, stroked with the picture's border (colour, points) when it has one.
+    fn shape_frame(&self, id: &str, style: &str, src: &str, alt: &str, line: Option<(String, f64)>) -> El {
         let mut shape = attr_el(
             "v:shape",
             &[
@@ -327,9 +334,16 @@ impl<'a> Conv<'a> {
                 ("o:spt", "75"),
                 ("path", "m0,0l0,21600,21600,21600,21600,0xe"),
                 ("filled", "f"),
-                ("stroked", "f"),
             ],
         );
+        match line {
+            Some((colour, pt)) => {
+                shape.attrs.push(("stroked".into(), "t".into()));
+                shape.attrs.push(("strokecolor".into(), format!("#{colour}")));
+                shape.attrs.push(("strokeweight".into(), format!("{}pt", trim_num(pt))));
+            }
+            None => shape.attrs.push(("stroked".into(), "f".into())),
+        }
         if !alt.is_empty() {
             shape.attrs.push(("alt".into(), alt.to_string()));
         }

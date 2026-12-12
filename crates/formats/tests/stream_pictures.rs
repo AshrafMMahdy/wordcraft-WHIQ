@@ -29,7 +29,17 @@ fn document(pics: &[Vec<u8>]) -> Document {
         let end = p.len();
         p.insert_object(
             end,
-            InlineObject::Image { media: key, w: 60.0, h: 60.0, alt: "noise".into(), float: Float::default(), crop: [0.0; 4], ole: None, stroke: None, stroke_width: 0.0 },
+            InlineObject::Image {
+                media: key,
+                w: 60.0,
+                h: 60.0,
+                alt: "noise".into(),
+                float: Float::default(),
+                crop: [0.0; 4],
+                ole: None,
+                stroke: None,
+                stroke_width: 0.0,
+            },
             &CharProps::default(),
         )
         .unwrap();

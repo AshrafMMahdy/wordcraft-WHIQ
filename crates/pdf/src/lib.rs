@@ -1229,7 +1229,11 @@ impl Exporter<'_> {
                 s.set_stroke(stroke.map(|c| Stroke {
                     paint: rgb::Color::new(c.0, c.1, c.2).into(),
                     // Width 0 (or none) is a hairline.
-                    width: if stroke_width.is_finite() && *stroke_width > 0.0 { stroke_width.clamp(0.25, wordcraft_doc::MAX_LINE_WIDTH) } else { 0.75 },
+                    width: if stroke_width.is_finite() && *stroke_width > 0.0 {
+                        stroke_width.clamp(0.25, wordcraft_doc::MAX_LINE_WIDTH)
+                    } else {
+                        0.75
+                    },
                     ..Default::default()
                 }));
                 if f.is_some() || stroke.is_some() {

@@ -953,7 +953,16 @@ impl<'a> Walker<'a> {
         (html, if md.is_empty() { md } else { format!("> [text box] {}", md.replace('\n', "\n> ")) })
     }
 
-    fn picture(&mut self, media: &str, w: f32, h: f32, alt: &str, crop: [f32; 4], float: Option<&Float>, line: Option<(Rgb, f32)>) -> (String, String) {
+    fn picture(
+        &mut self,
+        media: &str,
+        w: f32,
+        h: f32,
+        alt: &str,
+        crop: [f32; 4],
+        float: Option<&Float>,
+        line: Option<(Rgb, f32)>,
+    ) -> (String, String) {
         let w = if w.is_finite() { w.clamp(1.0, 4000.0) } else { 72.0 };
         let h = if h.is_finite() { h.clamp(1.0, 4000.0) } else { 72.0 };
         let md = format!("![{}](picture:{} {}x{}pt)", md_text(alt).replace(']', "\\]"), media.replace([' ', ')'], "_"), f(w), f(h));
@@ -2607,7 +2616,9 @@ mod tests {
             alt: "the logo".into(),
             float: Default::default(),
             crop: [0.0; 4],
-            ole: None, stroke: None, stroke_width: 0.0,
+            ole: None,
+            stroke: None,
+            stroke_width: 0.0,
         };
         p.insert_object(p.len(), img, &CharProps::default()).unwrap();
         d.body = vec![para_block(p)];

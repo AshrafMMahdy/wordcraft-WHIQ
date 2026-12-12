@@ -1381,7 +1381,9 @@ mod tests {
             alt: String::new(),
             float: Default::default(),
             crop: [0.0; 4],
-            ole: None, stroke: None, stroke_width: 0.0,
+            ole: None,
+            stroke: None,
+            stroke_width: 0.0,
         };
         hp.insert_object(0, obj, &Default::default()).unwrap();
         let id = d.add_part(wordcraft_doc::PartKind::Header, vec![wordcraft_doc::para_block(hp)]);
@@ -1556,7 +1558,9 @@ mod tests {
             alt: String::new(),
             float: Default::default(),
             crop: [0.0; 4],
-            ole: None, stroke: None, stroke_width: 0.0,
+            ole: None,
+            stroke: None,
+            stroke_width: 0.0,
         };
         p.insert_object(0, obj, &Default::default()).unwrap();
         d.body = vec![wordcraft_doc::para_block(p)];
@@ -1629,7 +1633,9 @@ mod tests {
             alt: String::new(),
             float: Default::default(),
             crop: [0.0; 4],
-            ole: None, stroke: None, stroke_width: 0.0,
+            ole: None,
+            stroke: None,
+            stroke_width: 0.0,
         };
         p.insert_object(0, obj, &Default::default()).unwrap();
         d.body = vec![wordcraft_doc::para_block(p)];
@@ -1663,7 +1669,9 @@ mod tests {
             alt: String::new(),
             float: Default::default(),
             crop: [0.0; 4],
-            ole: None, stroke: None, stroke_width: 0.0,
+            ole: None,
+            stroke: None,
+            stroke_width: 0.0,
         };
         p.insert_object(0, obj, &Default::default()).unwrap();
         d.body = vec![wordcraft_doc::para_block(p)];

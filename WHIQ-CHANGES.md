@@ -826,7 +826,8 @@ share is drawn once, by Word's conflict rule (both were drawn). The old names' t
   it is saved as the object wrote it. The ribbon's Picture Border is Word's (No Outline, colours, Weight).
 - Read and drawn: a Word document's picture borders were dropped on open (`a:ln` on `pic:spPr`, a theme colour included; a VML
   picture's when it says it is stroked; a `.doc` picture's line, or its PICF borders, the heaviest side when they differ). They
-  are drawn in pages, PDF and pictures, and shown in the agent's preview.
+  are drawn in pages, PDF and pictures, shown in the agent's preview, and carried into a Word 2003 XML file as the picture's VML
+  stroke. Word 97's borders set per side become one line, the heaviest side.
 - **Compress Pictures** is Word's: `picture.compress {ppi?: 330|220|150|96|"highFidelity", deleteCropped?: bool, all?: bool}`
   resamples each picture to that resolution for the size it is shown at (in a group, as the group stretches it), never enlarges
   it, and deletes cropped-away areas unless told not to (a side cropped outward stays). No ppi: the document's default
