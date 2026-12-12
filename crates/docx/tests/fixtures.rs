@@ -2980,3 +2980,73 @@ fn a_pictures_border_is_read_as_word_writes_it() {
     let InlineObject::Image { stroke, stroke_width, float, .. } = &paras(&d)[0].objects[0] else { panic!() };
     assert_eq!((*stroke, *stroke_width, float.effect), (Some(Rgb(0, 0, 255)), 1.5, [0.75; 4]));
 }
+
+/// Item 74: what Word wrote on a picture or shape beyond WordCraft's model survives an edit of what the model holds.
+#[test]
+fn words_drawing_formatting_survives_an_edit() {
+    let img = "\u{89}PNG stand-in";
+    let rels = [("rIdImg", "image", "media/image1.png")];
+    let parts = [("word/media/image1.png", img)];
+    let style = r#"<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 8594"/></a:avLst></a:prstGeom><a:ln w="28575"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill><a:prstDash val="dash"/><a:round/></a:ln><a:effectLst><a:outerShdw blurRad="76200" dist="38100" dir="2700000" algn="tl" rotWithShape="0"><a:prstClr val="black"><a:alpha val="40000"/></a:prstClr></a:outerShdw><a:reflection blurRad="6350" stA="52000" endA="300" endPos="35000" dir="5400000" sy="-100000" algn="bl" rotWithShape="0"/></a:effectLst><a:scene3d><a:camera prst="orthographicFront"/><a:lightRig rig="threePt" dir="t"/></a:scene3d><a:sp3d><a:bevelT/></a:sp3d>"#;
+    let body = format!(
+        r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/><wp:docPr id="1" name="Picture 1"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="p"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm>{style}</pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
+    );
+    let mut d = wordcraft_docx::read(&docx(&body, &rels, &parts)).unwrap();
+    // Resized: everything Word wrote stays.
+    first_object(&mut d).set_size(90.0, 45.0);
+    let out = text(&unzip(&wordcraft_docx::write(&d).unwrap()), "word/document.xml");
+    for part in [
+        r#"<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 8594"/></a:avLst></a:prstGeom>"#,
+        r#"<a:schemeClr val="accent1"/></a:solidFill><a:prstDash val="dash"/><a:round/></a:ln>"#,
+        r#"<a:reflection "#,
+        r#"<a:outerShdw blurRad="76200""#,
+        r#"<a:scene3d>"#,
+        r#"<a:sp3d><a:bevelT/></a:sp3d>"#,
+        r#"cx="1143000" cy="571500""#,
+    ] {
+        assert!(out.contains(part), "{part}\n{out}");
+    }
+    // The border recoloured: the new colour with the dashes and joins, the effects as they were.
+    if let InlineObject::Image { stroke, .. } = first_object(&mut d) {
+        *stroke = Some(Rgb(0xC0, 0, 0));
+    }
+    let out = text(&unzip(&wordcraft_docx::write(&d).unwrap()), "word/document.xml");
+    assert!(
+        out.contains(r#"<a:ln w="28575"><a:solidFill><a:srgbClr val="C00000"/></a:solidFill><a:prstDash val="dash"/><a:round/></a:ln>"#),
+        "{out}"
+    );
+    assert!(out.contains(r#"<a:reflection "#) && out.contains(r#"<a:prstGeom prst="roundRect">"#), "{out}");
+    // No Outline: no line.
+    if let InlineObject::Image { stroke, .. } = first_object(&mut d) {
+        *stroke = None;
+    }
+    let out = text(&unzip(&wordcraft_docx::write(&d).unwrap()), "word/document.xml");
+    assert!(!out.contains("<a:ln"), "{out}");
+
+    // A shape: a cloud (drawn as an ellipse) keeps its geometry, its theme fill and its reflection when resized and given a
+    // new shadow; a connector's arrowhead removed stays removed.
+    let shape = |sp: &str| {
+        format!(
+            r#"<w:p><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="914400" cy="457200"/><wp:wrapNone/><wp:docPr id="2" name="Shape 2"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm>{sp}</wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>"#
+        )
+    };
+    let cloud = r#"<a:prstGeom prst="cloud"><a:avLst/></a:prstGeom><a:solidFill><a:schemeClr val="accent2"/></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln><a:effectLst><a:reflection blurRad="6350" stA="52000" endA="300" endPos="35000" dir="5400000" sy="-100000" algn="bl" rotWithShape="0"/></a:effectLst>"#;
+    let mut d = wordcraft_docx::read(&docx(&shape(cloud), &[], &[])).unwrap();
+    first_object(&mut d).set_size(80.0, 40.0);
+    if let InlineObject::Shape { effects, .. } = first_object(&mut d) {
+        effects.shadow = Some(wordcraft_doc::effects::Shadow::preset("offsetBottomRight").unwrap());
+    }
+    let out = text(&unzip(&wordcraft_docx::write(&d).unwrap()), "word/document.xml");
+    for part in [r#"<a:prstGeom prst="cloud">"#, r#"<a:schemeClr val="accent2"/>"#, r#"<a:outerShdw "#, r#"<a:reflection "#] {
+        assert!(out.contains(part), "{part}\n{out}");
+    }
+    assert!(out.find("<a:outerShdw").unwrap() < out.find("<a:reflection").unwrap(), "the schema's order\n{out}");
+    let line = r#"<a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom><a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:prstDash val="sysDot"/><a:tailEnd type="triangle"/></a:ln>"#;
+    let mut d = wordcraft_docx::read(&docx(&shape(line), &[], &[])).unwrap();
+    if let InlineObject::Shape { extra, .. } = first_object(&mut d) {
+        assert!(extra.arrow_end, "the arrowhead is read");
+        extra.arrow_end = false;
+    }
+    let out = text(&unzip(&wordcraft_docx::write(&d).unwrap()), "word/document.xml");
+    assert!(out.contains(r#"<a:prstDash val="sysDot"/>"#) && !out.contains("tailEnd"), "{out}");
+}

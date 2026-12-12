@@ -143,3 +143,19 @@ fn compress_pictures_deletes_cropped_areas_and_reaches_every_picture() {
         assert_eq!(image::load_from_memory(&s.doc.media.get(&m).unwrap()).unwrap().width(), 96);
     }
 }
+
+/// Item 74: what a drawing keeps of Word's formatting for the save is not in a command's answer (nothing the agent reads or sends).
+#[test]
+fn a_commands_answer_leaves_out_the_kept_word_xml() {
+    let mut s = with_picture(40, 20, 100.0);
+    let Some((pos, _)) = crate::cmd::objects::selected(&s) else { panic!() };
+    let para = s.doc.para_mut(pos.story, &pos.path).unwrap();
+    if let Some(InlineObject::Image { float, .. }) = para.object_at_mut(pos.off) {
+        float.kept =
+            Some(std::sync::Arc::new(wordcraft_doc::para::DrawingKeep { three_d: "<a:sp3d><a:bevelT/></a:sp3d>".into(), ..Default::default() }));
+    }
+    let r = s.run("picture.border", &json!({"color": "C00000"})).unwrap();
+    assert!(!r.to_string().contains("kept") && !r.to_string().contains("bevelT"), "{r}");
+    let InlineObject::Image { float, .. } = picture(&s) else { panic!() };
+    assert!(float.kept.is_some(), "still kept for the save");
+}

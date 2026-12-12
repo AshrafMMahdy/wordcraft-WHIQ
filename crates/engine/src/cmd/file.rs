@@ -499,7 +499,7 @@ fn inspect(s: &mut Session, v: &Value) -> CmdResult {
                     o["runs"] = json!(runs);
                 }
                 if !p.objects.is_empty() {
-                    o["objects"] = serde_json::to_value(&p.objects).unwrap_or(Value::Null);
+                    o["objects"] = super::objects::object_json(&p.objects);
                 }
                 if p.section.is_some() {
                     o["sectionBreak"] = json!(true);

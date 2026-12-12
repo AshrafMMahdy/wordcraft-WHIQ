@@ -216,6 +216,62 @@ pub struct Float {
     /// laid out, as Word for Windows does (Word for Mac draws hidden VML shapes).
     #[serde(skip_serializing_if = "is_false")]
     pub hidden: bool,
+    /// What Word wrote in the drawing's shape properties that WordCraft does not model, kept so that an edit leaves it as Word
+    /// wrote it (see [`DrawingKeep`]). `None` for a drawing made here or holding nothing more.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kept: Option<std::sync::Arc<DrawingKeep>>,
+}
+
+/// WHIQ (item 74): the parts of a picture's or shape's properties (`pic:spPr`, `wps:spPr`) that WordCraft reads but does not
+/// model, as Word wrote them (XML with the canonical prefixes): written back so that editing what WordCraft does model — the size,
+/// the place, the outline's colour or weight, the crop — leaves the rest of Word's formatting in place. Word's picture styles are
+/// these parts: a rounded or oval picture, a dashed or double line with its joins and ends, a theme-coloured or gradient line,
+/// shadows, reflections, glows, soft edges, bevels and 3-D.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DrawingKeep {
+    /// A picture's geometry (`a:prstGeom` other than a plain rectangle, or `a:custGeom`); a shape's when its preset or its
+    /// adjustments are more than the model holds, with the kind the model read it as (written while the kind is unchanged).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub geom: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub geom_kind: Option<crate::para::ShapeKind>,
+    /// The fill (`a:solidFill`, `a:gradFill` …) as read, and the fill colour the model read from it: written whole while the
+    /// model's fill is unchanged (a theme colour or a gradient stays one).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_read: Option<Option<crate::props::Rgb>>,
+    /// The line (`a:ln`) as read, and the outline the model read from it ([`DrawingKeep::outline`]): written whole while the
+    /// outline is unchanged; changed, the new colour and weight keep its dashes, joins, ends and compound type.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ln: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ln_read: Option<Outline>,
+    /// The effects (`a:effectLst` or `a:effectDag`) as read: written whole while the effects the model holds (a shape's
+    /// shadow, glow and soft edges) are those it read; changed, those come from the model and the others from here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effects: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effects_read: Option<crate::effects::ShapeEffects>,
+    /// `a:scene3d` and `a:sp3d`, as read.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub three_d: String,
+}
+
+/// An outline as the model holds it, for comparing with the one read: its colour, its weight in hundredths of a point, and a
+/// line's arrowheads (start, end).
+pub type Outline = (Option<crate::props::Rgb>, u32, bool, bool);
+
+impl DrawingKeep {
+    pub fn is_empty(&self) -> bool {
+        self.geom.is_none() && self.fill.is_none() && self.ln.is_none() && self.effects.is_none() && self.three_d.is_empty()
+    }
+    /// The outline `stroke` at `width` points with arrowheads `arrows`, as compared with [`DrawingKeep::ln_read`].
+    pub fn outline(stroke: Option<crate::props::Rgb>, width: f32, arrows: (bool, bool)) -> Outline {
+        let w = if stroke.is_some() && width.is_finite() { (width.max(0.0) * 100.0).round() as u32 } else { 0 };
+        (stroke, w, arrows.0, arrows.1)
+    }
 }
 
 /// Longest alternative text kept (characters): hostile files and commands are capped.

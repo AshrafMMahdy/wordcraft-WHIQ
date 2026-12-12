@@ -9,7 +9,7 @@ pub(crate) mod math;
 mod passthrough;
 mod props;
 mod sdt;
-mod shape_style;
+pub(crate) mod shape_style;
 mod story;
 mod wordart;
 

@@ -290,5 +290,5 @@ fn connect(s: &mut Session, v: &Value) -> CmdResult {
     s.touch();
     reroute(s);
     let o = s.doc.para_at(&pos).and_then(|p| p.object_at(pos.off)).cloned();
-    Ok(json!({"object": serde_json::to_value(o).unwrap_or(Value::Null)}))
+    Ok(json!({"object": super::objects::object_json(&o)}))
 }

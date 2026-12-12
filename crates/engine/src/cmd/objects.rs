@@ -742,7 +742,7 @@ fn bounds(s: &mut Session, v: &Value) -> CmdResult {
     };
     s.sel = Selection { anchor: pos.clone(), focus: Pos { off: pos.off + wordcraft_doc::para::OBJ.len_utf8(), ..pos.clone() } };
     let o = s.doc.para_at(&pos).and_then(|p| p.object_at(pos.off)).cloned();
-    Ok(json!({"object": serde_json::to_value(o).unwrap_or(Value::Null), "pos": super::pos_json(&pos)}))
+    Ok(json!({"object": object_json(&o), "pos": super::pos_json(&pos)}))
 }
 
 /// Ctrl+drag: copy the selected object (a text box gets its own story) and move the copy to
@@ -876,7 +876,7 @@ fn move_with_text(s: &mut Session, with_text: bool) -> CmdResult {
     let (pos, obj) = selected(s).ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
     let Some((_, _, float)) = obj.frame() else { return Err(CmdError::Disabled("select a floating picture or shape first".into())) };
     if moves_with_text(float) == with_text {
-        return Ok(json!({"object": serde_json::to_value(&obj).unwrap_or(Value::Null)}));
+        return Ok(json!({"object": object_json(&obj)}));
     }
     let hit = s.layout().object(&pos, s.page_hint).ok_or_else(|| CmdError::Failed("the object isn't laid out".into()))?;
     // Paragraph offsets start at the paragraph's top (the hit's origin), page offsets at the page's.
@@ -886,7 +886,7 @@ fn move_with_text(s: &mut Session, with_text: bool) -> CmdResult {
         f.v_align = None;
         f.y = y.clamp(-MAX_OFFSET, MAX_OFFSET);
     })?;
-    Ok(json!({"object": serde_json::to_value(o).unwrap_or(Value::Null)}))
+    Ok(json!({"object": object_json(&o)}))
 }
 
 /// The top-level paragraph of `story` under `(x, y)` on `page`: in the column under `x` (from
@@ -1049,10 +1049,30 @@ fn picture_border(s: &mut Session, v: &Value) -> CmdResult {
 /// Word's weight for a picture border given a colour only (its Picture Border › Weight starts at ¾ pt).
 const DEFAULT_PICTURE_BORDER: f32 = 0.75;
 
+/// A picture, shape or group as a command answers with it: the model, without the Word XML a drawing keeps for the save
+/// ([`wordcraft_doc::para::DrawingKeep`]), which is nothing the agent reads or sends.
+pub(crate) fn object_json<T: serde::Serialize>(o: &T) -> Value {
+    fn strip(v: &mut Value) {
+        match v {
+            Value::Object(m) => {
+                if let Some(Value::Object(f)) = m.get_mut("float") {
+                    f.remove("kept");
+                }
+                m.values_mut().for_each(strip);
+            }
+            Value::Array(a) => a.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let mut v = serde_json::to_value(o).unwrap_or(Value::Null);
+    strip(&mut v);
+    v
+}
+
 fn with_obj(s: &mut Session, f: impl Fn(&mut InlineObject)) -> CmdResult {
     let (pos, _) = selected(s).ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
     let o = edit_obj(s, &pos, f)?;
-    Ok(json!({"object": serde_json::to_value(o).unwrap_or(Value::Null)}))
+    Ok(json!({"object": object_json(&o)}))
 }
 
 /// Change the object at `pos`; returns it afterwards.
@@ -1552,7 +1572,7 @@ fn group(s: &mut Session, _: &Value) -> CmdResult {
     s.also_selected.clear();
     s.sel = Selection { anchor: pos.clone(), focus: Pos { off: pos.off + len, ..pos.clone() } };
     let o = s.doc.para_at(&pos).and_then(|p| p.object_at(pos.off)).cloned();
-    Ok(json!({"object": serde_json::to_value(o).unwrap_or(Value::Null), "pos": super::pos_json(&pos)}))
+    Ok(json!({"object": object_json(&o), "pos": super::pos_json(&pos)}))
 }
 
 /// Split the selected group back into its pictures and shapes (Layout › Arrange › Ungroup), in

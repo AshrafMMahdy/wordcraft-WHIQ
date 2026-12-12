@@ -1,7 +1,7 @@
 //! How a Word shape (`wps:wsp`) looks: its preset geometry, and the fill and outline it gets from its own properties (`wps:spPr`) or, failing those, from the theme through its
 //! style references (`wps:style`: `a:fillRef`, `a:lnRef`, ECMA-376 Part 1 §20.1.4.2).
 
-use wordcraft_doc::para::ShapeKind;
+use wordcraft_doc::para::{DrawingKeep, ShapeKind};
 use wordcraft_doc::props::Rgb;
 
 use super::drawing_color::{color, fill_colour};
@@ -15,6 +15,98 @@ const THEME_LINE_WIDTHS: [f32; 3] = [0.5, 1.0, 1.5];
 /// The shape kind drawn for DrawingML preset geometry `prst` (ECMA-376 Part 1 §20.1.10.56).
 /// Presets WordCraft has no shape for are drawn as the nearest one it has: callouts as the box,
 /// round or cloud they point from, flowchart boxes as rectangles.
+/// The preset geometry WordCraft writes for a shape of `kind` (`a:prstGeom/@prst`).
+pub(crate) fn preset_name(kind: ShapeKind) -> &'static str {
+    match kind {
+        ShapeKind::Rectangle | ShapeKind::TextBox | ShapeKind::Freeform => "rect",
+        ShapeKind::RoundedRectangle => "roundRect",
+        ShapeKind::Ellipse => "ellipse",
+        ShapeKind::FlowchartOr => "flowChartOr",
+        ShapeKind::Triangle => "triangle",
+        ShapeKind::RightTriangle => "rtTriangle",
+        ShapeKind::Diamond => "diamond",
+        ShapeKind::Line => "line",
+        ShapeKind::StraightConnector => "straightConnector1",
+        ShapeKind::ElbowConnector => "bentConnector3",
+        ShapeKind::CurvedConnector => "curvedConnector3",
+        ShapeKind::Arrow => "rightArrow",
+        ShapeKind::Star => "star5",
+        ShapeKind::Heart => "heart",
+    }
+}
+
+/// WHIQ (item 74): what a picture's (`kind` `None`) or shape's properties `sppr` hold beyond the model, as Word wrote them (see
+/// [`DrawingKeep`]). `fill`, the outline (`stroke`, `stroke_width`, `arrows`) and `effects` are what the model read from them.
+/// Only what goes beyond what WordCraft writes for the model is kept: a drawing WordCraft wrote keeps nothing.
+pub(crate) struct ModelPaint<'a> {
+    /// The fill the model writes (none for a line or ink).
+    pub fill: Option<Rgb>,
+    /// A freeform's line opacity, and whether it is ink.
+    pub alpha: f32,
+    pub ink: bool,
+    pub extra: Option<&'a wordcraft_doc::connector::ShapeExtra>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn drawing_keep(
+    sppr: Option<&El>,
+    kind: Option<ShapeKind>,
+    fill: Option<Rgb>,
+    stroke: Option<Rgb>,
+    stroke_width: f32,
+    arrows: (bool, bool),
+    effects: Option<&wordcraft_doc::effects::ShapeEffects>,
+    paint: ModelPaint,
+) -> Option<std::sync::Arc<DrawingKeep>> {
+    use crate::write::story::{effect_list, model_fill, model_line, model_pic_line, same_as_model};
+    let sppr = sppr?;
+    let mut k = DrawingKeep::default();
+    let adjusted = |g: &El| g.child("a:avLst").is_some_and(|l| l.els().next().is_some());
+    match (kind, sppr.child("a:prstGeom"), sppr.child("a:custGeom")) {
+        // A picture: any shape but a plain rectangle (Word's rounded, oval and other picture styles).
+        (None, _, Some(g)) => k.geom = Some(g.to_xml_ext()),
+        (None, Some(g), None) if g.attr("prst") != Some("rect") || adjusted(g) => k.geom = Some(g.to_xml_ext()),
+        // A shape: a preset the model draws as another (a cloud as an ellipse, a star of 10 points as one of 5), or
+        // adjustments it does not hold (a rounded rectangle's corner it does).
+        (Some(kind), Some(g), _) => {
+            let prst = g.attr("prst").unwrap_or("rect");
+            let corner_only = kind == ShapeKind::RoundedRectangle && prst == "roundRect";
+            if prst != preset_name(kind) || (adjusted(g) && !corner_only) {
+                k.geom = Some(g.to_xml_ext());
+                k.geom_kind = Some(kind);
+            }
+        }
+        _ => {}
+    }
+    let fill_el =
+        sppr.els().find(|e| matches!(e.name.as_str(), "a:noFill" | "a:solidFill" | "a:gradFill" | "a:blipFill" | "a:pattFill" | "a:grpFill"));
+    // A picture's fill is not modelled: any is kept.
+    if let Some(f) = fill_el.filter(|f| kind.is_none() || !same_as_model(f, |w| model_fill(w, paint.fill))) {
+        k.fill = Some(f.to_xml_ext());
+        k.fill_read = Some(fill);
+    }
+    let plain_line = |ln: &El| match (kind, paint.extra) {
+        (None, _) => same_as_model(ln, |w| model_pic_line(w, stroke, stroke_width)),
+        (Some(_), Some(extra)) => same_as_model(ln, |w| model_line(w, stroke, stroke_width, paint.alpha, paint.ink, extra)),
+        (Some(_), None) => false,
+    };
+    if let Some(ln) = sppr.child("a:ln").filter(|ln| !plain_line(ln)) {
+        k.ln = Some(ln.to_xml_ext());
+        k.ln_read = Some(DrawingKeep::outline(stroke, stroke_width, arrows));
+    }
+    let plain_effects = |e: &El| kind.is_some() && effects.is_some_and(|fx| same_as_model(e, |w| effect_list(w, fx)));
+    if let Some(e) = sppr.child("a:effectLst").or_else(|| sppr.child("a:effectDag")).filter(|e| !plain_effects(e)) {
+        k.effects = Some(e.to_xml_ext());
+        k.effects_read = effects.cloned();
+    }
+    for n in ["a:scene3d", "a:sp3d"] {
+        if let Some(e) = sppr.child(n) {
+            k.three_d.push_str(&e.to_xml_ext());
+        }
+    }
+    (!k.is_empty()).then(|| std::sync::Arc::new(k))
+}
+
 pub(crate) fn preset_kind(prst: &str) -> ShapeKind {
     match prst {
         "roundRect"

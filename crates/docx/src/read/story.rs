@@ -1240,6 +1240,17 @@ impl Reader<'_> {
                 f.ink = Some(tool);
                 f.order = super::freeform::ink_order(name);
             }
+            // Ink's line is what WordCraft writes for ink (round caps and joins): nothing beyond the model to keep.
+            if let InlineObject::Shape { float, stroke, stroke_width, freeform: Some(f), extra, .. } = &mut obj
+                && f.is_ink()
+                && let Some(k) = float.kept.as_deref()
+                && let Some(ln) = k.ln.as_deref().and_then(crate::write::story::fragment)
+                && crate::write::story::same_as_model(&ln, |w| crate::write::story::model_line(w, *stroke, *stroke_width, f.alpha, true, extra))
+            {
+                let mut k = k.clone();
+                (k.ln, k.ln_read) = (None, None);
+                float.kept = (!k.is_empty()).then(|| Arc::new(k));
+            }
             obj
         };
         if !alt.is_empty() {
@@ -1383,6 +1394,9 @@ impl Reader<'_> {
         // Picture Border: the picture's own outline (`a:ln` on `pic:spPr`), or its style's line.
         let paint = shape_paint(pic.find("pic:spPr"), pic.find("pic:style"), &self.doc.settings.theme_colors);
         let (stroke, stroke_width) = (paint.stroke, if paint.stroke.is_some() { paint.stroke_width } else { 0.0 });
+        // The rest of its picture style, kept for the save (item 74).
+        let paint = super::shape_style::ModelPaint { fill: None, alpha: 1.0, ink: false, extra: None };
+        float.kept = super::shape_style::drawing_keep(pic.find("pic:spPr"), None, None, stroke, stroke_width, (false, false), None, paint);
         Some(InlineObject::Image { media, w, h, alt, float, crop, ole: None, stroke, stroke_width })
     }
 
@@ -1587,6 +1601,24 @@ impl Reader<'_> {
             kind = ShapeKind::Freeform;
             Arc::new(f)
         });
+        // The rest of its formatting, kept for the save (item 74).
+        let mut float = float;
+        let model_paint = super::shape_style::ModelPaint {
+            fill: fill.filter(|_| !freeform.as_ref().is_some_and(|f| f.is_ink()) && !kind.is_open()),
+            alpha: freeform.as_ref().map_or(1.0, |f| f.alpha),
+            ink: freeform.as_ref().is_some_and(|f| f.is_ink()),
+            extra: Some(&extra),
+        };
+        float.kept = super::shape_style::drawing_keep(
+            sppr,
+            Some(kind),
+            fill,
+            stroke,
+            stroke_width,
+            (extra.arrow_start, extra.arrow_end),
+            Some(&effects),
+            model_paint,
+        );
         InlineObject::Shape { kind, w, h, fill, stroke, stroke_width, float, story, freeform, effects, extra }
     }
 

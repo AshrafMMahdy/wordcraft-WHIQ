@@ -133,7 +133,7 @@ fn canvas_pos(s: &Session) -> Result<Pos, CmdError> {
 }
 
 fn result(o: &InlineObject) -> CmdResult {
-    Ok(json!({"object": serde_json::to_value(o).unwrap_or(Value::Null)}))
+    Ok(json!({"object": super::objects::object_json(&o)}))
 }
 
 /// The members' bounds (x0, y0, x1, y1) in the canvas, or `None` when it is empty.

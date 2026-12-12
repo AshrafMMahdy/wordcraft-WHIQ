@@ -1116,16 +1116,27 @@ impl Writer<'_> {
         w.close("pic:blipFill");
         w.open("pic:spPr", &[("bwMode", "auto")]);
         xfrm(w, off, *iw, *ih, float.spin());
-        w.open("a:prstGeom", &[("prst", "rect")]);
-        w.empty("a:avLst", &[]);
-        w.close("a:prstGeom");
+        // What Word wrote beyond the model — its shape, fill, line details, effects and 3-D — as written (item 74).
+        let kept = float.kept.as_deref();
+        match kept.and_then(|k| k.geom.as_deref()) {
+            Some(g) => w.raw(g),
+            None => {
+                w.open("a:prstGeom", &[("prst", "rect")]);
+                w.empty("a:avLst", &[]);
+                w.close("a:prstGeom");
+            }
+        }
+        if let Some(f) = kept.and_then(|k| k.fill.as_deref()) {
+            w.raw(f);
+        }
         // Picture Border, as Word writes it: the picture's own line.
-        if let Some(c) = stroke {
-            w.open("a:ln", &[("w", &emu(stroke_width.clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH)))]);
-            w.open("a:solidFill", &[]);
-            w.empty("a:srgbClr", &[("val", &c.hex())]);
-            w.close("a:solidFill");
-            w.close("a:ln");
+        let now = wordcraft_doc::para::DrawingKeep::outline(*stroke, *stroke_width, (false, false));
+        kept_line(w, now, kept, true, |w| model_pic_line(w, *stroke, *stroke_width));
+        if let Some(k) = kept {
+            if let Some(e) = k.effects.as_deref() {
+                w.raw(e);
+            }
+            w.raw(&k.three_d);
         }
         w.close("pic:spPr");
         w.close("pic:pic");
@@ -1162,24 +1173,13 @@ impl Writer<'_> {
         }
         w.open("wps:spPr", &[]);
         xfrm(w, off, *sw, *sh, float.spin());
-        let prst = match kind {
-            ShapeKind::Rectangle | ShapeKind::TextBox | ShapeKind::Freeform => "rect",
-            ShapeKind::RoundedRectangle => "roundRect",
-            ShapeKind::Ellipse => "ellipse",
-            ShapeKind::FlowchartOr => "flowChartOr",
-            ShapeKind::Triangle => "triangle",
-            ShapeKind::RightTriangle => "rtTriangle",
-            ShapeKind::Diamond => "diamond",
-            ShapeKind::Line => "line",
-            ShapeKind::StraightConnector => "straightConnector1",
-            ShapeKind::ElbowConnector => "bentConnector3",
-            ShapeKind::CurvedConnector => "curvedConnector3",
-            ShapeKind::Arrow => "rightArrow",
-            ShapeKind::Star => "star5",
-            ShapeKind::Heart => "heart",
-        };
+        let prst = crate::read::shape_style::preset_name(*kind);
+        // What Word wrote beyond the model, kept for the save (item 74).
+        let kept = float.kept.as_deref();
+        let kept_geom = kept.filter(|k| k.geom_kind == Some(*kind)).and_then(|k| k.geom.as_deref());
         match geom {
             Some(f) => cust_geom(w, f, *sw, *sh),
+            None if kept_geom.is_some() => w.raw(kept_geom.unwrap_or_default()),
             None => {
                 w.open("a:prstGeom", &[("prst", prst)]);
                 match extra.corner.filter(|_| *kind == ShapeKind::RoundedRectangle) {
@@ -1196,41 +1196,18 @@ impl Writer<'_> {
         }
         let alpha = geom.map_or(1.0, |f| f.alpha);
         let ink = geom.is_some_and(|f| f.is_ink());
-        match fill.filter(|_| !ink && !kind.is_open()) {
-            Some(c) => {
-                w.open("a:solidFill", &[]);
-                w.empty("a:srgbClr", &[("val", &c.hex())]);
-                w.close("a:solidFill");
-            }
-            None => w.empty("a:noFill", &[]),
+        let fill_now = fill.filter(|_| !ink && !kind.is_open());
+        match kept.filter(|k| k.fill_read == Some(*fill)).and_then(|k| k.fill.as_deref()) {
+            // Unchanged: Word's own fill (a theme colour, a gradient).
+            Some(f) => w.raw(f),
+            None => model_fill(w, fill_now),
         }
-        match stroke {
-            Some(c) => {
-                let width = emu(stroke_width.clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH));
-                let ln: &[(&str, &str)] = if ink { &[("w", width.as_str()), ("cap", "rnd")] } else { &[("w", width.as_str())] };
-                w.open("a:ln", ln);
-                w.open("a:solidFill", &[]);
-                if alpha < 1.0 {
-                    w.open("a:srgbClr", &[("val", &c.hex())]);
-                    w.empty("a:alpha", &[("val", &n((alpha.clamp(0.0, 1.0) * 100_000.0).round() as i64))]);
-                    w.close("a:srgbClr");
-                } else {
-                    w.empty("a:srgbClr", &[("val", &c.hex())]);
-                }
-                w.close("a:solidFill");
-                if ink {
-                    w.empty("a:round", &[]);
-                }
-                arrow_ends(w, extra);
-                w.close("a:ln");
-            }
-            None => {
-                w.open("a:ln", &[]);
-                w.empty("a:noFill", &[]);
-                w.close("a:ln");
-            }
+        let now = wordcraft_doc::para::DrawingKeep::outline(*stroke, *stroke_width, (extra.arrow_start, extra.arrow_end));
+        kept_line(w, now, kept, false, |w| model_line(w, *stroke, *stroke_width, alpha, ink, extra));
+        kept_effects(w, effects, kept, |w| effect_list(w, effects));
+        if let Some(k) = kept {
+            w.raw(&k.three_d);
         }
-        effect_list(w, effects);
         w.close("wps:spPr");
         // Its text, within the same bounds layout shows boxes inside boxes with. A box linked
         // from another (Create Link) shows the rest of that box's text: it names the chain and
@@ -1744,7 +1721,152 @@ fn text_warp(w: &mut W, warp: &wordcraft_doc::wordart::TextWarp) {
     w.close("a:prstTxWarp");
 }
 
-fn effect_list(w: &mut W, effects: &ShapeEffects) {
+/// A shape's fill as the model writes it: a solid RGB colour, or none.
+pub(crate) fn model_fill(w: &mut W, fill: Option<Rgb>) {
+    match fill {
+        Some(c) => {
+            w.open("a:solidFill", &[]);
+            w.empty("a:srgbClr", &[("val", &c.hex())]);
+            w.close("a:solidFill");
+        }
+        None => w.empty("a:noFill", &[]),
+    }
+}
+
+/// A shape's line as the model writes it (`alpha`, `ink`: a freeform's or ink stroke's).
+pub(crate) fn model_line(w: &mut W, stroke: Option<Rgb>, stroke_width: f32, alpha: f32, ink: bool, extra: &wordcraft_doc::connector::ShapeExtra) {
+    match stroke {
+        Some(c) => {
+            let width = emu(stroke_width.clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH));
+            let ln: &[(&str, &str)] = if ink { &[("w", width.as_str()), ("cap", "rnd")] } else { &[("w", width.as_str())] };
+            w.open("a:ln", ln);
+            w.open("a:solidFill", &[]);
+            if alpha < 1.0 {
+                w.open("a:srgbClr", &[("val", &c.hex())]);
+                w.empty("a:alpha", &[("val", &n((alpha.clamp(0.0, 1.0) * 100_000.0).round() as i64))]);
+                w.close("a:srgbClr");
+            } else {
+                w.empty("a:srgbClr", &[("val", &c.hex())]);
+            }
+            w.close("a:solidFill");
+            if ink {
+                w.empty("a:round", &[]);
+            }
+            arrow_ends(w, extra);
+            w.close("a:ln");
+        }
+        None => {
+            w.open("a:ln", &[]);
+            w.empty("a:noFill", &[]);
+            w.close("a:ln");
+        }
+    }
+}
+
+/// A picture's line as the model writes it: its Picture Border, or nothing.
+pub(crate) fn model_pic_line(w: &mut W, stroke: Option<Rgb>, stroke_width: f32) {
+    if let Some(c) = stroke {
+        w.open("a:ln", &[("w", &emu(stroke_width.clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH)))]);
+        w.open("a:solidFill", &[]);
+        w.empty("a:srgbClr", &[("val", &c.hex())]);
+        w.close("a:solidFill");
+        w.close("a:ln");
+    }
+}
+
+/// Whether `raw`, as read, is just what the model would write (`model`): nothing beyond the model to keep.
+pub(crate) fn same_as_model(raw: &crate::xml::El, model: impl FnOnce(&mut W)) -> bool {
+    let mut m = W { s: String::new() };
+    model(&mut m);
+    fragment(&m.s).is_some_and(|e| e.to_xml_ext() == raw.to_xml_ext())
+}
+
+/// A fragment of DrawingML (canonical prefixes) as an element.
+pub(crate) fn fragment(xml: &str) -> Option<crate::xml::El> {
+    let decls: String = crate::xml::NAMESPACES.iter().map(|(p, u)| format!(" xmlns:{p}=\"{u}\"")).collect();
+    crate::xml::parse(format!("<wordcraftRoot{decls}>{xml}</wordcraftRoot>").as_bytes()).ok()?.els().next().cloned()
+}
+
+/// WHIQ (item 74): a picture's or shape's line. Word's own, whole, while the outline is the one read (`now`); changed, the
+/// model's (`model`) with the kept line's dashes, joins and compound type, and — `carry_ends`, for a picture, whose line ends the
+/// model does not hold — its ends.
+fn kept_line(
+    w: &mut W,
+    now: wordcraft_doc::para::Outline,
+    kept: Option<&wordcraft_doc::para::DrawingKeep>,
+    carry_ends: bool,
+    model: impl FnOnce(&mut W),
+) {
+    use crate::xml::Node;
+    let Some((ln, read)) = kept.and_then(|k| k.ln.as_deref().zip(k.ln_read)) else { return model(w) };
+    if read == now {
+        return w.raw(ln);
+    }
+    let mut m = W { s: String::new() };
+    model(&mut m);
+    if now.0.is_none() {
+        return w.raw(&m.s);
+    }
+    let (Some(mut new), Some(old)) = (fragment(&m.s), fragment(ln)) else { return w.raw(&m.s) };
+    for a in ["cap", "cmpd", "algn"] {
+        if new.attr(a).is_none()
+            && let Some(v) = old.attr(a)
+        {
+            new.attrs.push((a.to_string(), v.to_string()));
+        }
+    }
+    // CT_LineProperties' order: fill, dash, join, head end, tail end, extensions.
+    let groups: [&[&str]; 6] = [
+        &["a:noFill", "a:solidFill", "a:gradFill", "a:pattFill"],
+        &["a:prstDash", "a:custDash"],
+        &["a:round", "a:bevel", "a:miter"],
+        &["a:headEnd"],
+        &["a:tailEnd"],
+        &["a:extLst"],
+    ];
+    let of = |e: &crate::xml::El, g: &[&str]| -> Vec<Node> {
+        e.kids.iter().filter(|n| matches!(n, Node::El(c) if g.contains(&c.name.as_str()))).cloned().collect()
+    };
+    let mut kids = Vec::new();
+    for (i, g) in groups.iter().enumerate() {
+        let mine = of(&new, g);
+        let carry = matches!(i, 1 | 2) || (carry_ends && matches!(i, 3 | 4));
+        kids.extend(if mine.is_empty() && carry { of(&old, g) } else { mine });
+    }
+    new.kids = kids;
+    w.raw(&new.to_xml_ext());
+}
+
+/// WHIQ (item 74): a shape's effects. Word's own, whole, while the effects the model holds are the ones read; changed, those
+/// from the model (`model`) and the others (reflection, inner shadow, blur …) as Word wrote them, in the schema's order.
+fn kept_effects(w: &mut W, now: &ShapeEffects, kept: Option<&wordcraft_doc::para::DrawingKeep>, model: impl FnOnce(&mut W)) {
+    use crate::xml::Node;
+    let Some(k) = kept else { return model(w) };
+    let Some(e) = k.effects.as_deref() else { return model(w) };
+    if k.effects_read.as_ref() == Some(now) {
+        return w.raw(e);
+    }
+    let mut m = W { s: String::new() };
+    model(&mut m);
+    let Some(old) = fragment(e).filter(|o| o.name == "a:effectLst") else { return w.raw(&m.s) };
+    let new = fragment(&m.s);
+    const MODELLED: [&str; 3] = ["a:glow", "a:outerShdw", "a:softEdge"];
+    const ORDER: [&str; 8] = ["a:blur", "a:fillOverlay", "a:glow", "a:innerShdw", "a:outerShdw", "a:prstShdw", "a:reflection", "a:softEdge"];
+    let mut kids = Vec::new();
+    for name in ORDER {
+        let from = if MODELLED.contains(&name) { new.as_ref() } else { Some(&old) };
+        if let Some(src) = from {
+            kids.extend(src.kids.iter().filter(|n| matches!(n, Node::El(c) if c.name == name)).cloned());
+        }
+    }
+    if kids.is_empty() {
+        return;
+    }
+    let list = crate::xml::El { name: "a:effectLst".to_string(), attrs: Vec::new(), kids };
+    w.raw(&list.to_xml_ext());
+}
+
+pub(crate) fn effect_list(w: &mut W, effects: &ShapeEffects) {
     let fx = effects.sanitized();
     if fx.is_empty() {
         return;

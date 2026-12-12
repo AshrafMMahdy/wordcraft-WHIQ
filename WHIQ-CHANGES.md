@@ -848,3 +848,14 @@ share is drawn once, by Word's conflict rule (both were drawn). The old names' t
   refused (the width was dropped). The ribbon's Weight is offered only for an outline the object has (it sent black), and
   Picture Format › Adjust has Word's Compress Pictures dialog. The preview's shape outlines and chart lines are no longer cut at
   20 pt.
+
+## Item 74 (2026-12-12): Word's formatting of a picture or shape survives WordCraft's edits
+
+Editing a drawing from a Word document — resizing, moving, cropping, compressing it, or changing its border's colour or weight —
+wrote it back from WordCraft's model alone, so whatever Word formatting the model does not hold was lost: a rounded or oval picture,
+a cloud or a 10-point star (saved as an ellipse or a 5-point star), a theme-coloured or gradient fill or line, dashes, joins, line
+ends and compound lines, shadows, reflections, glows, soft edges, bevels and 3-D. A drawing now keeps those parts as Word wrote them
+(`Float::kept`, `DrawingKeep`): they are written back whole while the model's view of them is unchanged, and when it changes, only
+what changed is the model's (a new border colour keeps its dashes; a new shadow keeps the reflection). A drawing WordCraft wrote
+keeps nothing extra. Command answers leave this Word XML out. Word's 28-style Picture Styles gallery, effect commands and drawing
+a picture's effects were weighed and not built (platform docs/REJECTED-DECISIONS.md, item 74).
