@@ -122,6 +122,22 @@ pub fn specs() -> Vec<CommandSpec> {
         }),
         CommandSpec::new("insert.textFromFile", "Text from File", "Insert › Text › Object", |s, v| {
             let path = p::req_str(v, "path")?;
+            // WHIQ (item 68): a file Word does not insert as text is refused saying what to bring instead (a workbook gave "not a
+            // Word document: root element is …:workbook")
+            let ext = std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            let what = match ext.as_str() {
+                "xlsx" | "xlsm" | "xlsb" | "xls" | "xltx" | "xltm" | "ods" => Some(
+                    "a workbook: to bring a range of it in as a table, save that range as a web page (.html) from the spreadsheet and insert that file here, or send its rows to insert.spreadsheet",
+                ),
+                "pptx" | "pptm" | "ppt" | "potx" | "odp" => Some("a presentation: export its slides as pictures and insert them with insert.picture"),
+                "pdf" => Some("a PDF: insert its pages as pictures (render them to PNG), or its text saved as a .txt or .html file"),
+                _ => None,
+            };
+            if let Some(what) = what {
+                return Err(CmdError::Params(format!(
+                    "`{path}` is {what}; Insert Text from File takes a Word document, an RTF or OpenDocument text, a web page (.html, whose tables become Word tables) or a text file, so nothing was inserted"
+                )));
+            }
             let doc = crate::io::open_path(std::path::Path::new(path)).map_err(CmdError::Failed)?;
             let mut frag = doc.body_fragment();
             super::paste::unlink_sections(&mut frag.blocks);
@@ -130,7 +146,9 @@ pub fn specs() -> Vec<CommandSpec> {
             s.sel = Selection::caret(end);
             sel_result(s)
         })
-        .params(r#"{"path": string}"#),
+        .params(
+            r#"{"path": string} (a Word document, .rtf, .odt, a web page .html — its tables become Word tables with their formatting, the columns fitted to their contents — or a text file)"#,
+        ),
     ]
 }
 

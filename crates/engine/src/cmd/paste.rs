@@ -136,7 +136,11 @@ fn paste_special(s: &mut Session, v: &Value) -> CmdResult {
             return Ok(r);
         }
         "formatted" => s.clipboard.clone().ok_or_else(|| CmdError::Failed("the clipboard is empty".into()))?,
-        "html" => adopt(s, wordcraft_formats::html::import(html_fragment(&src))),
+        "html" => {
+            let mut doc = wordcraft_formats::html::import(html_fragment(&src));
+            crate::io::fit_automatic_tables(&mut doc, Some(super::page::sect(s).text_width()));
+            adopt(s, doc)
+        }
         _ => adopt(s, wordcraft_formats::rtf::import(src.as_bytes()).map_err(|e| CmdError::Failed(format!("bad RTF: {e}")))?),
     };
     insert(s, frag)?;
@@ -177,10 +181,23 @@ fn has_content(d: &Document) -> bool {
 /// fragment of this document. `None` when neither is given, either is larger than
 /// [`MAX_PASTE_BYTES`], or it holds nothing to paste (the caller pastes the text then).
 pub fn rich_fragment(s: &mut Session, v: &Value) -> Option<Fragment> {
+    // WHIQ (item 68): a formatted copy too large to read is said, not left out without a word
+    for (k, what) in [("html", "HTML"), ("rtf", "RTF")] {
+        if let Some(t) = p::str(v, k).filter(|t| t.len() > MAX_PASTE_BYTES) {
+            wordcraft_doc::notes::note(format!(
+                "the clipboard's {what} is {} MB, over the {} MB Paste reads, so it was not read; its text was pasted",
+                t.len() >> 20,
+                MAX_PASTE_BYTES >> 20
+            ));
+        }
+    }
     let fits = |k: &str| p::str(v, k).filter(|t| !t.trim().is_empty() && t.len() <= MAX_PASTE_BYTES);
     let doc = fits("html").map(|html| wordcraft_formats::html::import(html_fragment(html)));
     let doc = match doc.filter(has_content) {
-        Some(d) => d,
+        Some(mut d) => {
+            crate::io::fit_automatic_tables(&mut d, Some(super::page::sect(s).text_width()));
+            d
+        }
         None => {
             let rtf = fits("rtf").filter(|t| looks_like_rtf(t))?;
             wordcraft_formats::rtf::import(rtf.as_bytes()).ok().filter(has_content)?

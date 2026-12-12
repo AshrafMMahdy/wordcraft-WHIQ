@@ -247,6 +247,25 @@ pub(crate) fn fit_pictures(doc: &mut Document) {
     }
 }
 
+/// WHIQ (item 68): a web page's table that gave no column widths fits its contents, as Word imports one: the widths AutoFit
+/// Contents gives are stored on it, against `avail` (default the document's text width; the layout would fit such a table the
+/// same way, and the .docx then carries them for Word).
+pub(crate) fn fit_automatic_tables(doc: &mut Document, avail: Option<f32>) {
+    let avail = avail.unwrap_or_else(|| text_width(doc));
+    for i in 0..doc.body.len() {
+        let widths = match &*doc.body[i] {
+            wordcraft_doc::Block::Table(t) if crate::cmd::table::is_automatic(t) => {
+                wordcraft_layout::autofit_widths(&wordcraft_layout::measure_table_columns(doc, t), avail)
+            }
+            _ => continue,
+        };
+        if let wordcraft_doc::Block::Table(t) = std::sync::Arc::make_mut(&mut doc.body[i]) {
+            t.grid = widths.iter().map(|w| w.max(6.0)).collect();
+            crate::cmd::table::sync_cell_widths(t);
+        }
+    }
+}
+
 /// Does the file hold a different document format than its Word or RTF extension says? An RTF
 /// file saved as `.doc` (as accounting systems and report generators often save their
 /// documents), a `.docx` package renamed `.doc` or a Word 97-2003 file renamed `.docx`: Word opens
@@ -384,6 +403,7 @@ pub fn open_path_in(path: &std::path::Path, password: Option<&str>, region: &wor
         let html = wordcraft_formats::html::decode(&bytes);
         let mut doc = wordcraft_formats::html::import_on(&html, &|src| images.load(src), &region_page(region));
         fit_pictures(&mut doc);
+        fit_automatic_tables(&mut doc, None);
         opened(&mut doc);
         return Ok((doc, false));
     }

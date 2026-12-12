@@ -1125,6 +1125,47 @@ fn text_from_file_unlinks_inserted_sections_headers() {
 }
 
 #[test]
+fn a_web_pages_table_comes_in_as_word_takes_it() {
+    // WHIQ (item 68): the P6 clone's report written as a web page, inserted with Insert Text from File: a Word table whose
+    // columns fit their contents, with the stylesheet's shading, borders and alignment
+    let dir = std::env::temp_dir().join(format!("wordcraft-web-table-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let html = "<!doctype html><html><head><style>body { font: 13px Arial } th { background: #dde4ee; border: 1px solid #8a9ab0 } \
+                td { border: 1px solid #d0d0d0 } td.n { text-align: right }</style></head><body>\
+                <table><tr><th>Activity ID</th><th>Activity Name</th><th>Total Float</th></tr>\
+                <tr><td>A1000</td><td>Excavation of the basement in three zones with dewatering</td><td class=n>-35</td></tr></table></body></html>";
+    let path = dir.join("report.html");
+    std::fs::write(&path, html).unwrap();
+    let mut s = s();
+    run(&mut s, "insert.textFromFile", json!({"path": path.to_str().unwrap()}));
+    let t = s.doc.body.iter().find_map(|b| if let wordcraft_doc::Block::Table(t) = &**b { Some(t.clone()) } else { None }).expect("a table");
+    // the columns follow their contents: the name column takes the room, the short ones less than an equal share
+    let text_width = s.doc.sections()[0].1.text_width();
+    assert!(t.grid[1] > t.grid[0] && t.grid[1] > t.grid[2], "{:?}", t.grid);
+    assert!(t.grid[0] < text_width / 3.0 && t.grid[2] < text_width / 3.0, "{:?}", t.grid);
+    assert!(t.grid.iter().sum::<f32>() <= text_width + 0.5, "{:?} within {text_width}", t.grid);
+    assert!(t.rows.iter().all(|r| r.cells.iter().all(|c| c.props.width.is_some())), "the widths are stored for Word");
+    let head = &t.rows[0].cells[0].props;
+    assert_eq!(head.shading, Some(wordcraft_doc::Rgb(0xdd, 0xe4, 0xee)));
+    assert_eq!(head.borders.and_then(|b| b.top).map(|b| (b.width, b.color)), Some((0.75, Some(wordcraft_doc::Rgb(0x8a, 0x9a, 0xb0)))));
+    let float = match &*t.rows[1].cells[2].blocks[0] {
+        wordcraft_doc::Block::Para(p) => p.clone(),
+        b => panic!("{b:?}"),
+    };
+    assert_eq!(float.props.align, Some(wordcraft_doc::Align::Right));
+    // a workbook is refused, saying how to bring a range of it in
+    let xlsx = dir.join("rates.xlsx");
+    std::fs::write(&xlsx, b"PK\x03\x04").unwrap();
+    let e = s.run("insert.textFromFile", &json!({"path": xlsx.to_str().unwrap()})).unwrap_err().to_string();
+    assert!(e.contains("is a workbook") && e.contains("web page (.html)") && e.contains("nothing was inserted"), "{e}");
+    for (name, what) in [("deck.pptx", "a presentation"), ("drawing.pdf", "a PDF")] {
+        let e = s.run("insert.object", &json!({"path": dir.join(name).to_str().unwrap()})).unwrap_err().to_string();
+        assert!(e.contains(what), "{e}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn paste_special_html_and_rtf_keep_bold() {
     let mut s = s();
     run(&mut s, "document.setText", json!({"text": "x"}));
@@ -1224,8 +1265,11 @@ fn paste_keeps_source_formatting_from_other_programs() {
     run(&mut s, "edit.paste", json!({"text": "alt", "html": "<img src='https://example.com/a.png'>"}));
     assert_eq!(text(&s), "alt");
     let huge = format!("<b>{}</b>", "a".repeat(crate::cmd::paste::MAX_PASTE_BYTES));
+    let _ = wordcraft_doc::notes::take();
     run(&mut s, "edit.paste", json!({"text": "!", "html": huge}));
     assert_eq!(text(&s), "alt!");
+    // (item 68) and it is said
+    assert!(wordcraft_doc::notes::take().iter().any(|n| n.contains("the clipboard's HTML is 16 MB") && n.contains("its text was pasted")));
     assert!(s.run("edit.paste", &json!({"html": "<p> </p>"})).is_err(), "nothing to paste is an error");
     assert!(s.run("edit.pasteMerge", &json!({"rtf": "not rtf"})).is_err());
     assert!(s.run("edit.pasteText", &json!({})).is_err());

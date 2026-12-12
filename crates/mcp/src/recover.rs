@@ -79,8 +79,8 @@ pub fn entry(path: &Path, reason: &str, original: Option<&Path>) -> Value {
     })
 }
 
-/// Recovered files an earlier process left in `dir` (newest first, at most 50), as entries
-/// with reason `found`.
+/// WordCraft's recovered files (.docx, .docm) an earlier process left in `dir`, newest first, as
+/// entries with reason `found`.
 pub fn scan(dir: &Path) -> Vec<Value> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut found: Vec<(std::time::SystemTime, Value)> = rd
@@ -88,6 +88,12 @@ pub fn scan(dir: &Path) -> Vec<Value> {
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             if !name.contains(".recovered-") || name.starts_with("OLD_") || name.starts_with('.') {
+                return None;
+            }
+            // WHIQ (item 68): only the files WordCraft writes (.docx, .docm); another engine's in the same folder (a workbook, a
+            // schedule) is not this server's unsaved work, and it cannot open them
+            let lower = name.to_ascii_lowercase();
+            if !(lower.ends_with(".docx") || lower.ends_with(".docm")) {
                 return None;
             }
             let meta = e.metadata().ok().filter(std::fs::Metadata::is_file)?;
@@ -301,6 +307,28 @@ pub fn doc_bytes(doc: &Document) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_wordcrafts_own_recovered_files_are_found() {
+        // WHIQ (item 68): another engine's recovered file in the same folder (the P6 clone's schedule, GridCraft's workbook)
+        // is not this server's unsaved work
+        let dir = std::env::temp_dir().join(format!("wordcraft-recover-scan-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in [
+            "report.recovered-20261212-101010.docx",
+            "macro.recovered-20261212-101011.DOCM",
+            "zone2.recovered-20261212-101012.xer",
+            "rates.recovered-20261212-101013.xlsx",
+            "OLD_a.recovered-20261212-101014.docx",
+        ] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        let mut found: Vec<String> =
+            super::scan(&dir).iter().filter_map(|v| v["path"].as_str().map(|p| p.rsplit(['/', '\\']).next().unwrap_or("").to_string())).collect();
+        found.sort();
+        assert_eq!(found, ["macro.recovered-20261212-101011.DOCM", "report.recovered-20261212-101010.docx"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn resident_memory_comes_from_the_operating_system() {
         // This process holds a few megabytes at least; the count isn't an estimate of documents.
