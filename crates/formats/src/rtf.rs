@@ -541,7 +541,7 @@ pub fn export(doc: &Document) -> String {
 /// a time into the text, never held whole. The text is that of [`export`].
 pub fn export_to(doc: &Document, w: &mut dyn std::io::Write) -> std::io::Result<()> {
     let flow = model::from_doc_tracked(doc);
-    let base_font = doc.styles.default_chr.font.clone().unwrap_or_else(|| wordcraft_doc::styles::BODY_FONT.to_string());
+    let base_font = doc.styles.default_chr.font.clone().unwrap_or_else(|| wordcraft_doc::styles::FALLBACK_FONT.to_string());
     let mut wr = Writer { t: Tables { fonts: vec![base_font], colors: Vec::new() }, lists: Vec::new(), authors: None, disk: Vec::new() };
     let mut body = String::new();
     wr.blocks(&flow.blocks, false, "\\par", &mut body, 0);
@@ -2262,9 +2262,8 @@ pub fn import(bytes: &[u8]) -> Result<Document, String> {
     dp.space_before = Some(0.0);
     dp.space_after = Some(0.0);
     dp.line_spacing = Some(wordcraft_doc::props::LineSpacing::Multiple(1.0));
-    if default_font.is_some() {
-        doc.styles.default_chr.font = default_font;
-    }
+    // WHIQ (item 78): no font table, no font: laid out in Word's (styles::FALLBACK_FONT); it kept our new documents' Aptos
+    doc.styles.default_chr.font = default_font;
     Ok(doc)
 }
 
@@ -2406,9 +2405,9 @@ mod tests {
         assert_eq!(d.styles.default_chr.font.as_deref(), Some("Times New Roman Cyr"));
         let d = import(br"{\rtf1\ansi\deff1{\fonttbl{\f0 Times New Roman;}{\f1 Arial;}} x\par}").unwrap();
         assert_eq!(d.styles.default_chr.font.as_deref(), Some("Arial"));
-        // No font table: our default stays.
+        // No font table: no font, laid out in Word's Times New Roman (item 78; it kept our new documents' Aptos)
         let d = import(br"{\rtf1\ansi x\par}").unwrap();
-        assert_eq!(d.styles.default_chr.font, wordcraft_doc::StyleSheet::builtin().default_chr.font);
+        assert_eq!(d.styles.default_chr.font, None);
     }
 
     #[test]

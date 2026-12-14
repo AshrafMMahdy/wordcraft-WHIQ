@@ -34,9 +34,6 @@ use crate::xml::El;
 pub(crate) use props::PropCtx;
 use story::StoryCtx;
 
-/// The font Word gives text when a file sets none.
-const WORD_DEFAULT_FONT: &str = "Times New Roman";
-
 /// Most fonts read from a font table, and the longest name (hostile files).
 const MAX_TABLE_FONTS: usize = 2000;
 const MAX_FONT_NAME: usize = 256;
@@ -227,12 +224,11 @@ pub(crate) fn read_opened(pkg: &Package) -> Result<Document, DocxError> {
     if let Some(p) = part(rt::STYLES) {
         lenient("styles", r.read_styles(&p));
     } else {
-        // WHIQ (item 78): a file with no styles has Word's defaults, Times New Roman 10 pt with no spacing (it took our new documents'
-        // Aptos 12 pt with spacing after)
+        // WHIQ (item 78): a file with no styles has Word's defaults, 10 pt with no spacing and no font, which is laid out in Word's
+        // (wordcraft_doc::styles::FALLBACK_FONT); it took our new documents' Aptos 12 pt with spacing after
         let mut sheet = StyleSheet::empty();
         sheet.default_para_present = false;
         sheet.default_chr.size = Some(10.0);
-        sheet.default_chr.font = Some(WORD_DEFAULT_FONT.into());
         sheet.add_default_gallery();
         r.doc.styles = sheet;
     }
@@ -862,11 +858,6 @@ impl Reader<'_> {
         }
         if sheet.default_chr.size.is_none() {
             sheet.default_chr.size = Some(10.0);
-        }
-        // WHIQ (item 78): a file that sets no font is in Word's, Times New Roman (LibreOffice's is a serif too); it was laid out in
-        // our new documents' Aptos, a sans, so a check of the render showed another font than the user sees
-        if sheet.default_chr.font.is_none() {
-            sheet.default_chr.font = Some(WORD_DEFAULT_FONT.into());
         }
         // Built-in styles' behaviour (gallery, priority, visibility), written back as is.
         sheet.latent_styles = root.child("w:latentStyles").map(|l| l.to_xml()).filter(|x| x.len() <= MAX_LATENT_STYLES_XML);

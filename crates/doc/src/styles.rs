@@ -456,6 +456,9 @@ pub const HEADING_BLUE: Rgb = Rgb(0x0F, 0x47, 0x61);
 /// Default body/heading fonts (theme minor/major). Substituted by layout when not installed.
 pub const BODY_FONT: &str = "Aptos";
 pub const HEADING_FONT: &str = "Aptos Display";
+/// WHIQ (item 78): the font Word gives text when a file sets none (a .docx or .rtf with no font), and LibreOffice a serif too;
+/// new documents always set theirs (Aptos).
+pub const FALLBACK_FONT: &str = "Times New Roman";
 
 fn chr() -> CharProps {
     CharProps::default()

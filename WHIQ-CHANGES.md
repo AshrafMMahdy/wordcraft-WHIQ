@@ -911,8 +911,12 @@ Review fixes (blind review, item 68):
 - `styles.applyTheme` colours the header row of every table whose style options show one (Table Design › Header Row) or that repeats
   one, nested tables too, and says how many tables (`table header colours (N tables)`); with none, `notes` says so. It answered
   "table header colours" whenever a colour was given, and coloured only rows repeated as header rows, so it changed nothing.
-- A file that sets no font is read in Word's, Times New Roman; one with no styles at all in Word's Times New Roman 10 pt with no
-  spacing. It was laid out in our new documents' Aptos, a sans, where Word and LibreOffice show a serif.
+- A file that sets no font is laid out in Word's, Times New Roman (`styles::FALLBACK_FONT`, the layout's fallback; nothing is written
+  into the file for it, so an unedited file stays as it was); one with no styles at all has Word's 10 pt with no spacing; an RTF with no
+  font table likewise. It was laid out in our new documents' Aptos, a sans, where Word and LibreOffice show a serif.
+- (review) The theme's header colours go to the rows a table repeats as header rows, else to the first row of a table whose style
+  formats a header row with Table Design › Header Row on (a layout table, whose style shows none, is left alone); every repeated
+  header row; a header text colour alone colours the text and leaves the fill (it did nothing).
 - A batch names a failed or cancelled command by its index, as `failed_at` and `stopped_at` give it (`commands[8]`); it said
   "command 9" for failed_at 8.
 - A save over an existing file says the rename once: `previous_files_renamed` and one `notice` (a warning said it a third time).

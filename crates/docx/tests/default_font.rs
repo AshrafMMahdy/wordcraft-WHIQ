@@ -1,5 +1,6 @@
-//! WHIQ (item 78): a file that sets no font is read in Word's, Times New Roman (and, with no styles at all, Word's 10 pt with no
-//! spacing): it was laid out in our new documents' Aptos, a sans, where Word and LibreOffice show a serif. Synthetic markup.
+//! WHIQ (item 78): a file that sets no font keeps none, and is laid out in Word's, Times New Roman (with no styles at all, Word's
+//! 10 pt with no spacing); it was laid out in our new documents' Aptos, a sans, where Word and LibreOffice show a serif. Nothing is
+//! written into the file for it (review of item 78: an unedited file stays as it was). Synthetic markup.
 
 use std::io::Write;
 
@@ -28,12 +29,18 @@ fn package(styles: Option<&str>) -> Vec<u8> {
 fn a_file_with_no_font_is_in_times_new_roman() {
     // styles, none naming a font
     let d = read(&package(Some(r#"<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>"#))).unwrap();
-    assert_eq!(d.styles.default_chr.font.as_deref(), Some("Times New Roman"));
+    assert_eq!(d.styles.default_chr.font, None);
     assert_eq!(d.styles.default_chr.size, Some(11.0));
+    let back = wordcraft_docx::write(&d).unwrap();
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(back)).unwrap();
+    let mut styles = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("word/styles.xml").unwrap(), &mut styles).unwrap();
+    assert!(!styles.contains("Times New Roman"), "no font written in: {styles}");
     // no styles part at all: Word's defaults
     let d = read(&package(None)).unwrap();
-    assert_eq!(d.styles.default_chr.font.as_deref(), Some("Times New Roman"));
+    assert_eq!(d.styles.default_chr.font, None);
     assert_eq!(d.styles.default_chr.size, Some(10.0));
+    assert_eq!(wordcraft_doc::styles::FALLBACK_FONT, "Times New Roman");
     assert!(d.styles.get("Normal").is_some(), "the default paragraph style is there");
     // a font the file names is kept
     let d = read(&package(Some(

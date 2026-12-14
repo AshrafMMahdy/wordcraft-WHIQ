@@ -155,18 +155,21 @@ pub fn apply_theme(s: &mut Session, t: &Theme) -> Result<(Vec<String>, Vec<Strin
         h.chr.color = Some(TextColor::Rgb(c));
         applied.push("link colour".into());
     }
-    // Table header rows already in the document follow the theme too: the first row of a table whose style options show a header
-    // row (Word's Table Design › Header Row), or one repeated as a header row, nested tables included.
+    // Table header rows already in the document follow the theme too: the rows repeated as header rows, else the first row of a
+    // table whose style shows a header row (Word's Table Design › Header Row on a style that formats it), nested tables included.
     // WHIQ (item 78): said only when a header row was coloured — "table header colours" was answered whenever a colour was given,
-    // and only rows repeated as header rows were coloured (a table's Header Row option was not read), so it changed nothing
+    // and only rows repeated as header rows were coloured, so it changed nothing; a header text colour alone colours the text only
+    // (it was dropped); a table whose style shows no header row (a layout table) is left alone (review of item 78)
     let mut notes: Vec<String> = Vec::new();
-    if t.table_header.is_some() || t.primary.is_some() {
-        let n = colour_header_rows(&mut s.doc.body, t.header_fill(), t.header_text());
+    if t.table_header.is_some() || t.primary.is_some() || t.table_header_text.is_some() {
+        let fill = (t.table_header.is_some() || t.primary.is_some()).then(|| t.header_fill());
+        let styles = s.doc.styles.clone();
+        let n = colour_header_rows(&mut s.doc.body, &styles, fill, t.header_text());
         if n > 0 {
             applied.push(format!("table header colours ({n} table{})", if n == 1 { "" } else { "s" }));
         } else if t.table_header.is_some() || t.table_header_text.is_some() {
             notes.push(
-                "table header colours: no table in the document has a header row (Table Design › Header Row, or a row repeated as a header row), so none was coloured; the theme colours only the tables already in the document".into(),
+                "table header colours: no table in the document shows a header row (a table style that formats one, with Table Design › Header Row on, or a row repeated as a header row), so none was coloured; the theme colours only the tables already in the document".into(),
             );
         }
     }
@@ -196,18 +199,29 @@ pub fn apply_theme(s: &mut Session, t: &Theme) -> Result<(Vec<String>, Vec<Strin
     Ok((applied, notes))
 }
 
-/// The header rows of the tables in `blocks` (nested ones too) take `fill` and, when given, `ink`; the number of tables coloured.
-fn colour_header_rows(blocks: &mut wordcraft_doc::Blocks, fill: Rgb, ink: Option<Rgb>) -> usize {
+/// The header rows of the tables in `blocks` (nested ones too) take `fill` and `ink` when given; the number of tables coloured.
+/// A table's header rows are those it repeats as header rows, else its first row when its style options show a header row and its
+/// style formats one (Word shows nothing for the option on a style with no first-row formatting, as a layout table's).
+fn colour_header_rows(blocks: &mut wordcraft_doc::Blocks, styles: &wordcraft_doc::styles::StyleSheet, fill: Option<Rgb>, ink: Option<Rgb>) -> usize {
     let mut n = 0;
     for b in blocks.iter_mut() {
         if !matches!(**b, Block::Table(_)) {
             continue;
         }
         let Block::Table(tb) = Arc::make_mut(b) else { continue };
-        let header = tb.props.look.header_row;
-        if let Some(row) = tb.rows.first_mut().filter(|r| header || r.props.header) {
+        let styled = tb.props.look.header_row
+            && tb.props.style.as_deref().and_then(|id| styles.table_style(id)).is_some_and(|st| {
+                st.parts.header_fill.is_some()
+                    || st.parts.header_borders.is_some()
+                    || st.parts.header_chr != wordcraft_doc::props::CharProps::default()
+            });
+        let repeated = tb.rows.iter().take_while(|r| r.props.header).count();
+        let count = if repeated > 0 { repeated } else { usize::from(styled) };
+        for row in tb.rows.iter_mut().take(count) {
             for cell in row.cells.iter_mut() {
-                cell.props.shading = Some(fill);
+                if let Some(f) = fill {
+                    cell.props.shading = Some(f);
+                }
                 for cb in cell.blocks.iter_mut() {
                     if let (Block::Para(p), Some(i)) = (Arc::make_mut(cb), ink) {
                         let len = p.len();
@@ -215,11 +229,11 @@ fn colour_header_rows(blocks: &mut wordcraft_doc::Blocks, fill: Rgb, ink: Option
                     }
                 }
             }
-            n += 1;
         }
+        n += usize::from(count > 0);
         for row in tb.rows.iter_mut() {
             for cell in row.cells.iter_mut() {
-                n += colour_header_rows(&mut cell.blocks, fill, ink);
+                n += colour_header_rows(&mut cell.blocks, styles, fill, ink);
             }
         }
     }
@@ -257,19 +271,32 @@ mod tests {
         assert!(e.contains("`theme` is required"), "{e}");
     }
 
-    // WHIQ (item 78): a table whose style options show a header row takes the header colours, and the answer counts it; with no
-    // such table, the answer says none was coloured (it said "table header colours" and changed nothing)
+    // WHIQ (item 78, and its review): the header rows Word shows take the header colours — the rows repeated as header rows, or the
+    // first row of a table whose style formats one — and the answer counts them; a table whose style shows none (Table Grid, a
+    // layout table) is left alone, said when no table was coloured; a header text colour alone colours the text only
     #[test]
     fn table_header_colours_are_said_only_when_applied() {
+        let first =
+            |s: &Session| s.doc.body.iter().find_map(|b| if let wordcraft_doc::Block::Table(t) = &**b { Some(t.clone()) } else { None }).unwrap();
         let mut s = Session::new(Document::from_text("Body text"));
         let r = s.run("styles.applyTheme", &json!({"theme": {"colors": {"tableHeader": "#1F3864"}}})).unwrap();
         assert!(r["applied"].as_array().unwrap().is_empty(), "{r}");
-        assert!(r["notes"][0].as_str().is_some_and(|n| n.contains("no table in the document has a header row")), "{r}");
+        assert!(r["notes"][0].as_str().is_some_and(|n| n.contains("no table in the document shows a header row")), "{r}");
+        // Table Grid: no header row shown, so none coloured
         s.run("insert.table", &json!({"rows": 3, "cols": 2})).unwrap();
         let r = s.run("styles.applyTheme", &json!({"theme": {"colors": {"tableHeader": "#1F3864"}}})).unwrap();
+        assert!(r["notes"][0].is_string(), "{r}");
+        assert_eq!(first(&s).rows[0].cells[0].props.shading, None);
+        // a row repeated as a header row is one
+        s.run("table.repeatHeader", &json!({"value": true})).unwrap();
+        let r = s.run("styles.applyTheme", &json!({"theme": {"colors": {"tableHeader": "#1F3864"}}})).unwrap();
         assert_eq!(r["applied"], json!(["table header colours (1 table)"]), "{r}");
-        let tb = s.doc.body.iter().find_map(|b| if let wordcraft_doc::Block::Table(t) = &**b { Some(t.clone()) } else { None }).unwrap();
+        let tb = first(&s);
         assert_eq!(tb.rows[0].cells[0].props.shading, Some(Rgb(0x1F, 0x38, 0x64)));
         assert_eq!(tb.rows[1].cells[0].props.shading, None);
+        // a header text colour alone colours the text and leaves the fill
+        let r = s.run("styles.applyTheme", &json!({"theme": {"colors": {"tableHeaderText": "#FF0000"}}})).unwrap();
+        assert_eq!(r["applied"], json!(["table header colours (1 table)"]), "{r}");
+        assert_eq!(first(&s).rows[0].cells[0].props.shading, Some(Rgb(0x1F, 0x38, 0x64)));
     }
 }
