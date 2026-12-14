@@ -966,6 +966,8 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
             // WHIQ parity pass: a cancelled call leaves the document as it was before the call
             // (call_tool took its snapshot). WHIQ (item 64.4, owner 2026-12-10): a failed command undoes the whole batch too, unless
             // keepGoing, as GridCraft's batch does — a review sent as one batch lands whole or not at all, as review_edit did.
+            // WHIQ (item 78): a command is named by its index in `commands`, as `failed_at` / `stopped_at` give it (it said "command 9"
+            // for failed_at 8)
             for (i, c) in list.into_iter().enumerate() {
                 progress(i as u64, total as u64, "batch commands");
                 let id = c.get("command").and_then(Value::as_str).unwrap_or("").to_string();
@@ -974,7 +976,7 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
                     let rolled = b.rollback_call();
                     return Err(ToolError::new(
                         "cancelled",
-                        format!("cancelled before command {} of {total} (`{id}`)", i + 1),
+                        format!("cancelled before commands[{i}] (`{id}`, counted from 0 of {total})"),
                         if rolled {
                             "the document is as it was before the batch (nothing of it stays): send the batch again to do it"
                         } else {
@@ -993,7 +995,7 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
                             let rolled = b.rollback_call();
                             return Err(ToolError::new(
                                 e.code,
-                                format!("command {} of {total} (`{id}`) failed: {}", i + 1, e.reason),
+                                format!("commands[{i}] (`{id}`, counted from 0 of {total}) failed: {}", e.reason),
                                 if rolled {
                                     format!("{}; nothing of the batch was kept (the document is as it was before it): fix that command and send the batch again, or pass keepGoing: true to run the rest past a failure", e.next_step)
                                 } else {
@@ -1283,13 +1285,8 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
             Err(_) => {}
         }
     }
-    let kept_json: Vec<Value> = kept
-        .iter()
-        .map(|(dest, old)| {
-            warnings.push(format!("{} existed: it was kept as {} (pass overwrite: true to replace a file)", dest.display(), old.display()));
-            json!({"path": dest.to_string_lossy(), "previous": old.to_string_lossy()})
-        })
-        .collect();
+    // WHIQ (item 78): the rename is said once, in `notice`, with the list beside it (a warning said it a third time)
+    let kept_json: Vec<Value> = kept.iter().map(|(dest, old)| json!({"path": dest.to_string_lossy(), "previous": old.to_string_lossy()})).collect();
     let notice = (!kept_json.is_empty()).then(|| {
         format!(
             "an existing file was kept: {} (pass overwrite: true to replace instead)",

@@ -905,3 +905,14 @@ Review fixes (blind review, item 68):
   1,500-row merge no longer took quadratic time; `bgcolor` on a row, table or row group shades its cells.
 - Insert Text from File refuses by extension only a file that is there (a missing one is said to be missing) and knows more of
   Office's names (.ppsx, .ppsm, .pps, .potm, .pot, .key, .xlt, .xlam, .numbers).
+
+## Item 78 (2026-12-14): faults the platform's test agents found
+
+- `styles.applyTheme` colours the header row of every table whose style options show one (Table Design › Header Row) or that repeats
+  one, nested tables too, and says how many tables (`table header colours (N tables)`); with none, `notes` says so. It answered
+  "table header colours" whenever a colour was given, and coloured only rows repeated as header rows, so it changed nothing.
+- A file that sets no font is read in Word's, Times New Roman; one with no styles at all in Word's Times New Roman 10 pt with no
+  spacing. It was laid out in our new documents' Aptos, a sans, where Word and LibreOffice show a serif.
+- A batch names a failed or cancelled command by its index, as `failed_at` and `stopped_at` give it (`commands[8]`); it said
+  "command 9" for failed_at 8.
+- A save over an existing file says the rename once: `previous_files_renamed` and one `notice` (a warning said it a third time).
