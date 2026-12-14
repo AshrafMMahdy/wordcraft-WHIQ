@@ -607,7 +607,8 @@ fn saves_are_confined_atomic_and_never_silently_overwrite() {
     let r = m.ok("save", json!({"path": "report.docx"}));
     assert_eq!(r["previous_files_renamed"][0]["previous"].as_str().map(|p| p.ends_with("OLD_report.docx")), Some(true), "{r}");
     assert!(r["notice"].as_str().unwrap().contains("OLD_report.docx"), "the response says so: {r}");
-    assert!(r["warnings"].to_string().contains("OLD_report.docx"), "the response says so: {r}");
+    // (item 78) said once: the list and one notice, no warning repeating it
+    assert!(!r.get("warnings").is_some_and(|w| w.to_string().contains("OLD_report.docx")), "said once: {r}");
     // The kept file is the previous version.
     let mut m2 = Mcp::start(&d.0, &[]);
     m2.ok("open", json!({"path": "OLD_report.docx"}));
