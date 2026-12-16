@@ -1126,9 +1126,11 @@ pub fn image_px(data: &[u8]) -> Option<(u32, u32)> {
     image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok()?.into_dimensions().ok()
 }
 
-/// Largest allocation one decoded picture may make when it is re-encoded on export: the `image`
-/// crate's default, stated here so the bound doesn't depend on a library default that may change.
-const MAX_DECODE_ALLOC: u64 = 512 << 20;
+/// Largest allocation one decoded picture may make when it is re-encoded on export: this process's memory budget (item 76: 512 MiB,
+/// the `image` crate's default, past which the picture was left out without a word).
+fn max_decode_alloc() -> u64 {
+    wordcraft_doc::memory::budget()
+}
 
 /// Decode an encoded image with a bounded allocation, so a small file that declares huge
 /// dimensions can't exhaust memory when a picture is re-encoded on export. `None` when it would
@@ -1136,7 +1138,7 @@ const MAX_DECODE_ALLOC: u64 = 512 << 20;
 pub fn decode_bounded(data: &[u8]) -> Option<image::DynamicImage> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    limits.max_alloc = Some(max_decode_alloc());
     reader.limits(limits);
     reader.decode().ok()
 }

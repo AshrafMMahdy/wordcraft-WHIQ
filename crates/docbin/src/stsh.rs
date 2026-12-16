@@ -3,8 +3,11 @@
 
 use crate::DocbinError;
 
-/// Largest stylesheet we accept (styles are 0x0FFE max by the spec; stay stricter).
-const MAX_STYLES: usize = 4096;
+/// Largest stylesheet we accept.
+// AGREED LIMIT (owner, 2026-11-28): 4,096 styles of a .doc stylesheet, and 64 characters of a font name — past them the rest is not
+// read and the answer says so — why: item 26 rule 6, the format's own ([MS-DOC]: at most 0x0FFE styles; a font name, FFN.xszFfn, at
+// most 65 characters with its null) (classified in item 76) — necessary (the format's own).
+pub(crate) const MAX_STYLES: usize = 4096;
 
 /// One raw style record (`STD`).
 #[derive(Clone, Debug, Default)]
@@ -39,6 +42,9 @@ pub(crate) fn parse(table: &[u8], fc: u32, lcb: u32) -> Result<Vec<RawStyle>, Do
     let cb_std_base = u16::from_le_bytes([stshi[2], stshi[3]]) as usize;
     // 10 (Word 97) or 18 (with StdfPost2000); anything else is corrupt but tolerated at 10.
     let cb_std_base = if cb_std_base == 0x12 { 18 } else { 10 };
+    if cstd > MAX_STYLES {
+        wordcraft_doc::notes::note(format!("the file's stylesheet lists {cstd} styles: the first {MAX_STYLES} were read (the format's own most)"));
+    }
     let cstd = cstd.min(MAX_STYLES);
     let mut rest = stsh.get(2 + cb_stshi..).unwrap_or(&[]);
     let mut out = Vec::with_capacity(cstd);

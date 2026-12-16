@@ -17,7 +17,14 @@ use crate::html::decode_entity;
 use crate::model::{self, Cell, FBlock, FTable, Fmt, Inline, Kind, ListInfo, Para, make_img};
 
 /// Nesting limit for block containers (quotes, list items) and inline links.
+// AGREED LIMIT (owner, 2026-11-28): 32 Markdown quotes, list items or links inside each other — deeper ones are read as plain text and the answer says so — why: item 26 rule 5 (classified in item
+// 76), the reader keeps a state per open level — necessary because a damaged file can nest without end; real ones nest a handful deep.
 const MAX_NEST: usize = 32;
+
+/// Past [`MAX_NEST`]: said.
+fn nest_note() {
+    wordcraft_doc::notes::note(format!("the Markdown nests quotes, lists or links more than {MAX_NEST} deep: the deeper ones were read as plain text"));
+}
 
 // ---------------------------------------------------------------------------------------------
 // Import
@@ -366,6 +373,7 @@ fn parse_blocks(lines: &[String], depth: usize, level: u8) -> Vec<FBlock> {
                 i += 1;
             }
             if depth >= MAX_NEST {
+                nest_note();
                 let mut p = Para::new(Kind::Quote);
                 p.push_text(&inner.join(" "), &Fmt::default());
                 out.push(FBlock::Para(p));
@@ -462,6 +470,7 @@ fn parse_list(lines: &[String], mut i: usize, depth: usize, level: u8, out: &mut
         }
         let li = ListInfo { ordered: first.ordered, level: level.min(8) };
         let inner = if depth >= MAX_NEST {
+            nest_note();
             let mut p = Para::default();
             p.push_text(&item.join(" "), &Fmt::default());
             vec![FBlock::Para(p)]
@@ -899,6 +908,9 @@ fn tokenize(s: &str, base: &Fmt, depth: usize) -> Vec<Node> {
 }
 
 /// Longest `<...>` tag or autolink taken as inline HTML.
+// AGREED LIMIT (owner, 2026-11-28): 4,096 characters of a `<...>` tag or autolink — a longer one stays as its own text (nothing is lost) —
+// why: item 26 rule 5 (classified in item 76), the search for its closing `>` is kept short so a line of `<` does not take time
+// quadratic in its length — necessary because a damaged file can repeat `<` without end.
 const MAX_TAG: usize = 4096;
 
 /// The first `n` bytes of `s` (fewer if that would cut a character), so a search for a closing

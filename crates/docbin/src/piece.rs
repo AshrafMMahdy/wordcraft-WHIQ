@@ -5,8 +5,6 @@ use wordcraft_doc::encoding::cp1252;
 
 use crate::DocbinError;
 
-/// Most pieces any real file has; more means a corrupt `PlcPcd`.
-const MAX_PIECES: usize = 1_000_000;
 
 /// One piece: text at FcCompressed `fc` (30-bit offset + compression bit).
 #[derive(Clone, Copy, Debug)]
@@ -51,7 +49,7 @@ impl PieceTable {
                         .ok_or_else(|| DocbinError::Malformed("truncated Prc".into()))?;
                     let stop = i.checked_add(3).and_then(|v| v.checked_add(cb)).ok_or_else(|| DocbinError::Malformed("Prc size overflow".into()))?;
                     if let Some(g) = clx.get(i + 3..stop)
-                        && prc_grpprls.len() < MAX_PIECES
+
                     {
                         prc_grpprls.push(g.to_vec());
                     }
@@ -74,9 +72,7 @@ impl PieceTable {
             return Err(DocbinError::Malformed(format!("PlcPcd is {} bytes", plc.len())));
         }
         let n = (plc.len() - 4) / 12;
-        if n > MAX_PIECES {
-            return Err(DocbinError::Limit(format!("piece table has {n} pieces")));
-        }
+        // (any number: item 76, past 1,000,000 the file was refused; `n` comes from the table's own length)
         let mut cps = Vec::with_capacity(n + 1);
         for j in 0..=n {
             let at = j * 4;

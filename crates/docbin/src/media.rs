@@ -14,10 +14,11 @@ const CB_HEADER: usize = 0x44;
 /// Offsets inside PICF: `PICMID.dxaGoal/dyaGoal/mx/my` start at 28.
 const OFF_PICMID: usize = 28;
 
-/// Most distinct pictures one document materialises from the Data stream.
-const MAX_PICTURES: usize = 5_000;
-/// Most picture bytes one document copies out of the Data stream, all pictures together.
-pub(crate) const MAX_MEDIA_BYTES: usize = 256 << 20;
+/// Picture bytes one document copies out of the Data stream, all pictures together: this process's memory budget (item 76: 256 MiB
+/// and 5,000 pictures, past which pictures were dropped, said only to stderr).
+pub(crate) fn max_media_bytes() -> usize {
+    usize::try_from(wordcraft_doc::memory::budget()).unwrap_or(usize::MAX)
+}
 
 /// The document's pictures, keyed by their location in the Data stream: anchors that share a
 /// `fc_pic` share one media entry (or one failure), and the total bytes copied are capped, so a
@@ -32,7 +33,7 @@ pub(crate) struct Pictures {
     /// The media entries, merged into the document at the end.
     pub(crate) media: BTreeMap<String, Arc<Vec<u8>>>,
     total: usize,
-    /// The byte cap (`MAX_MEDIA_BYTES`; smaller in tests).
+    /// The byte cap ([`max_media_bytes`]; smaller in tests).
     pub(crate) limit: usize,
     /// Anchors whose picture was dropped (only the first few are logged).
     dropped: usize,
@@ -47,7 +48,7 @@ impl Default for Pictures {
             by_bse: HashMap::new(),
             media: BTreeMap::new(),
             total: 0,
-            limit: MAX_MEDIA_BYTES,
+            limit: max_media_bytes(),
             dropped: 0,
             placeholders: 0,
         }
@@ -73,9 +74,6 @@ impl Pictures {
     pub(crate) fn get(&mut self, data: &[u8], fc_pic: u32) -> Option<Inline> {
         if let Some(hit) = self.by_fc.get(&fc_pic) {
             return hit.clone();
-        }
-        if self.by_fc.len().saturating_add(self.by_bse.len()) >= MAX_PICTURES {
-            return None;
         }
         let pic = self.read(data, fc_pic);
         self.by_fc.insert(fc_pic, pic.clone());
@@ -108,9 +106,6 @@ impl Pictures {
         if let Some(hit) = self.by_bse.get(&pib) {
             return hit.clone();
         }
-        if self.by_fc.len().saturating_add(self.by_bse.len()) >= MAX_PICTURES {
-            return None;
-        }
         let fbse = bstore.get((pib as usize).checked_sub(1)?)?;
         let room = self.limit.saturating_sub(self.total);
         let key = officeart::fbse_blip(fbse, delay, room).and_then(|b| self.insert(b.bytes, b.ext, b.placeholder));
@@ -123,6 +118,9 @@ impl Pictures {
         let total = self.total.checked_add(bytes.len()).filter(|&t| t <= self.limit)?;
         let key = format!("image{}.{ext}", self.media.len() + 1);
         if placeholder {
+            wordcraft_doc::notes::note(format!(
+                "a picture of the file ({ext}) is in a format WordCraft can't draw, or past 16,384 px a side: it shows as a placeholder and is kept for saving"
+            ));
             if self.placeholders < 10 {
                 log::warn!("docbin: picture `{key}` is in a format WordCraft can't draw ({ext}); it shows as a placeholder");
             }
@@ -137,6 +135,14 @@ impl Pictures {
     pub(crate) fn dropped(&mut self, cp: u32) {
         if self.dropped < 10 {
             log::warn!("docbin: picture at CP {cp} could not be read (or a picture cap was reached) and was dropped");
+        }
+        if self.total >= self.limit {
+            wordcraft_doc::notes::note(format!(
+                "the file's pictures take more than this process's memory budget of {} MB: the later ones were left out",
+                self.limit >> 20
+            ));
+        } else {
+            wordcraft_doc::notes::note("a picture of the file could not be read: it was left out");
         }
         self.dropped = self.dropped.saturating_add(1);
     }

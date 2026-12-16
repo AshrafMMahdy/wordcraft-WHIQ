@@ -7,8 +7,6 @@ use wordcraft_doc::section::{Columns, SectionProps, SectionStart};
 use crate::fib::{Fib, pair};
 use crate::sprm::{self, Prl};
 
-/// Most sections we read.
-const MAX_SECTIONS: usize = 1024;
 
 // Section sprms ([MS-DOC] §2.6.4).
 const S_BKC: u16 = 0x3009;
@@ -42,8 +40,9 @@ pub(crate) fn parse(word: &[u8], table: &[u8], fib: &Fib) -> Vec<Section> {
     }
     let n = (plc.len() - 4) / 16;
     let cp_at = |i: usize| -> Option<u32> { plc.get(i * 4..i * 4 + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])) };
-    let mut out = Vec::with_capacity(n.min(MAX_SECTIONS));
-    for i in 0..n.min(MAX_SECTIONS) {
+    // (every section: item 76, past 1,024 they were dropped without a word; `n` comes from the table's own length)
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
         let Some(end_cp) = cp_at(i + 1) else { break };
         let sed_at = (n + 1) * 4 + i * 12;
         let fc_sepx = plc.get(sed_at + 2..sed_at + 6).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).unwrap_or(0xFFFF_FFFF);
@@ -182,8 +181,8 @@ fn apply_section(s: &mut SectionProps, prl: &Prl) {
 pub(crate) fn header_stories(table: &[u8], fib: &Fib) -> Vec<(u32, u32)> {
     let Some((fc, lcb)) = fib.pair(pair::PLCF_HDD) else { return Vec::new() };
     let Some(plc) = table.get(fc as usize..(fc as usize).saturating_add(lcb as usize)) else { return Vec::new() };
-    // Only the six separator stories and six per section (at most 1024) are ever used.
-    let n = (lcb as usize / 4).min(6 + 6 * MAX_SECTIONS + 1);
+    // The six separator stories and six per section (every section since item 76).
+    let n = lcb as usize / 4;
     let cp_at = |i: usize| -> Option<u32> { plc.get(i * 4..i * 4 + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])) };
     let mut stories = Vec::with_capacity(n);
     let mut kept_to = 0u32;

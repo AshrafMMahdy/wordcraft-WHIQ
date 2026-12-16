@@ -27,18 +27,20 @@ use wordcraft_doc::{Align, Document, RevisionKind, Rgb, SectionProps};
 
 use crate::model::{self, Cell, FBlock, FTable, Flow, Fmt, Inline, Kind, ListInfo, Meta, Para, RevMark, make_img, mime_of};
 
-/// Largest zip entry we inflate.
-const MAX_ENTRY: u64 = 256 << 20;
+/// Largest zip entry we inflate: this process's memory budget (item 76: 256 MiB, past which the part was dropped without a word).
+fn max_entry() -> u64 {
+    wordcraft_doc::memory::budget()
+}
 /// Deepest element nesting handled in content.xml.
+// AGREED LIMIT (owner, 2026-11-28): 512 elements deep in an ODT's content, and 64 insertions open at once — deeper elements are not read,
+// further insertions are not marked, and the answer says so — why: item 26 rule 5 (classified in item 76), the reader keeps a state per
+// open element and checks every open insertion at each change — necessary because a damaged file can nest or open without end; Writer's
+// own documents nest a few dozen deep and open one or two insertions.
 const MAX_XML_DEPTH: usize = 512;
-/// Most sections an import makes (page-style changes and column sections); later ones are ignored.
-const MAX_SECTIONS: usize = 10_000;
-/// Most `text:changed-region`s read (hostile input).
-const MAX_REGIONS: usize = 10_000;
 /// Most insertions open at once (`text:change-start` without its end yet).
 const MAX_OPEN_INSERTIONS: usize = 64;
-/// Longest change author or date kept, in characters.
-const MAX_INFO_CHARS: usize = 256;
+// (Sections, changed regions, styles, page layouts and master pages: every one; a change's author and date whole; a style's parent
+// chain as long as the styles make it — item 76: past 10,000 / 10,000 / 100,000 / 256 characters / 16 they were dropped without a word.)
 
 // ---------------------------------------------------------------------------------------------
 // Export
@@ -1231,9 +1233,7 @@ impl Styles {
             Ev::End(q) => match local(&q) {
                 "automatic-styles" => in_auto = false,
                 "style" if q.starts_with("style:") => {
-                    if let Some((n, s)) = cur.take()
-                        && self.map.len() < 100_000
-                    {
+                    if let Some((n, s)) = cur.take() {
                         self.map.insert(n, s);
                     }
                 }
@@ -1252,9 +1252,6 @@ impl Styles {
         let mut out = Vec::new();
         let mut cur = Some(name);
         while let Some(n) = cur {
-            if out.len() >= 16 {
-                break;
-            }
             let Some(s) = self.map.get(n) else { break };
             if out.iter().any(|(m, _): &(&str, &StyleInfo)| *m == n) {
                 break;
@@ -1416,7 +1413,7 @@ struct Body<'a> {
     track: Option<bool>,
     /// Changed regions read, by id.
     regions: HashMap<String, Region>,
-    /// Regions seen (capped at [`MAX_REGIONS`]).
+    /// Regions seen (each its id).
     region_count: usize,
     /// The region being read.
     region: Option<(String, Region)>,
@@ -1448,8 +1445,8 @@ impl Body<'_> {
     }
 
     /// End the open section before what comes next, which starts section `next`. An open section
-    /// with nothing in it yet takes `next`'s place instead. Only in the body, and at most
-    /// [`MAX_SECTIONS`]. True when what comes next follows a section break.
+    /// with nothing in it yet takes `next`'s place instead. Only in the body. True when what comes
+    /// next follows a section break.
     fn break_section(&mut self, next: SectionProps) -> bool {
         if !self.in_body() {
             return false;
@@ -1460,9 +1457,6 @@ impl Body<'_> {
             self.sec = next;
             self.sec.page_num_start = self.sec.page_num_start.or(restart);
             return self.sections > 0;
-        }
-        if self.sections + 1 >= MAX_SECTIONS {
-            return false;
         }
         // A section ends on a paragraph: after a table, an empty one (as Word writes it).
         if !matches!(body.last(), Some(FBlock::Para(p)) if p.section.is_none()) {
@@ -1607,8 +1601,7 @@ impl Body<'_> {
         if self.info_at.is_some() {
             if let (Some(field), Some((_, r))) = (self.info_field, &mut self.region) {
                 let s = if field { &mut r.author } else { &mut r.date };
-                let room = MAX_INFO_CHARS.saturating_sub(s.chars().count());
-                s.extend(t.chars().take(room));
+                s.push_str(t);
             }
             return;
         }
@@ -1857,7 +1850,7 @@ impl Body<'_> {
     /// An element inside `text:tracked-changes`, outside deleted content.
     fn tracked_start(&mut self, q: &str, a: &Attrs) {
         match local(q) {
-            "changed-region" if self.region.is_none() && self.region_count < MAX_REGIONS => {
+            "changed-region" if self.region.is_none() => {
                 let id = get(a, "text:id").unwrap_or_default().to_string();
                 let r = Region { id: self.region_count as u32, ..Default::default() };
                 self.region_count += 1;
@@ -2131,20 +2124,31 @@ fn change_mark(regions: &HashMap<String, Region>, open: &mut Vec<(String, RevMar
         return;
     }
     if let Some(r) = regions.get(id).filter(|r| r.kind == Some(RevisionKind::Insert))
-        && open.len() < MAX_OPEN_INSERTIONS
         && !open.iter().any(|(o, _)| o == id)
     {
-        open.push((id.to_string(), r.mark()));
+        if open.len() < MAX_OPEN_INSERTIONS {
+            open.push((id.to_string(), r.mark()));
+        } else {
+            wordcraft_doc::notes::note(format!(
+                "the ODT opens more than {MAX_OPEN_INSERTIONS} tracked insertions at once (a damaged file): the further ones are not marked as insertions"
+            ));
+        }
     }
 }
 
 fn read_entry(z: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<Vec<u8>> {
     let f = z.by_name(name).ok()?;
-    if f.size() > MAX_ENTRY {
+    let most = max_entry();
+    if f.size() > most {
+        wordcraft_doc::notes::note(format!(
+            "the ODT's part {name} unpacks to {} MB, more than this process's memory budget of {} MB: it was not read",
+            f.size().div_ceil(1 << 20),
+            most >> 20
+        ));
         return None;
     }
     let mut out = Vec::new();
-    f.take(MAX_ENTRY).read_to_end(&mut out).ok()?;
+    f.take(most).read_to_end(&mut out).ok()?;
     Some(out)
 }
 
@@ -2248,7 +2252,7 @@ fn parse_tracked(bytes: &[u8]) -> Result<(Flow, SectionProps, Option<bool>), Str
     let page = pages.first.clone().unwrap_or_default();
     styles.read(&content, true);
     let meta = read_entry(&mut z, "meta.xml").map(|m| read_meta(&m)).unwrap_or_default();
-    let mut pictures = Pictures::new(MAX_ENTRY);
+    let mut pictures = Pictures::new(max_entry());
     let mut fetch = |path: &str| -> Option<Vec<u8>> {
         // A frame may point at any entry, as often as it likes: `Pictures` keeps that bounded.
         pictures.get(&mut z, path)
@@ -2292,6 +2296,11 @@ fn parse_tracked(bytes: &[u8]) -> Result<(Flow, SectionProps, Option<bool>), Str
             if body.depth < MAX_XML_DEPTH {
                 body.start(&q, &a);
             } else {
+                if body.depth == MAX_XML_DEPTH {
+                    wordcraft_doc::notes::note(format!(
+                        "the ODT nests its content more than {MAX_XML_DEPTH} elements deep (a damaged file): the deeper content was not read"
+                    ));
+                }
                 body.depth += 1;
             }
         }
@@ -2358,9 +2367,7 @@ fn read_pages(xml: &[u8]) -> Pages {
         Ev::Start(q, a) => match local(&q) {
             "page-layout" if q.starts_with("style:") => cur = get(&a, "style:name").map(String::from),
             "page-layout-properties" => {
-                if let Some(n) = &cur
-                    && layouts.len() < MAX_SECTIONS
-                {
+                if let Some(n) = &cur {
                     layouts.insert(n.clone(), (a, None));
                 }
             }
@@ -2374,7 +2381,7 @@ fn read_pages(xml: &[u8]) -> Pages {
                     c.separator = column_sep(&a);
                 }
             }
-            "master-page" if masters.len() < MAX_SECTIONS => {
+            "master-page" => {
                 if let (Some(n), Some(l)) = (get(&a, "style:name"), get(&a, "style:page-layout-name")) {
                     masters.push((n.to_string(), l.to_string()));
                 }

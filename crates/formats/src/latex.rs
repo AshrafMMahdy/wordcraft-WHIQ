@@ -21,14 +21,16 @@
 use crate::model::{self, Cell, FBlock, FTable, Flow, Fmt, Inline, Kind, ListInfo, Para};
 use wordcraft_doc::{Align, Document, Rgb};
 
-/// Largest `.tex` source imported (bytes); longer input is cut off.
-pub const MAX_SOURCE: usize = 32 << 20;
 /// Nesting limit for groups, environments and arguments (hostile input).
+// AGREED LIMIT (owner, 2026-11-28): 32 LaTeX groups, environments or arguments inside each other (math too) — deeper ones are read as plain text, or left out in math, and the answer says so — why: item 26 rule 5 (classified in item
+// 76), the reader keeps a state per open level — necessary because a damaged file can nest without end; real ones nest a handful deep.
 const MAX_NEST: usize = 32;
-/// Longest `tabular` column spec read (characters); the rest is ignored.
-const MAX_SPEC: usize = 4096;
 /// Most bookmarks kept in a row with no text between them.
+// AGREED LIMIT (owner, 2026-11-28): 64 labels in a row with no text between them — the further ones are left out and the answer says so —
+// why: item 26 rule 5 (classified in item 76), each label looks back over the run before it, so thousands made reading take time quadratic
+// in the file's size — necessary because a real document puts a few labels together.
 const MAX_ANCHOR_RUN: usize = 64;
+// (The whole source is read, and a column spec whole: item 76, past 32 MiB and 4,096 characters they were cut without a word.)
 /// Text width of the exported article in points (`\linewidth` when reading widths).
 const LINE_WIDTH: f32 = 345.0;
 /// LaTeX's `\tabcolsep` (both sides of a cell), points.
@@ -937,6 +939,9 @@ fn math_seq(t: &[MTok], pos: &mut usize, depth: usize, in_opt: bool) -> String {
                 *pos += 1;
                 let name = name.as_str();
                 if depth >= MAX_NEST {
+                    wordcraft_doc::notes::note(format!(
+                        "the LaTeX nests math more than {MAX_NEST} deep: the commands past that depth were left out"
+                    ));
                     continue;
                 }
                 match name {
@@ -1018,7 +1023,7 @@ fn math_seq(t: &[MTok], pos: &mut usize, depth: usize, in_opt: bool) -> String {
 
 /// Import a LaTeX source file.
 pub fn import(bytes: &[u8]) -> Document {
-    let mut d = model::to_doc(&parse(&crate::txt::decode(bytes.get(..MAX_SOURCE).unwrap_or(bytes))));
+    let mut d = model::to_doc(&parse(&crate::txt::decode(bytes)));
     d.ensure_nonempty();
     d
 }
@@ -1830,6 +1835,10 @@ impl<'a> Parser<'a> {
         let run = self.para.inlines.iter().rev().take(MAX_ANCHOR_RUN).take_while(|i| matches!(i, Inline::Anchor(_))).count();
         if run < MAX_ANCHOR_RUN {
             self.para.inlines.push(Inline::Anchor(name));
+        } else {
+            wordcraft_doc::notes::note(format!(
+                "the LaTeX puts more than {MAX_ANCHOR_RUN} labels in a row with no text between them: the further ones were left out"
+            ));
         }
     }
 
@@ -2437,7 +2446,7 @@ impl<'a> Parser<'a> {
                     let _ = self.arg_raw();
                 }
                 // A real column spec is short; capping it bounds the work on hostile input.
-                let spec: String = self.arg_source().chars().take(MAX_SPEC).collect();
+                let spec: String = self.arg_source();
                 let toks = self.until_end(name);
                 self.flush();
                 let t = table(toks, &spec, self.depth);

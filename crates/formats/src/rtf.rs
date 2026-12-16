@@ -21,12 +21,16 @@ use wordcraft_doc::{Align, Document, Rgb};
 
 use crate::model::{self, Cell, FBlock, FTable, Flow, Fmt, Inline, Kind, ListInfo, Meta, Para, make_img};
 
-/// Deepest group nesting we track; deeper groups share the innermost state.
+/// Deepest group nesting we track; deeper groups share the innermost state, and that is said.
+// AGREED LIMIT (owner, 2026-11-28): 512 RTF groups deep — deeper groups take the formatting of the group around them and the answer says
+// so — why: item 26 rule 5 (classified in item 76), each open group holds a copy of the formatting state, so a file of nothing but `{`
+// multiplies its own size hundreds of times in memory — necessary because Word's own RTF nests a few dozen deep.
 const MAX_GROUPS: usize = 512;
-/// Largest picture we decode (bytes).
-const MAX_PICT: usize = 64 << 20;
-/// Most sections we read (`\sect`); later breaks end paragraphs only.
-const MAX_SECTIONS: usize = 10_000;
+/// Largest picture we decode: this process's memory budget (item 76: 64 MiB, past which the picture was dropped without a word).
+fn max_pict() -> usize {
+    usize::try_from(wordcraft_doc::memory::budget()).unwrap_or(usize::MAX)
+}
+// (Sections read, `\sect`: every one — item 76: past 10,000 a break only ended the paragraph, without a word.)
 
 // ---------------------------------------------------------------------------------------------
 // Export
@@ -695,7 +699,7 @@ enum Dest {
 }
 
 /// Most authors read from a `\revtbl` (hostile input).
-const MAX_REV_AUTHORS: usize = 10_000;
+// (every revision author: item 76, past 10,000 they were dropped without a word)
 
 /// Tracked-change character properties: `\revised` / `\deleted`, their authors (`\revtbl`
 /// indices) and dates (DTTM).
@@ -1057,17 +1061,14 @@ impl Reader {
         let part = self.swap_output(*body);
         // A section names each one once; a repeat replaces it.
         self.hf_parts.retain(|(w, _)| *w != which);
-        if self.hf_parts.len() < 16 {
-            self.hf_parts.push((which, part.body));
-        }
+        self.hf_parts.push((which, part.body));
     }
 
     /// `\sect`: end the paragraph, and with it the section, which takes its formatting and the
-    /// headers and footers read since the last break. Inside a header, footer or table, and past
-    /// [`MAX_SECTIONS`], it only ends the paragraph.
+    /// headers and footers read since the last break. Inside a header, footer or table it only ends the paragraph.
     fn end_section(&mut self) {
         self.end_para(false);
-        if self.hf.is_some() || self.st.intbl || self.section_parts.len() + 1 >= MAX_SECTIONS {
+        if self.hf.is_some() || self.st.intbl {
             return;
         }
         let props = self.sec.props(&self.page);
@@ -1127,6 +1128,11 @@ impl Reader {
     fn open(&mut self) {
         self.skip_chars = 0;
         if self.stack.len() >= MAX_GROUPS {
+            if self.overflow == 0 {
+                wordcraft_doc::notes::note(format!(
+                    "the RTF nests groups more than {MAX_GROUPS} deep (a damaged file): the deeper groups took the formatting of the group around them"
+                ));
+            }
             self.overflow += 1;
             return;
         }
@@ -1182,7 +1188,7 @@ impl Reader {
 
     fn commit_author(&mut self) {
         let name = std::mem::take(&mut self.rev_name).trim().to_string();
-        if self.rev_authors.len() < MAX_REV_AUTHORS {
+        {
             self.rev_authors.push(name);
         }
     }
@@ -1196,7 +1202,8 @@ impl Reader {
 
     fn commit_font(&mut self) {
         let name = std::mem::take(&mut self.font_name).trim().trim_end_matches(';').trim().to_string();
-        if !name.is_empty() && self.fonts.len() < 4096 {
+        // (every font, style, colour, list and override of the file's tables: item 76, past 4,096 each was dropped without a word)
+        if !name.is_empty() {
             self.fonts.insert(self.font_cur, name);
             if let Some(cp) = self.font_cp_cur.take() {
                 self.font_cps.insert(self.font_cur, cp);
@@ -1213,9 +1220,7 @@ impl Reader {
 
     fn commit_style(&mut self) {
         let name = std::mem::take(&mut self.style_name).trim().trim_end_matches(';').trim().to_string();
-        if self.styles.len() < 4096 {
-            self.styles.insert(self.style_cur, name);
-        }
+        self.styles.insert(self.style_cur, name);
     }
 
     fn finish_pict(&mut self) {
@@ -1271,9 +1276,7 @@ impl Reader {
                 for c in s.chars() {
                     if c == ';' {
                         let (r, g, b, set) = self.color_cur;
-                        if self.colors.len() < 4096 {
-                            self.colors.push(if set { Some(Rgb(r, g, b)) } else { None });
-                        }
+                        self.colors.push(if set { Some(Rgb(r, g, b)) } else { None });
                         self.color_cur = (0, 0, 0, false);
                     }
                 }
@@ -1289,21 +1292,17 @@ impl Reader {
             }
             Dest::Info(_) => self.info_text.push_str(s),
             Dest::FldInst => {
-                if let Some(f) = self.st.field.and_then(|i| self.fields.get_mut(i))
-                    && f.len() < 4096
-                {
+                // (a field code whole: item 76, past 4,096 bytes it was cut without a word)
+                if let Some(f) = self.st.field.and_then(|i| self.fields.get_mut(i)) {
                     f.push_str(s);
                 }
             }
             Dest::PicSn => {
-                if self.pict_sn.len() < 64 {
-                    self.pict_sn.push_str(s);
-                }
+                // (a shape property's name and value whole: item 76, past 64 bytes they were cut without a word — a path's points)
+                self.pict_sn.push_str(s);
             }
             Dest::PicSv => {
-                if self.pict_sv.len() < 64 {
-                    self.pict_sv.push_str(s);
-                }
+                self.pict_sv.push_str(s);
                 let v = self.pict_sv.trim().parse::<i64>().ok();
                 match self.pict_sn.trim() {
                     "fLine" => self.pict_line.0 = v.map(|v| v != 0),
@@ -1323,7 +1322,7 @@ impl Reader {
                     };
                     match self.pict_half.take() {
                         Some(h) => {
-                            if self.pict_hex.len() < MAX_PICT {
+                            if self.pict_hex.len() < max_pict() {
                                 self.pict_hex.push((h << 4) | v);
                             }
                         }
@@ -1332,9 +1331,7 @@ impl Reader {
                 }
             }
             Dest::Bookmark => {
-                if let Some((_, n)) = &mut self.bkmk
-                    && n.len() < 256
-                {
+                if let Some((_, n)) = &mut self.bkmk {
                     n.push_str(s);
                 }
             }
@@ -1342,7 +1339,7 @@ impl Reader {
                 for c in s.chars() {
                     if c == ';' {
                         self.commit_author();
-                    } else if self.rev_name.len() < 256 {
+                    } else {
                         self.rev_name.push(c);
                     }
                 }
@@ -1697,9 +1694,7 @@ impl Reader {
                     }
                     "listid" => {
                         self.list_cur_id = pv;
-                        if self.lists.len() < 4096 {
-                            self.lists.insert(pv, self.list_cur.clone());
-                        }
+                        self.lists.insert(pv, self.list_cur.clone());
                     }
                     _ => {}
                 }
@@ -1710,9 +1705,7 @@ impl Reader {
                     "listid" => self.ov_list = pv,
                     "ls" => {
                         self.ov_ls = pv;
-                        if self.overrides.len() < 4096 {
-                            self.overrides.insert(pv, self.ov_list);
-                        }
+                        self.overrides.insert(pv, self.ov_list);
                     }
                     _ => {}
                 }
@@ -1941,10 +1934,9 @@ impl Reader {
     }
 
     fn start_field(&mut self) {
-        if self.fields.len() < 100_000 {
-            self.fields.push(String::new());
-            self.st.field = Some(self.fields.len() - 1);
-        }
+        // (every field: item 76, past 100,000 they were dropped without a word)
+        self.fields.push(String::new());
+        self.st.field = Some(self.fields.len() - 1);
     }
 
     fn in_info(&self) -> bool {
@@ -2064,7 +2056,7 @@ fn parse_full(bytes: &[u8]) -> Result<Parsed, String> {
                         let end = i.saturating_add(n).min(bytes.len());
                         if r.st.dest == Dest::Pict
                             && let Some(data) = bytes.get(i..end)
-                            && r.pict_hex.len() + data.len() <= MAX_PICT
+                            && r.pict_hex.len() + data.len() <= max_pict()
                         {
                             r.pict_hex.extend_from_slice(data);
                         }
@@ -2812,17 +2804,16 @@ mod tests {
         let secs = d.sections();
         assert_eq!(secs.len(), 2, "{secs:?}");
         assert!(secs[1].1.landscape && !secs[0].1.landscape);
-        // Hostile: a flood of section breaks with headers is capped and never panics.
+        // Every section of a long file (past the old 10,000), each with its own header and footer; hostile values never panic.
         let mut rtf = b"{\\rtf1\\ansi".to_vec();
-        for _ in 0..(MAX_SECTIONS + 50) {
+        for _ in 0..10_050 {
             rtf.extend_from_slice(b"\\sectd\\cols99999\\colsx-5\\pgnrestart\\pgnstarts-7{\\header h\\par}{\\footerl f\\par}x\\sect");
         }
         rtf.push(b'}');
         let d = import(&rtf).unwrap();
         let secs = d.sections();
-        assert_eq!(secs.len(), MAX_SECTIONS);
-        // Each section keeps its own header and footer; the ones past the cap replace the last's.
-        assert!(d.parts.len() <= 2 * MAX_SECTIONS, "{}", d.parts.len());
+        assert_eq!(secs.len(), 10_050);
+        assert_eq!(d.parts.len(), 2 * 10_050, "each section keeps its own header and footer");
         assert!(secs.iter().all(|(_, s)| s.columns.count <= 45 && s.columns.space >= 0.0 && s.page_num_start == Some(0)));
     }
 

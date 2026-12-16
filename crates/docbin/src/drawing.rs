@@ -10,8 +10,6 @@ use wordcraft_doc::props::Rgb;
 use crate::media::Pictures;
 use crate::officeart::{Node, Sp};
 
-/// Most anchors (and text box stories) read per PLC.
-const MAX_ANCHORS: usize = 10_000;
 /// `Spa` and `FTXBXS` record sizes.
 const CB_SPA: usize = 26;
 const CB_FTXBXS: usize = 22;
@@ -22,7 +20,7 @@ const MAX_PT: f32 = 1584.0;
 fn plc(table: &[u8], (fc, lcb): (u32, u32), cb: usize) -> Vec<(u32, &[u8])> {
     let Some(blob) = table.get(fc as usize..(fc as usize).saturating_add(lcb as usize)) else { return Vec::new() };
     let n = blob.len().saturating_sub(4) / (4 + cb);
-    let n = n.min(MAX_ANCHORS);
+    // (every anchor: item 76, past 10,000 they were dropped without a word; `n` comes from the table's own length)
     let data_at = (n + 1) * 4;
     (0..n)
         .filter_map(|i| {

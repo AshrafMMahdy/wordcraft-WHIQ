@@ -14,9 +14,10 @@
 //! forms), booleans as `TRUE`/`FALSE`, everything else (strings, percentages, currencies) as the
 //! cell's text. Merged and covered cells keep only the top-left value; blank rows are dropped.
 //!
-//! Every file is hostile: zip entries are inflated up to [`MAX_ENTRY`] (and [`MAX_TOTAL`] in
-//! all), sheets, rows, columns, cells and string lengths are capped, repeat counts are clamped to
-//! what is left, and nothing recurses, so XML depth costs nothing.
+//! Every file is hostile: zip entries are inflated up to [`max_entry`] (for all of them too), rows,
+//! columns and string lengths are the formats' own, the cells kept are bounded by the memory budget
+//! (a read past it is refused in words), repeat counts are clamped to what is left, and nothing
+//! recurses, so XML depth costs nothing.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Cursor, Read};
@@ -32,24 +33,39 @@ pub use xls::build as xls_fixture;
 /// File extensions read as spreadsheets.
 pub const EXTENSIONS: &[&str] = &["xlsx", "xlsm", "xls", "ods"];
 
-/// Largest zip entry inflated.
-pub const MAX_ENTRY: u64 = 64 << 20;
-/// Most bytes inflated from one workbook.
-pub const MAX_TOTAL: u64 = 160 << 20;
-/// Most sheets listed.
-pub const MAX_SHEETS: usize = 4_096;
-/// Most non-blank rows kept (as many as a recipient list holds).
-pub const MAX_ROWS: usize = 100_000;
-/// Most columns kept; cells further right are ignored.
-pub const MAX_COLS: usize = 1_000;
-/// Most cells kept in all (blank cells between values count).
-pub const MAX_CELLS: usize = 2_000_000;
+/// What one workbook may inflate, an entry or all of them: this process's memory budget (item 76: 64 MiB an entry and 160 MiB a
+/// workbook, refused as "too large" without the number).
+pub fn max_entry() -> u64 {
+    wordcraft_doc::memory::budget()
+}
+// AGREED LIMIT (owner, 2026-11-28): 1,048,576 rows and 16,384 columns of a sheet, 32,767 characters a cell, 65,536 cell formats — the
+// spreadsheet formats' own (Excel's grid, its cell text, its cell format index) — why: item 26 rule 6 (classified in item 76; they were
+// 100,000 rows and 1,000 columns, cut without a word) — necessary (the formats' own; a file past them is damaged).
+/// Most non-blank rows kept: Excel's.
+pub const MAX_ROWS: usize = 1_048_576;
+/// Most columns kept: Excel's.
+pub const MAX_COLS: usize = 16_384;
 /// Longest cell text in characters (a spreadsheet cell's own limit).
 pub const MAX_CELL_CHARS: usize = 32_767;
-/// Most shared strings kept.
-const MAX_SHARED: usize = 2_000_000;
 /// Most cell formats kept.
 const MAX_XFS: usize = 65_536;
+/// About what one cell kept takes in memory (its text and the row's slot), for [`max_cells`].
+const CELL_BYTES: u64 = 64;
+/// Most cells (and shared strings) kept: what fits in half of this process's memory budget, refused in words past it (item 76: a
+/// fixed 2,000,000, past which the recipients were cut without a word).
+pub fn max_cells() -> usize {
+    usize::try_from(wordcraft_doc::memory::budget() / 2 / CELL_BYTES).unwrap_or(usize::MAX)
+}
+
+thread_local! {
+    /// Set when a read reached [`max_cells`]: the read is refused in words, never cut.
+    static FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A read reached [`max_cells`].
+pub(crate) fn cells_full() {
+    FULL.with(|f| f.set(true));
+}
 /// Elements nested deeper than this are skipped.
 const MAX_XML_DEPTH: usize = 256;
 
@@ -105,6 +121,19 @@ pub fn sheet_names(bytes: &[u8]) -> Result<Vec<String>, String> {
 /// One sheet's non-blank rows of display strings (trailing blank cells trimmed), with the
 /// workbook's sheet names.
 pub fn read_rows(bytes: &[u8], pick: Pick<'_>) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
+    FULL.with(|f| f.set(false));
+    let read = read_rows_whole(bytes, pick)?;
+    if FULL.with(std::cell::Cell::get) {
+        return Err(format!(
+            "the sheet holds more cells than fit in half of this process's memory budget of {} MB ({} cells): split the data source into several sheets or files",
+            wordcraft_doc::memory::budget() >> 20,
+            max_cells()
+        ));
+    }
+    Ok(read)
+}
+
+fn read_rows_whole(bytes: &[u8], pick: Pick<'_>) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
     if bytes.starts_with(&xls::MAGIC) {
         return xls::read_rows(bytes, pick);
     }
@@ -187,15 +216,17 @@ impl<'a> Package<'a> {
     /// Inflate an entry, refusing ones (or a workbook) larger than the caps.
     fn read(&mut self, name: &str) -> Result<Vec<u8>, String> {
         let f = self.zip.by_name(name).map_err(|_| format!("{name} is missing"))?;
-        if f.size() > MAX_ENTRY {
-            return Err(format!("{name} is too large"));
+        let most = max_entry();
+        let too_large = || format!("{name} unpacks to more than this process's memory budget of {} MB: split the workbook", most >> 20);
+        if f.size() > most {
+            return Err(too_large());
         }
         let mut out = Vec::new();
-        f.take(MAX_ENTRY + 1).read_to_end(&mut out).map_err(|e| format!("{name}: {e}"))?;
+        f.take(most + 1).read_to_end(&mut out).map_err(|e| format!("{name}: {e}"))?;
         let len = out.len() as u64;
         self.total = self.total.saturating_add(len);
-        if len > MAX_ENTRY || self.total > MAX_TOTAL {
-            return Err(format!("{name} is too large"));
+        if len > most || self.total > most {
+            return Err(too_large());
         }
         Ok(out)
     }
@@ -305,8 +336,8 @@ fn push_capped(s: &mut String, t: &str) {
     }
 }
 
-/// Rows collected under the caps: blank rows are dropped, rows past [`MAX_ROWS`] and cells past
-/// [`MAX_CELLS`] are ignored.
+/// Rows collected under the caps: blank rows are dropped, rows past [`MAX_ROWS`] are the format's own,
+/// and cells past [`max_cells`] make the read refused in words.
 #[derive(Default)]
 struct Grid {
     rows: Vec<Vec<String>>,
@@ -315,7 +346,11 @@ struct Grid {
 
 impl Grid {
     fn full(&self) -> bool {
-        self.rows.len() >= MAX_ROWS || self.cells >= MAX_CELLS
+        if self.cells >= max_cells() {
+            cells_full();
+            return true;
+        }
+        self.rows.len() >= MAX_ROWS
     }
 
     /// Keep `row` (trailing blanks trimmed) `times` times, as far as the caps allow.
@@ -328,7 +363,7 @@ impl Grid {
         }
         let mut left = times;
         while left > 0 && !self.full() {
-            let room = MAX_CELLS.saturating_sub(self.cells);
+            let room = max_cells().saturating_sub(self.cells);
             let mut r = row.clone();
             r.truncate(room);
             self.cells = self.cells.saturating_add(r.len());
@@ -353,7 +388,6 @@ fn relationships(xml: &[u8], dir: &str) -> Vec<Rel> {
     walk(xml, |ev| {
         if let Ev::Start(e) = ev
             && e.local_name().as_ref() == b"Relationship"
-            && v.len() < MAX_SHEETS * 2
         {
             if attr(e, b"TargetMode").is_some_and(|m| m.eq_ignore_ascii_case("External")) {
                 return;
@@ -412,7 +446,7 @@ fn workbook(pkg: &mut Package<'_>) -> Result<Workbook, String> {
     walk(&xml, |ev| {
         if let Ev::Start(e) = ev {
             match e.local_name().as_ref() {
-                b"sheet" if listed.len() < MAX_SHEETS => listed.push((attr(e, b"name").unwrap_or_default(), attr(e, b"id").unwrap_or_default())),
+                b"sheet" => listed.push((attr(e, b"name").unwrap_or_default(), attr(e, b"id").unwrap_or_default())),
                 b"workbookPr" => date1904 = attr(e, b"date1904").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")),
                 _ => {}
             }
@@ -450,7 +484,6 @@ fn shared_strings(xml: &[u8]) -> Vec<String> {
         Ev::End(n) => match n.as_slice() {
             b"si" => {
                 if let Some(s) = cur.take()
-                    && out.len() < MAX_SHARED
                 {
                     out.push(s);
                 }
@@ -644,7 +677,8 @@ fn xlsx_rows(pkg: &mut Package<'_>, path: &str) -> Result<Vec<Vec<String>>, Stri
                 let row = rows.entry(row_no).or_default();
                 if row.len() <= c.col {
                     let grow = c.col + 1 - row.len();
-                    if cells.saturating_add(grow) > MAX_CELLS {
+                    if cells.saturating_add(grow) > max_cells() {
+                        cells_full();
                         return;
                     }
                     cells += grow;
@@ -809,7 +843,7 @@ fn ods_read(xml: &[u8], want: Option<usize>) -> Result<(Vec<String>, Vec<Vec<Str
             let n = e.local_name();
             let n = n.as_ref();
             if n == b"table" {
-                if tables == 0 && names.len() < MAX_SHEETS {
+                if tables == 0 {
                     collecting = want == Some(names.len());
                     names.push(attr(e, b"name").unwrap_or_else(|| format!("Sheet{}", names.len() + 1)));
                 }
@@ -1024,20 +1058,16 @@ mod tests {
 
     #[test]
     fn hostile_workbooks_are_refused_or_capped_without_panicking() {
-        // Huge repeat counts: rows and cells stay within the caps.
-        let row = r#"<table:table-row table:number-rows-repeated="4000000000"><table:table-cell office:value-type="string" table:number-columns-repeated="4000000000"><text:p>x</text:p></table:table-cell></table:table-row>"#;
+        // (huge repeat counts and a zip bomb, refused in words past the memory budget: tests/sheet_budget.rs, a process of its own)
+        // Repeats past the old 100,000 rows and 1,000 columns are kept.
+        let row = r#"<table:table-row table:number-rows-repeated="120000"><table:table-cell office:value-type="string" table:number-columns-repeated="2"><text:p>x</text:p></table:table-cell></table:table-row>"#;
         let content = format!(
             r#"<office:document-content xmlns:office="o" xmlns:table="t" xmlns:text="x"><office:body><office:spreadsheet><table:table table:name="S">{row}</table:table></office:spreadsheet></office:body></office:document-content>"#
         );
         let book = zip(&[("mimetype", "application/vnd.oasis.opendocument.spreadsheet"), ("content.xml", &content)]);
         let (_, rows) = read_rows(&book, Pick::Index(0)).unwrap();
-        assert!(rows.len() <= MAX_ROWS && rows.iter().all(|r| r.len() <= MAX_COLS));
-        assert!(rows.iter().map(Vec::len).sum::<usize>() <= MAX_CELLS);
-        // A zip bomb: a tiny entry that inflates past the entry cap is refused.
-        let big = "<a>".to_string() + &"x".repeat((MAX_ENTRY + 10) as usize) + "</a>";
-        let bomb = zip(&[("mimetype", "application/vnd.oasis.opendocument.spreadsheet"), ("content.xml", &big)]);
-        assert!(bomb.len() < 1 << 20, "the bomb is small: {}", bomb.len());
-        assert!(read_rows(&bomb, Pick::Index(0)).unwrap_err().contains("too large"));
+        assert_eq!(rows.len(), 120_000);
+        assert!(rows.iter().all(|r| r.len() == 2));
         // Huge cell references, long strings and junk.
         let long = "y".repeat(MAX_CELL_CHARS + 50);
         let sheet = format!(

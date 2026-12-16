@@ -6,14 +6,14 @@
 //! as `.xlsx` cells (see the parent module). Excel 5.0/95 (BIFF5, a `Book` stream) and
 //! password-protected workbooks are refused with a message suggesting `.xlsx`.
 //!
-//! Every file is hostile: the stream is read up to [`super::MAX_ENTRY`], every record is bounds
+//! Every file is hostile: the stream is read up to [`super::max_entry`], every record is bounds
 //! checked, and rows, columns, cells, strings and sheets are capped as for `.xlsx`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Cursor, Read};
 
 use super::{
-    DateKind, Grid, MAX_CELL_CHARS, MAX_CELLS, MAX_COLS, MAX_ENTRY, MAX_SHARED, MAX_SHEETS, MAX_XFS, builtin_date, custom_date, number, serial_date,
+    DateKind, Grid, MAX_CELL_CHARS, MAX_COLS, MAX_XFS, cells_full, max_cells, max_entry, builtin_date, custom_date, number, serial_date,
 };
 
 /// The compound-file signature every `.xls` (and `.doc`) starts with.
@@ -73,9 +73,10 @@ fn workbook_stream(bytes: &[u8]) -> Result<Vec<u8>, String> {
     }
     let mut s = comp.open_stream("/Workbook").map_err(|e| format!("the Workbook stream can't be read ({e})"))?;
     let mut v = Vec::new();
-    s.by_ref().take(MAX_ENTRY + 1).read_to_end(&mut v).map_err(|e| format!("the Workbook stream can't be read ({e})"))?;
-    if v.len() as u64 > MAX_ENTRY {
-        return Err("the workbook is too large".into());
+    let most = max_entry();
+    s.by_ref().take(most + 1).read_to_end(&mut v).map_err(|e| format!("the Workbook stream can't be read ({e})"))?;
+    if v.len() as u64 > most {
+        return Err(format!("the workbook is larger than this process's memory budget of {} MB: split it", most >> 20));
     }
     Ok(v)
 }
@@ -239,7 +240,7 @@ fn globals(stream: &[u8]) -> Result<Globals, String> {
                 }
             }
             XF if xf_formats.len() < MAX_XFS => xf_formats.push(u16_at(data, 2).unwrap_or(0)),
-            BOUNDSHEET if g.sheets.len() < MAX_SHEETS => {
+            BOUNDSHEET => {
                 // Worksheets only (dt 0); charts, macro and VB module sheets have no cells.
                 if let (Some(off), Some(0)) = (u32_at(data, 0), data.get(5).copied()) {
                     let cch = usize::from(data.get(6).copied().unwrap_or(0));
@@ -257,7 +258,7 @@ fn globals(stream: &[u8]) -> Result<Globals, String> {
                 }
                 let unique = u32_at(data, 4).unwrap_or(0) as usize;
                 let mut r = Pieces::new(parts);
-                while g.sst.len() < unique.min(MAX_SHARED) {
+                while g.sst.len() < unique.min(max_cells()) {
                     match r.rich_string() {
                         Some(s) => g.sst.push(s),
                         None => break,
@@ -301,7 +302,10 @@ fn sheet_rows(stream: &[u8], offset: usize, g: &Globals) -> Result<Vec<Vec<Strin
         None => number(x),
     };
     let mut put = |row: u16, col: u16, v: String, count: &mut usize| {
-        if usize::from(col) >= MAX_COLS || *count >= MAX_CELLS || v.is_empty() {
+        if *count >= max_cells() {
+            cells_full();
+        }
+        if usize::from(col) >= MAX_COLS || *count >= max_cells() || v.is_empty() {
             return;
         }
         if cells.entry(row).or_default().insert(col, v).is_none() {

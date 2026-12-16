@@ -8,10 +8,11 @@ use wordcraft_doc::para::{InlineObject, OBJ};
 use wordcraft_doc::{Document, StoryRef};
 
 /// Longest quoted anchor text (characters).
+// AGREED LIMIT (owner, 2026-11-28): 200 characters of the commented text quoted beside a comment in a text, Markdown or HTML copy —
+// a longer one ends with "…" — why: item 26 rule 4 (classified in item 76), a quote to find the place, said by its ellipsis — arbitrary
+// by agreement. (Every comment, every reply and every open range is written: item 76, past 5,000 / 200 / 64 they were left out without a
+// word.)
 const MAX_QUOTE: usize = 200;
-const MAX_COMMENTS: usize = 5_000;
-const MAX_REPLIES: usize = 200;
-const MAX_PARENT_CHAIN: usize = 64;
 
 /// One comment as written out.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,7 +27,8 @@ pub struct Note {
 
 fn root(doc: &Document, id: u32) -> u32 {
     let mut cur = id;
-    for _ in 0..MAX_PARENT_CHAIN {
+    // (as far as the comments go; a loop stops at their number — item 76: it stopped at 64)
+    for _ in 0..doc.comments.len() {
         match doc.comments.get(&cur).and_then(|c| c.parent) {
             Some(p) if p != cur && doc.comments.contains_key(&p) => cur = p,
             _ => break,
@@ -63,7 +65,7 @@ pub fn notes(doc: &Document) -> Vec<Note> {
                         if seen.insert(*id) {
                             order.push(*id);
                         }
-                        if !open.contains(id) && open.len() < 64 {
+                        if !open.contains(id) {
                             open.push(*id);
                         }
                     }
@@ -93,9 +95,7 @@ pub fn notes(doc: &Document) -> Vec<Note> {
         let r = root(doc, *id);
         if r != *id {
             let v = replies.entry(r).or_default();
-            if v.len() < MAX_REPLIES {
-                v.push(*id);
-            }
+            v.push(*id);
         }
     }
     let mut out = Vec::new();
@@ -109,9 +109,6 @@ pub fn notes(doc: &Document) -> Vec<Note> {
         let replies =
             replies.get(&id).into_iter().flatten().filter_map(|r| doc.comments.get(r)).map(|r| (author(&r.author), text_of(doc, r.part))).collect();
         out.push(Note { author: author(&c.author), quote, text: text_of(doc, c.part), replies });
-        if out.len() >= MAX_COMMENTS {
-            break;
-        }
     }
     out
 }

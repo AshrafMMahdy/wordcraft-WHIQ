@@ -13,15 +13,20 @@ use image::ImageEncoder;
 use wordcraft_doc::props::Rgb;
 
 /// Deepest container nesting walked (groups inside groups…).
+// AGREED LIMIT (owner, 2026-11-28): 12 groups deep in a .doc drawing, and 16,384 px a side of a bitmap decoded — a deeper group, or a
+// larger bitmap, is not drawn and the answer says so — why: item 26 rule 5 (classified in item 76), the walk recurses once a level and
+// a bitmap is decoded whole — necessary because a damaged file can nest without end or claim any size; Word's own drawings nest a few
+// deep and its pictures stay far below 16,384 px.
 const MAX_DEPTH: usize = 12;
-/// Most records walked in one drawing tree or BLIP store.
-const MAX_RECORDS: usize = 200_000;
-/// Most BLIP store entries kept.
-const MAX_BSE: usize = 10_000;
+/// Records walked in one drawing tree or BLIP store: all of them (item 76: past 200,000, and BLIP entries past 10,000, they were
+/// dropped without a word; each record is at least its 8-byte header, so the walk is bounded by the file).
+const MAX_RECORDS: usize = usize::MAX;
 /// Most drawings (main document, headers) read from `OfficeArtContent`.
 const MAX_DRAWINGS: usize = 8;
-/// Largest decompressed metafile (bytes).
-const MAX_METAFILE: usize = 64 << 20;
+/// Largest decompressed metafile: this process's memory budget (item 76: 64 MiB, past which the picture was dropped without a word).
+fn max_metafile() -> usize {
+    usize::try_from(wordcraft_doc::memory::budget()).unwrap_or(usize::MAX)
+}
 /// Largest DIB converted to PNG, per side (pixels).
 const MAX_DIB_SIDE: u32 = 16_384;
 
@@ -152,7 +157,7 @@ pub(crate) fn blip(rec: &Rec, limit: usize) -> Option<Blip> {
             let compression = *hdr.get(32)?;
             let raw = rec.body.get(uids + 34..)?;
             let raw = raw.get(..cb_save.min(raw.len()))?;
-            let cap = limit.min(MAX_METAFILE);
+            let cap = limit.min(max_metafile());
             let bytes = if compression == 0 {
                 let want = if cb_size > 0 { cb_size.min(cap) } else { cap };
                 miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(raw, want).ok()?
@@ -208,7 +213,7 @@ fn dib_to_png(dib: &[u8], limit: usize) -> Option<Blip> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_DIB_SIDE);
     limits.max_image_height = Some(MAX_DIB_SIDE);
-    limits.max_alloc = Some((256 << 20).min(limit as u64));
+    limits.max_alloc = Some(wordcraft_doc::memory::budget().min(limit as u64));
     reader.limits(limits);
     let mut png = PictureWriter { bytes: Vec::new(), limit };
     match reader.decode() {
@@ -294,7 +299,7 @@ impl Props {
                     let end = complex_at.min(body.len());
                     if let Some(data) = body.get(start..end) {
                         let units: Vec<u16> =
-                            data.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|u| *u != 0).take(4096).collect();
+                            data.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|u| *u != 0).collect();
                         self.alt = String::from_utf16_lossy(&units);
                     }
                 }
@@ -441,6 +446,10 @@ fn node(rec: &Rec, depth: usize, budget: &mut usize) -> Option<Node> {
     match rec.typ {
         rt::SP_CONTAINER => Some(shape(rec.body, budget)).filter(|s| !s.deleted()).map(Node::Shape),
         rt::SPGR_CONTAINER if depth < MAX_DEPTH => group(rec.body, depth, budget),
+        rt::SPGR_CONTAINER => {
+            wordcraft_doc::notes::note(format!("a drawing of the file nests groups more than {MAX_DEPTH} deep: the deeper ones are not drawn"));
+            None
+        }
         _ => None,
     }
 }
@@ -464,7 +473,7 @@ pub(crate) fn content(blob: &[u8]) -> Content<'_> {
     if dgg.typ == rt::DGG_CONTAINER {
         for rec in children(dgg.body, &mut budget) {
             if rec.typ == rt::BSTORE_CONTAINER {
-                out.bstore = children(rec.body, &mut budget).into_iter().filter(|r| r.typ == rt::FBSE).map(|r| r.body).take(MAX_BSE).collect();
+                out.bstore = children(rec.body, &mut budget).into_iter().filter(|r| r.typ == rt::FBSE).map(|r| r.body).collect();
             }
         }
     }

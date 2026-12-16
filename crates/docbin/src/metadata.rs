@@ -5,20 +5,13 @@ use std::io::{Read, Seek};
 
 use wordcraft_doc::CoreProps;
 
-const MAX_STREAM: u64 = 2 << 20;
-const MAX_STRING: usize = 64 << 10;
 const SUMMARY_FMTID: &[u8] = &[0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0x00, 0x2b, 0x27, 0xb3, 0xd9];
 
 pub(crate) fn read<F: Read + Seek>(comp: &mut cfb::CompoundFile<F>) -> Option<CoreProps> {
-    let stream = comp.open_stream("/\u{5}SummaryInformation").ok()?;
-    if stream.len() > MAX_STREAM {
-        return None;
-    }
+    let mut stream = comp.open_stream("/\u{5}SummaryInformation").ok()?;
+    // (whole, as the file holds it: item 76, past 2 MiB the properties were dropped without a word, and a property past 64 KiB)
     let mut bytes = Vec::new();
-    stream.take(MAX_STREAM + 1).read_to_end(&mut bytes).ok()?;
-    if bytes.len() as u64 > MAX_STREAM {
-        return None;
-    }
+    stream.read_to_end(&mut bytes).ok()?;
     parse(&bytes)
 }
 
@@ -91,9 +84,6 @@ fn text(value: &[u8], codepage: u16) -> Option<String> {
         31 => count.checked_mul(2)?, // UnicodeString length is in UTF-16 units.
         _ => return None,
     };
-    if size > MAX_STRING {
-        return None;
-    }
     let bytes = value.get(8..8usize.checked_add(size)?)?;
     if kind == 31 || codepage == 1200 {
         if !bytes.len().is_multiple_of(2) {

@@ -19,7 +19,9 @@ use crate::model::{
     self, Cell, FBlock, FTable, Flow, Fmt, Inline, Kind, ListInfo, Meta, Para, base64_encode, data_uri, make_img, mime_of, parse_color,
 };
 
-/// Open elements kept at most (deeper start tags are ignored).
+/// Open elements kept at most (deeper start tags are ignored, and that is said).
+// AGREED LIMIT (owner, 2026-11-28): 256 HTML elements open at once — deeper ones are read as the text of the element around them and the answer says so — why: item 26 rule 5 (classified in item
+// 76), the reader keeps a state per open level — necessary because a damaged file can nest without end; real ones nest a handful deep.
 const MAX_STACK: usize = 256;
 
 // ---------------------------------------------------------------------------------------------
@@ -1495,6 +1497,9 @@ impl<'r> Builder<'r> {
             return;
         }
         if self.stack.len() >= MAX_STACK {
+            wordcraft_doc::notes::note(format!(
+                "the HTML nests elements more than {MAX_STACK} deep: the deeper elements were read as the text of the element around them"
+            ));
             return;
         }
         let mut kind = block_kind(name).unwrap_or(ElKind::Inline);

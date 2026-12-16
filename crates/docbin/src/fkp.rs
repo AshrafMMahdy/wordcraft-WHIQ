@@ -4,8 +4,6 @@
 
 use crate::DocbinError;
 
-/// Largest bin table (entries) we accept.
-const MAX_BINS: usize = 100_000;
 
 /// A parsed `PlcBte*`: FC breakpoints and the FKP page each range lives in.
 pub(crate) struct Bins {
@@ -25,9 +23,7 @@ impl Bins {
         let end = fc.checked_add(lcb).ok_or_else(|| DocbinError::Malformed("bin table overflow".into()))?;
         let plc = table.get(fc..end).ok_or_else(|| DocbinError::Malformed("bin table outside the Table stream".into()))?;
         let n = (lcb - 4) / 8;
-        if n > MAX_BINS {
-            return Err(DocbinError::Limit(format!("bin table has {n} entries")));
-        }
+        // (any number: item 76, past 100,000 the file was refused; `n` comes from the table's own length)
         let at = |i: usize| -> Option<u32> { plc.get(i * 4..i * 4 + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])) };
         let mut fcs = Vec::with_capacity(n + 1);
         for i in 0..=n {

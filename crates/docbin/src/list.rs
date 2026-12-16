@@ -10,8 +10,6 @@ use crate::fib::{Fib, pair};
 use crate::fmt;
 use crate::sprm;
 
-/// Lists (and therefore LFOs) we are willing to read.
-const MAX_LISTS: usize = 2_000;
 /// Override levels per LFO ([MS-DOC] LFOLVL count is at most 9 by construction).
 const MAX_LFO_LVL: usize = 9;
 
@@ -103,7 +101,8 @@ fn parse_plf_lst(table: &[u8], fc: u32) -> Vec<ListDef> {
     let at = fc as usize;
     let Some(c_lst) = table.get(at..at.saturating_add(2)).map(|b| u16::from_le_bytes([b[0], b[1]])) else { return Vec::new() };
     let c_lst = c_lst as usize;
-    if c_lst == 0 || c_lst > MAX_LISTS {
+    // (any number: item 76, past 2,000 lists none were read, without a word)
+    if c_lst == 0 {
         return Vec::new();
     }
     let mut defs = Vec::with_capacity(c_lst);
@@ -163,7 +162,7 @@ fn parse_lvl(table: &[u8], at: usize) -> Option<(RawLvl, usize)> {
 fn parse_plf_lfo(table: &[u8], fc: u32, defs: &[ListDef], numbering: &mut Numbering, fonts: &[String]) {
     let at = fc as usize;
     let Some(lfo_mac) = table.get(at..at.saturating_add(4)).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])) else { return };
-    let lfo_mac = lfo_mac.min(MAX_LISTS as u32) as usize;
+    let lfo_mac = lfo_mac as usize;
     let mut lsids = Vec::with_capacity(lfo_mac);
     let mut clfolvls = Vec::with_capacity(lfo_mac);
     for i in 0..lfo_mac {

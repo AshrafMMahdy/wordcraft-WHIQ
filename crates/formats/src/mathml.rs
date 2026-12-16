@@ -388,6 +388,9 @@ fn combining_accent(c: char) -> Option<char> {
 // Reader
 
 /// Most elements read from one `<math>` element.
+// AGREED LIMIT (owner, 2026-11-28): 20,000 elements of one MathML equation — the rest is not read and the answer says so — why: item 26
+// rule 5 (classified in item 76), as the linear-format reader's steps — necessary because a damaged equation can repeat without end;
+// real ones take hundreds.
 pub const MAX_NODES: usize = 20_000;
 
 /// A parsed MathML element (namespace prefixes dropped, names lowercase).
@@ -542,6 +545,9 @@ fn word(a: &[MNode]) -> bool {
 }
 
 fn elem(e: &El, depth: usize, budget: &mut usize) -> Arg {
+    if *budget == 0 {
+        wordcraft_doc::notes::note(format!("a MathML equation holds more than {MAX_NODES} elements: the rest was not read"));
+    }
     if depth > MAX_DEPTH || *budget == 0 {
         return Vec::new();
     }
@@ -662,8 +668,8 @@ fn elem(e: &El, depth: usize, budget: &mut usize) -> Arg {
             let rows: Vec<Vec<Arg>> = e
                 .els()
                 .filter(|r| matches!(local(&r.name), "mtr" | "mlabeledtr"))
-                .take(256)
-                .map(|r| r.els().filter(|c| local(&c.name) == "mtd").take(256).map(|c| children(c, d, budget)).collect())
+                // every row (item 76: past 256 they were dropped without a word); Word's own 64 columns a row
+                .map(|r| r.els().filter(|c| local(&c.name) == "mtd").take(wordcraft_doc::math_edit::MAX_MATRIX_COLS).map(|c| children(c, d, budget)).collect())
                 .collect();
             if rows.is_empty() {
                 return Vec::new();

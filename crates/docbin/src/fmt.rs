@@ -367,8 +367,6 @@ pub(crate) fn stylesheet(raw: &[crate::stsh::RawStyle], fonts: &[String]) -> Sty
     sheet
 }
 
-/// Most `istdBase` links followed; a longer chain (or a cycle) in a corrupt file stops there.
-const MAX_STYLE_DEPTH: usize = 16;
 
 /// The parent of style `istd`: its zero-based `istdBase` ([MS-DOC] §2.9.260), when that names
 /// another existing, named style (0x0FFF means none).
@@ -379,11 +377,11 @@ fn base_of(raw: &[crate::stsh::RawStyle], istd: usize) -> Option<usize> {
 }
 
 /// Style `istd` and its ancestors, root first and `istd` last. Cycles and chains deeper than
-/// [`MAX_STYLE_DEPTH`] are cut.
+/// the stylesheet itself are cut (item 76: a chain stopped at 16 without a word).
 fn style_chain(raw: &[crate::stsh::RawStyle], istd: usize) -> Vec<usize> {
     let mut chain = vec![istd];
     let mut cur = istd;
-    while chain.len() < MAX_STYLE_DEPTH {
+    while chain.len() <= raw.len() {
         let Some(b) = base_of(raw, cur) else { break };
         if chain.contains(&b) {
             break;

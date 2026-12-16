@@ -1111,7 +1111,8 @@ impl<'a> Walker<'a> {
                 f(if sw.is_finite() { sw.clamp(0.0, 50.0) } else { 0.0 })
             )
         };
-        for it in g.items.iter().take(20_000) {
+        // (every item and segment: item 76, past 20,000 / 100,000 they were not drawn, without a word; the reader bounds a file's drawings)
+        for it in g.items.iter() {
             match it {
                 GraphicItem::Shape { rect, kind, fill, stroke, stroke_width } => {
                     let [x, y, rw, rh] = rect.map(|v| if v.is_finite() { v } else { 0.0 });
@@ -1131,7 +1132,7 @@ impl<'a> Walker<'a> {
                 }
                 GraphicItem::Path { segs, fill, stroke, stroke_width } => {
                     let mut d = String::new();
-                    for s in segs.iter().take(100_000) {
+                    for s in segs.iter() {
                         match s {
                             PathSeg::Move(x, y) => {
                                 let _ = write!(d, "M{} {}", f(*x), f(*y));

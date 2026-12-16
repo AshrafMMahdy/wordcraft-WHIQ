@@ -1820,7 +1820,6 @@ fn picture_bytes_are_capped_per_document() {
     // A second distinct picture would exceed the cap.
     assert!(pics.get(&data, a.len() as u32).is_none());
     assert_eq!(pics.media.len(), 1);
-    const { assert!(crate::media::MAX_MEDIA_BYTES <= 256 << 20) };
 }
 
 #[test]
