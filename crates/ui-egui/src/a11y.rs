@@ -11,7 +11,7 @@
 //! - tables are **table → row → cell**, pictures and charts **images** named by their alt text,
 //!   hyperlinks **links** around their text runs; list numbers are **list markers**.
 //!
-//! Only the pages on screen and one page either side are described, and the tree is capped, so a
+//! Only the pages on screen and one page either side are described (every node of them), so a
 //! long document costs no more than a short one. Nothing is built unless a screen reader (or a
 //! test) asked egui for AccessKit output; the tree is rebuilt only when the layout, the selection,
 //! the described pages or their place on screen changed.
@@ -27,12 +27,12 @@ use wordcraft_doc::{Document, Path, Pos, StoryRef};
 use wordcraft_layout::para::{ClKind, Line};
 use wordcraft_layout::{DocLayout, LineEnd, ParaLayout, Placed};
 
-/// Most nodes described at once (a dense page has a few hundred).
-pub const MAX_NODES: usize = 6000;
-/// AccessKit's word starts are `u8`s: a text run holds at most this many characters.
+// AGREED LIMIT (owner, 2026-11-28): 255 characters a text run — a longer line is described as several runs, nothing left out — why:
+// item 26 rule 6 (classified in item 76) — necessary because AccessKit's word starts are `u8`s.
 const MAX_RUN: usize = 255;
-/// Deepest table nesting described (paths come from files).
-const MAX_DEPTH: usize = 16;
+/// Deepest table nesting described: the document's own ([`wordcraft_doc::MAX_TABLE_DEPTH`]; it was 16, so a table 17 to 24 deep
+/// was not described).
+const MAX_DEPTH: usize = wordcraft_doc::MAX_TABLE_DEPTH;
 
 /// What was described last frame, and for what.
 #[derive(Default)]
@@ -127,9 +127,6 @@ pub fn build(doc: &Document, layout: &DocLayout, doc_id: Id, rects: &[Rect], pag
             }
         }
         for it in &page.items {
-            if b.full() {
-                break;
-            }
             let Placed::Lines { story: StoryRef::Body, path, para, l0, l1, x, y, turn } = it else { continue };
             let place = LinePlace { x: *x, y: *y, turn: *turn, scale, origin: pr.min };
             b.paragraph(path, para, *l0..*l1, &place, &pictures);
@@ -183,13 +180,9 @@ struct Run {
 }
 
 impl Builder<'_> {
-    fn full(&self) -> bool {
-        self.tree.nodes.len() >= MAX_NODES
-    }
-
-    /// Add a node under `parent` (the document when `None`). False when it exists or the tree is full.
+    /// Add a node under `parent` (the document when `None`). False when it exists.
     fn add(&mut self, id: Id, parent: Option<Id>, node: Node) -> bool {
-        if self.index.contains_key(&id) || self.full() {
+        if self.index.contains_key(&id) {
             return false;
         }
         match parent {
@@ -314,7 +307,7 @@ impl Builder<'_> {
         let first_top = para.lines.get(lines.start).map_or(0.0, |l| l.top);
         for li in lines {
             let Some(line) = para.lines.get(li) else { break };
-            if self.full() || self.index.contains_key(&pid.with(("run", li, 0usize))) {
+            if self.index.contains_key(&pid.with(("run", li, 0usize))) {
                 // A repeated table header row shows the same lines again.
                 continue;
             }
@@ -694,7 +687,7 @@ mod tests {
         );
     }
 
-    /// Hostile layouts and junk geometry don't panic and the tree stays bounded.
+    /// Hostile layouts and junk geometry don't panic.
     #[test]
     fn junk_geometry_is_harmless() {
         let doc = wordcraft_doc::Document::from_text(&"word ".repeat(4000));
@@ -703,7 +696,7 @@ mod tests {
         let rects = vec![Rect::from_min_size(egui::pos2(f32::NAN, 0.0), egui::vec2(f32::INFINITY, 1.0)); n];
         let p = Pos::body(0, 1_000_000);
         let t = build(&doc, &layout, Id::new("doc"), &rects, (0, n + 5), (&p, &p));
-        assert!(!t.nodes.is_empty() && t.nodes.len() <= MAX_NODES);
+        assert!(!t.nodes.is_empty());
         assert!(t.selection.is_some(), "an offset past the end lands at the end");
         assert!(page_window(&rects, Rect::NOTHING).is_none());
     }

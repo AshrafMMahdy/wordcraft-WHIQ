@@ -11,9 +11,6 @@ use wordcraft_layout::DocLayout;
 use crate::WordApp;
 use crate::theme::{Tokens, regular};
 
-/// Most controls framed at once (Design Mode in a long form).
-const MAX_FRAMED: usize = 400;
-
 /// What the canvas remembers between frames.
 #[derive(Default)]
 pub struct ControlUi {
@@ -66,13 +63,13 @@ pub fn paint(app: &mut WordApp, painter: &egui::Painter, t: &Tokens, layout: &Do
     let story = app.session.sel.focus.story;
     let current = app.session.doc.control_at(&app.session.sel.focus);
     let mut shown: Vec<ControlRange> = if app.session.view.design_mode {
-        app.session.doc.control_ranges(story).into_iter().take(MAX_FRAMED).collect()
+        app.session.doc.control_ranges(story)
     } else {
         current.clone().into_iter().collect()
     };
     // Check boxes are clickable wherever they are, framed or not.
     let all = if app.session.view.design_mode { shown.clone() } else { app.session.doc.control_ranges(story) };
-    for r in all.iter().filter(|r| matches!(r.control.kind, ControlKind::CheckBox { .. })).take(MAX_FRAMED) {
+    for r in all.iter().filter(|r| matches!(r.control.kind, ControlKind::CheckBox { .. })) {
         if let Some(f) = frames(app, layout, rects, scale, r).first() {
             app.controls.checks.push((*f, r.content_start()));
         }

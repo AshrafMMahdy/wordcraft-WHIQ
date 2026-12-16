@@ -1159,7 +1159,7 @@ impl FieldForm {
     /// The `insert.field` parameters (a merge field shows «name» until merged).
     pub fn params(&self) -> Option<Value> {
         let code = self.final_code();
-        if code.is_empty() || code.len() > 4096 {
+        if code.is_empty() {
             return None;
         }
         let name = wordcraft_layout::fields::field_name(&code);

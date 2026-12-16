@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 
 /// Most items in a SmartArt graphic.
 // AGREED LIMIT (owner, 2026-11-28): 100 items a SmartArt graphic, 255 characters an item, 8 levels — a command past them is refused
-// in words; a file's are cut — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because each item is laid out
+// in words; a file's SmartArt past them is not read as editable SmartArt (it stays as the file's drawing, said where cut) — why:
+// item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because each item is laid out
 // and drawn as a shape.
 pub const MAX_ITEMS: usize = 100;
 /// Longest item text, characters.

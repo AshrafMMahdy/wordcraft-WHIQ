@@ -127,11 +127,6 @@ impl eframe::App for WebShell {
     }
 }
 
-/// Largest picture pasted from the browser's clipboard (as `insert.picture` allows).
-const MAX_PASTED_BYTES: f64 = (200u32 << 20) as f64;
-/// Most pictures one paste inserts.
-const MAX_PASTED_PICTURES: u32 = 20;
-
 /// Pasting a picture (#45): eframe's paste handler only reads text, so a clipboard holding just
 /// pictures (a screenshot, a browser's Copy Image) is read here and the pictures arrive through
 /// the app's `pasted` queue, which inserts them only when the page is the edit target (#1349). A clipboard with text is left to eframe.
@@ -144,13 +139,10 @@ fn listen_for_pasted_pictures(inbox: Inbox, ctx: egui::Context) -> Result<(), St
             return;
         }
         let Some(files) = data.files() else { return };
-        for i in 0..files.length().min(MAX_PASTED_PICTURES) {
+        // Every picture pasted; `insert.picture` refuses one past the memory budget in words.
+        for i in 0..files.length() {
             let Some(file) = files.get(i) else { continue };
             if !file.type_().starts_with("image/") {
-                continue;
-            }
-            if file.size() > MAX_PASTED_BYTES {
-                log::warn!("pasted picture is larger than 200 MB; not inserted");
                 continue;
             }
             let inbox = inbox.clone();
@@ -219,15 +211,9 @@ fn services(inbox: Inbox, ctx: egui::Context, dirty: Rc<Cell<bool>>, saves: Asyn
     }
 }
 
-/// Most local fonts one Load System Installed Fonts installs (a designer's machine has thousands).
-const MAX_SYSTEM_FONTS: usize = 500;
-/// Most font bytes one Load System Installed Fonts reads into memory (wasm memory is small).
-const MAX_SYSTEM_FONT_BYTES: usize = 256 << 20;
-/// Most local fonts looked at, installed or not (already available, unreadable, too big).
-const MAX_SYSTEM_FONTS_TRIED: u32 = 4000;
-
-/// Query the browser's Local Font Access API (`window.queryLocalFonts()`) and install the faces
-/// into the global font database, up to [`MAX_SYSTEM_FONTS`] faces and [`MAX_SYSTEM_FONT_BYTES`].
+/// Query the browser's Local Font Access API (`window.queryLocalFonts()`) and install the faces into the global font database: every
+/// one, while the fonts read fit in this page's memory budget ([`wordcraft_fonts::max_font_file_bytes`]); the fonts past it are left
+/// and said.
 fn load_system_fonts(ctx: egui::Context, messages: Rc<RefCell<Vec<String>>>) {
     wasm_bindgen_futures::spawn_local(async move {
         let Some(window) = web_sys::window() else {
@@ -261,13 +247,11 @@ fn load_system_fonts(ctx: egui::Context, messages: Rc<RefCell<Vec<String>>>) {
         };
         let font_list = js_sys::Array::from(&fonts_val);
         let len = font_list.length();
+        let budget = wordcraft_fonts::max_font_file_bytes();
         let mut loaded = 0usize;
         let mut total_bytes = 0usize;
-        for i in 0..len.min(MAX_SYSTEM_FONTS_TRIED) {
-            if loaded >= MAX_SYSTEM_FONTS || total_bytes >= MAX_SYSTEM_FONT_BYTES {
-                log::warn!("local fonts: stopped after {loaded} fonts ({total_bytes} bytes)");
-                break;
-            }
+        let mut left = 0usize;
+        for i in 0..len {
             let font_data = font_list.get(i);
             let Ok(blob_fn) = js_sys::Reflect::get(&font_data, &wasm_bindgen::JsValue::from_str("blob")) else {
                 continue;
@@ -284,16 +268,18 @@ fn load_system_fonts(ctx: egui::Context, messages: Rc<RefCell<Vec<String>>>) {
             let Ok(blob) = blob_js.dyn_into::<web_sys::Blob>() else {
                 continue;
             };
-            // Skip a face too big on its own or for what is left of the budget, before reading it.
+            // A face past what is left of the budget is left (and counted, to be said), before reading it.
             let size = blob.size().clamp(0.0, usize::MAX as f64) as usize;
-            if size > wordcraft_fonts::max_font_file_bytes() || total_bytes.saturating_add(size) > MAX_SYSTEM_FONT_BYTES {
+            if total_bytes.saturating_add(size) > budget {
+                left += 1;
                 continue;
             }
             let Ok(array_buffer) = wasm_bindgen_futures::JsFuture::from(blob.array_buffer()).await else {
                 continue;
             };
             let bytes = js_sys::Uint8Array::new(&array_buffer).to_vec();
-            if bytes.len() > wordcraft_fonts::max_font_file_bytes() {
+            if total_bytes.saturating_add(bytes.len()) > budget {
+                left += 1;
                 continue;
             }
             total_bytes = total_bytes.saturating_add(bytes.len());
@@ -308,7 +294,13 @@ fn load_system_fonts(ctx: egui::Context, messages: Rc<RefCell<Vec<String>>>) {
                 Err(e) => log::warn!("local font {name} skipped: {e}"),
             }
         }
-        if loaded > 0 {
+        if left > 0 {
+            let msg = wordcraft_ui_egui::i18n::fmt(
+                wordcraft_ui_egui::i18n::t("Loaded {count} system fonts; {left} more did not fit in this page's {mb} MB memory budget."),
+                &[("count", &loaded.to_string()), ("left", &left.to_string()), ("mb", &(budget >> 20).to_string())],
+            );
+            messages.borrow_mut().push(msg);
+        } else if loaded > 0 {
             let msg = wordcraft_ui_egui::i18n::fmt(wordcraft_ui_egui::i18n::t("Loaded {count} system fonts."), &[("count", &loaded.to_string())]);
             messages.borrow_mut().push(msg);
         } else {

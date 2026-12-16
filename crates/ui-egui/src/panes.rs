@@ -143,6 +143,10 @@ fn nav(app: &mut WordApp, ui: &mut Ui) {
         }
     });
     ui.separator();
+    if app.ui.nav_tab == "results" {
+        search_results(app, ui);
+        return;
+    }
     egui::ScrollArea::vertical().show(ui, |ui| match app.ui.nav_tab.as_str() {
         "pages" => {
             let l = app.session.layout();
@@ -151,30 +155,6 @@ fn nav(app: &mut WordApp, ui: &mut Ui) {
                 if ui.selectable_label(app.session.page_hint == i, label).clicked() {
                     let _ = app.run("edit.goto", json!({"page": i + 1}));
                 }
-            }
-        }
-        "results" => {
-            let results = app.session.find.results.clone();
-            ui.label(egui::RichText::new(format!("{} results", results.len())).small().weak());
-            for (a, b) in results.iter().take(500) {
-                let Some(p) = app.session.doc.para_at(a) else { continue };
-                let from = p.clamp(a.off.saturating_sub(30));
-                let to = p.clamp((b.off + 40).min(p.len()));
-                let pre = p.text.get(from..a.off).unwrap_or("");
-                let hit = p.text.get(a.off..b.off).unwrap_or("");
-                let post = p.text.get(b.off..to).unwrap_or("");
-                let mut job = egui::text::LayoutJob::default();
-                let fmt = |c| egui::TextFormat { font_id: regular(12.0), color: c, ..Default::default() };
-                job.append(pre, 0.0, fmt(ui.visuals().text_color()));
-                // The match is marked the way Find marks it on the page, per theme (#656).
-                let mark = Tokens::get(ui.ctx()).find_highlight;
-                job.append(hit, 0.0, egui::TextFormat { font_id: semibold(12.0), background: mark, color: ui.visuals().text_color(), ..Default::default() });
-                job.append(post, 0.0, fmt(ui.visuals().text_color()));
-                job.wrap.max_width = ui.available_width();
-                if ui.add(egui::Button::new(job).frame(false)).clicked() {
-                    let _ = app.run("select.range", json!({"anchor": a, "focus": b}));
-                }
-                ui.separator();
             }
         }
         _ => {
@@ -599,14 +579,55 @@ fn level_row(ui: &mut Ui, t: &Tokens, caption: &str, value: &str, dim: bool, tip
     clicked
 }
 
+/// The Navigation pane's Results: every match, as Word lists them. Only the rows in view are built (each row is two lines of
+/// context at most, so every row has the same height), so a search with many thousands of matches scrolls as fast as one with ten.
+fn search_results(app: &mut WordApp, ui: &mut Ui) {
+    let n = app.session.find.results.len();
+    ui.label(egui::RichText::new(format!("{n} results")).small().weak());
+    let line = ui.fonts_mut(|f| f.row_height(&regular(12.0)).max(f.row_height(&semibold(12.0))));
+    let gap = ui.spacing().item_spacing.y;
+    let row_h = 2.0 * line + 3.0 * gap + 1.0;
+    let mut picked: Option<(Pos, Pos)> = None;
+    egui::ScrollArea::vertical().id_salt("nav_results").auto_shrink([false, false]).show_rows(ui, row_h, n, |ui, rows| {
+        let results = app.session.find.results.get(rows).unwrap_or_default();
+        for (a, b) in results {
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), row_h), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_min_height(row_h);
+                let Some(p) = app.session.doc.para_at(a) else { return };
+                let from = p.clamp(a.off.saturating_sub(30));
+                let to = p.clamp((b.off + 40).min(p.len()));
+                let pre = p.text.get(from..a.off).unwrap_or("");
+                let hit = p.text.get(a.off..b.off).unwrap_or("");
+                let post = p.text.get(b.off..to).unwrap_or("");
+                let mut job = egui::text::LayoutJob::default();
+                let fmt = |c| egui::TextFormat { font_id: regular(12.0), color: c, ..Default::default() };
+                job.append(pre, 0.0, fmt(ui.visuals().text_color()));
+                // The match is marked the way Find marks it on the page, per theme (#656).
+                let mark = Tokens::get(ui.ctx()).find_highlight;
+                job.append(hit, 0.0, egui::TextFormat { font_id: semibold(12.0), background: mark, color: ui.visuals().text_color(), ..Default::default() });
+                job.append(post, 0.0, fmt(ui.visuals().text_color()));
+                job.wrap.max_width = ui.available_width();
+                job.wrap.max_rows = 2;
+                if ui.add(egui::Button::new(job).frame(false)).clicked() {
+                    picked = Some((a.clone(), b.clone()));
+                }
+                ui.separator();
+            });
+        }
+    });
+    if let Some((a, b)) = picked {
+        let _ = app.run("select.range", json!({"anchor": a, "focus": b}));
+    }
+}
+
 /// Readable descriptions of the inspector's `direct` entries (`[{"prop", "value"}]`).
 fn direct_list(v: &Value) -> Vec<String> {
-    v.as_array().map(|a| a.iter().take(64).map(|d| describe(d["prop"].as_str().unwrap_or(""), &d["value"])).collect()).unwrap_or_default()
+    v.as_array().map(|a| a.iter().map(|d| describe(d["prop"].as_str().unwrap_or(""), &d["value"])).collect()).unwrap_or_default()
 }
 
 /// Each `{"prop", "value"}` of a list (the Style Inspector's, or a formatting change's) as text.
 pub(crate) fn describe_props(list: &[Value]) -> Vec<String> {
-    list.iter().take(64).map(|d| describe(d["prop"].as_str().unwrap_or(""), &d["value"])).collect()
+    list.iter().map(|d| describe(d["prop"].as_str().unwrap_or(""), &d["value"])).collect()
 }
 
 /// "Bold", "Not Italic", "Font: Arial", "Size: 14 pt"…

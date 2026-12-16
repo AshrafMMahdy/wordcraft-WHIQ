@@ -600,8 +600,10 @@ fn restart_numbering(s: &mut Session, _: &Value) -> CmdResult {
     sel_result(s)
 }
 
-/// Most tab stops a paragraph keeps.
-const MAX_TABS: usize = 64;
+// AGREED LIMIT (owner, 2026-11-28): 64 tab stops a paragraph — more are refused in words, a set that would take a paragraph past
+// it included — why: item 26 rule 6 (classified in item 76; a combined list was cut to 64 without a word) — Word's own (MS-DOC: a
+// paragraph's tab list holds at most 64).
+pub const MAX_TABS: usize = 64;
 
 /// Tab stops: replace the direct list, set and clear stops, and change the default interval, in
 /// one step. Clearing a stop the paragraph style defines records a clear stop over it.
@@ -642,7 +644,7 @@ fn tabs(s: &mut Session, v: &Value) -> CmdResult {
     }
     let styles = s.doc.styles.clone();
     let near = |a: f32, b: f32| (a - b).abs() < wordcraft_doc::props::TAB_POS_EPS;
-    fmt(s, &|p| {
+    let new_list = |p: &ParaProps| -> Vec<TabStop> {
         // The stops the paragraph inherits from its style.
         let inherited = styles.resolve_para(&ParaProps { tabs: None, ..p.clone() }).tabs;
         let mut list = replace.clone().unwrap_or_else(|| p.tabs.clone().unwrap_or_default());
@@ -666,9 +668,19 @@ fn tabs(s: &mut Session, v: &Value) -> CmdResult {
             list.push(*t);
         }
         list.sort_by(|a, b| a.pos.total_cmp(&b.pos));
-        list.truncate(MAX_TABS);
-        p.tabs = Some(list);
-    })
+        list
+    };
+    let story = s.sel.focus.story;
+    for path in super::selected_paths(s) {
+        let n = s.doc.para(story, &path).map_or(0, |para| new_list(&para.props).len());
+        if n > MAX_TABS {
+            return Err(CmdError::Params(format!(
+                "a paragraph holds at most {MAX_TABS} tab stops, as in Word; this would give one {n}. Nothing was changed: clear some stops \
+(`clear`, or `tabs` to replace the list)"
+            )));
+        }
+    }
+    fmt(s, &|p| p.tabs = Some(new_list(p)))
 }
 
 /// A `sides` object: exactly the sides it names, each `{"style", "width", "color"}`.

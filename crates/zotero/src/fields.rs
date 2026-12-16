@@ -11,10 +11,10 @@ use wordcraft_doc::{Document, InlineObject, PartKind, Pos, StoryRef};
 pub const PREFIX: &str = "ADDIN ZOTERO_";
 /// Custom property names holding the document preferences, numbered from 1.
 pub const PREF_NAME: &str = "ZOTERO_PREF_";
-/// Longest chunk per preference property (Word's custom property limit).
+// AGREED LIMIT (owner, 2026-11-28): 255 characters a preference property — Zotero's document preferences are split over as many
+// `ZOTERO_PREF_n` properties as they need — why: item 26 rule 6 (classified in item 76) — Word's own limit on a custom property's
+// text, which Zotero's Word plugin splits by too.
 pub const PREF_CHUNK: usize = 255;
-/// Most preference chunks read back.
-const MAX_PREF_CHUNKS: usize = 10_000;
 
 /// A Zotero field.
 #[derive(Clone, Debug, PartialEq)]
@@ -116,7 +116,7 @@ fn pref_index(name: &str) -> Option<usize> {
 /// The document preferences Zotero stored, or `""`.
 pub fn get_prefs(doc: &Document) -> String {
     let mut out = String::new();
-    for i in 1..=MAX_PREF_CHUNKS {
+    for i in 1.. {
         match doc.custom_prop(&format!("{PREF_NAME}{i}")) {
             Some(v) => out.push_str(v),
             None => break,
@@ -131,7 +131,7 @@ pub fn set_prefs(doc: &mut Document, data: &str) {
     let data = data.replace(r#"name="fieldType" value="ReferenceMark""#, r#"name="fieldType" value="Field""#);
     doc.custom_props.retain(|p| pref_index(&p.name).is_none());
     let chars: Vec<char> = data.chars().collect();
-    for (i, chunk) in chars.chunks(PREF_CHUNK).take(MAX_PREF_CHUNKS).enumerate() {
+    for (i, chunk) in chars.chunks(PREF_CHUNK).enumerate() {
         doc.set_custom_prop(&format!("{PREF_NAME}{}", i + 1), &chunk.iter().collect::<String>());
     }
 }

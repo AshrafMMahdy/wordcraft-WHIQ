@@ -1507,6 +1507,7 @@ fn inspect_doc(s: &mut Session, v: &Value) -> CmdResult {
         "headers": s.doc.parts.values().filter(|p| matches!(p.kind, wordcraft_doc::PartKind::Header | wordcraft_doc::PartKind::Footer)).count(),
     });
     let mut removed_notes = Vec::new();
+    let mut removed_total = 0usize;
     for r in &remove {
         match r.as_str() {
             "comments" => {
@@ -1520,7 +1521,7 @@ fn inspect_doc(s: &mut Session, v: &Value) -> CmdResult {
                 s.doc.core = Default::default();
                 s.doc.core.title = title;
             }
-            "hidden" => removed_notes = remove_hidden(&mut s.doc)?,
+            "hidden" => (removed_notes, removed_total) = remove_hidden(&mut s.doc)?,
             "headers" => {
                 s.run("insert.removeHeader", &json!({}))?;
                 s.run("insert.removeFooter", &json!({}))?;
@@ -1530,14 +1531,27 @@ fn inspect_doc(s: &mut Session, v: &Value) -> CmdResult {
     }
     s.clamp_selection();
     // What a removal couldn't reach: hidden text still there, or kept in objects we don't model.
-    let residual: Vec<Value> = if remove.iter().any(|r| r == "hidden") {
-        let mut v: Vec<Value> = hidden_text(&s.doc).iter().take(MAX_HIDDEN_LISTED).map(|h| h.report(&s.doc)).collect();
-        v.extend(unsupported_hidden(&s.doc));
-        v
+    // (item 76: these lists stopped at 1,000 without a word; now each says its total and that it was cut, as `hidden` does)
+    let (residual, residual_total): (Vec<Value>, usize) = if remove.iter().any(|r| r == "hidden") {
+        let left = hidden_text(&s.doc);
+        let mut v: Vec<Value> = left.iter().take(MAX_HIDDEN_LISTED).map(|h| h.report(&s.doc)).collect();
+        let extra = unsupported_hidden(&s.doc);
+        let total = left.len() + extra.len();
+        v.extend(extra);
+        (v, total)
     } else {
-        Vec::new()
+        (Vec::new(), 0)
     };
-    Ok(json!({"found": report, "removed": remove, "residual": residual, "removedNotes": removed_notes}))
+    let mut out = json!({"found": report, "removed": remove, "residual": residual, "removedNotes": removed_notes});
+    if residual_total > MAX_HIDDEN_LISTED {
+        out["residualTotal"] = json!(residual_total);
+        out["residualTruncated"] = json!(true);
+    }
+    if removed_total > MAX_HIDDEN_LISTED {
+        out["removedNotesTotal"] = json!(removed_total);
+        out["removedNotesTruncated"] = json!(true);
+    }
+    Ok(out)
 }
 
 /// Most hidden pieces (and removed notes) `file.inspect` lists (the count is always exact).
@@ -1558,7 +1572,7 @@ struct Hidden {
 /// Remove All for hidden text (#1344): every hidden piece, last first so earlier offsets and
 /// paths stay valid; whole hidden paragraphs with their marks; and the notes whose references
 /// were hidden, as deleting a reference deletes its note. Returns the notes removed.
-fn remove_hidden(doc: &mut Document) -> Result<Vec<Value>, CmdError> {
+fn remove_hidden(doc: &mut Document) -> Result<(Vec<Value>, usize), CmdError> {
     let mut refs: Vec<u32> = Vec::new();
     for h in hidden_text(doc).into_iter().rev() {
         if let Some(p) = doc.para(h.story, &h.path) {
@@ -1573,7 +1587,7 @@ fn remove_hidden(doc: &mut Document) -> Result<Vec<Value>, CmdError> {
         remove_piece(doc, &h)?;
     }
     if refs.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     // Notes still referenced from elsewhere (a note's own mark doesn't count) stay.
     let mut kept = std::collections::BTreeSet::new();
@@ -1592,13 +1606,15 @@ fn remove_hidden(doc: &mut Document) -> Result<Vec<Value>, CmdError> {
     refs.sort_unstable();
     refs.dedup();
     let mut out = Vec::new();
+    let mut total = 0usize;
     for id in refs {
         if kept.contains(&id)
             || !doc.parts.get(&id).is_some_and(|p| matches!(p.kind, wordcraft_doc::PartKind::Footnote | wordcraft_doc::PartKind::Endnote))
         {
             continue;
         }
-        // Only the echo is capped; every such note goes.
+        // Only the echo is capped (its total said); every such note goes.
+        total += 1;
         if out.len() < MAX_HIDDEN_LISTED {
             // (item 26: a note cut to its first 1,000 characters ends with … — it was cut without a word)
             let whole = doc.plain_text(StoryRef::Part(id)).replace('\u{FFFC}', "");
@@ -1611,7 +1627,7 @@ fn remove_hidden(doc: &mut Document) -> Result<Vec<Value>, CmdError> {
         }
         doc.parts.remove(&id);
     }
-    Ok(out)
+    Ok((out, total))
 }
 
 /// Whether a whole hidden paragraph can go, mark and all. It stays when it is the last block of
@@ -1935,8 +1951,8 @@ fn customize_ribbon(s: &mut Session, v: &Value) -> CmdResult {
     let mut asked = false;
     if let Some(x) = v.get("layout") {
         asked = true;
+        crate::RibbonLayout::check(x, &reg).map_err(e)?;
         *l = crate::RibbonLayout::from_value(x);
-        l.retain_known(&reg);
     }
     if let Some(r) = v.get("reset") {
         asked = true;

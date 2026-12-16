@@ -2312,22 +2312,24 @@ fn body(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
             r.request_focus();
             let reg = app.session.registry.clone();
             // An empty box suggests a few common commands, as Word's Search does.
-            let mut hits: Vec<&wordcraft_engine::CommandSpec> = if query.trim().is_empty() {
+            let hits: Vec<&wordcraft_engine::CommandSpec> = if query.trim().is_empty() {
                 ui.label(egui::RichText::new(tl!("Suggested")).font(semibold(12.5)));
                 SEARCH_SUGGESTIONS.iter().filter_map(|id| reg.get(id)).collect()
             } else {
                 reg.all().iter().filter(|c| command_matches(c, query)).collect()
             };
-            hits.truncate(14);
             let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
             let mut run: Option<&str> = enter.then(|| hits.first().map(|c| c.id)).flatten();
-            for c in &hits {
-                let sc = crate::widgets::shortcut_text(app, c.id);
-                let label = format!("{}   —   {}", tl!(c.label), crate::i18n::location(c.location));
-                if ui.add(egui::Button::new(label).shortcut_text(sc).min_size(vec2(380.0, 0.0))).clicked() {
-                    run = Some(c.id);
+            // Every command that matches, in a list that scrolls past about fourteen.
+            egui::ScrollArea::vertical().id_salt("command_hits").max_height(14.0 * ui.spacing().interact_size.y).show(ui, |ui| {
+                for c in &hits {
+                    let sc = crate::widgets::shortcut_text(app, c.id);
+                    let label = format!("{}   —   {}", tl!(c.label), crate::i18n::location(c.location));
+                    if ui.add(egui::Button::new(label).shortcut_text(sc).min_size(vec2(380.0, 0.0))).clicked() {
+                        run = Some(c.id);
+                    }
                 }
-            }
+            });
             // Search also finds the words in the document (the Navigation pane's results).
             let text = query.trim().to_string();
             let mut find = false;

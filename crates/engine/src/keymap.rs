@@ -15,10 +15,6 @@ use serde_json::Value;
 
 use crate::{CommandSpec, Registry};
 
-/// At most this many saved entries are read (a hand-edited settings file can't balloon memory).
-const MAX_ENTRIES: usize = 2000;
-/// Longest key text accepted.
-const MAX_KEY_LEN: usize = 48;
 
 /// Named (non-character) keys, in their canonical spelling.
 const NAMED: &[&str] =
@@ -36,7 +32,7 @@ pub struct KeyMap {
 /// character upper-cased, a named key, or `F1`–`F24`). `None` when it isn't a key.
 pub fn normalize(key: &str) -> Option<String> {
     let key = key.trim();
-    if key.is_empty() || key.len() > MAX_KEY_LEN {
+    if key.is_empty() {
         return None;
     }
     // `Mod++` is the plus key with Mod.
@@ -96,14 +92,14 @@ impl KeyMap {
     pub fn from_value(v: &Value) -> KeyMap {
         let mut map = KeyMap::default();
         if let Some(a) = v.get("assigned").and_then(Value::as_object) {
-            for (k, id) in a.iter().take(MAX_ENTRIES) {
-                if let (Some(k), Some(id)) = (normalize(k), id.as_str().filter(|id| !id.is_empty() && id.len() <= 128)) {
+            for (k, id) in a {
+                if let (Some(k), Some(id)) = (normalize(k), id.as_str().filter(|id| !id.is_empty())) {
                     map.assigned.insert(k, id.to_string());
                 }
             }
         }
         if let Some(r) = v.get("removed").and_then(Value::as_array) {
-            map.removed.extend(r.iter().take(MAX_ENTRIES).filter_map(Value::as_str).filter_map(normalize));
+            map.removed.extend(r.iter().filter_map(Value::as_str).filter_map(normalize));
         }
         map
     }

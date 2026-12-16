@@ -274,7 +274,7 @@ impl Bridge {
             // citation moves between the text, footnotes and endnotes (switching styles).
             "Document_convert" => {
                 let Value::Array(ids) = arg(c, 1)? else { return Err("field ids must be an array".into()) };
-                let ids: Vec<Value> = ids.iter().take(100_000).cloned().collect();
+                let ids: Vec<Value> = ids.to_vec();
                 let notes = c.args.get(3).cloned().unwrap_or(Value::Null);
                 for (i, idv) in ids.iter().enumerate() {
                     let id = match idv {
@@ -609,9 +609,11 @@ fn set_bibliography_style(s: &mut Session, c: &Call) -> Result<(), String> {
     let line = arg_i64(c, 3)?;
     let entry = arg_i64(c, 4)?;
     let tabs: Vec<TabStop> = match c.args.get(5) {
+        Some(Value::Array(t)) if t.len() > wordcraft_engine::cmd::para::MAX_TABS => {
+            return Err(format!("a paragraph holds at most {} tab stops, as in Word; the bibliography style sent {}", wordcraft_engine::cmd::para::MAX_TABS, t.len()));
+        }
         Some(Value::Array(t)) => t
             .iter()
-            .take(64)
             .filter_map(Value::as_i64)
             .map(|v| TabStop { pos: twips(v).max(0.0), align: TabAlign::default(), leader: TabLeader::default() })
             .collect(),

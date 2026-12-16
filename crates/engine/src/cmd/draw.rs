@@ -90,9 +90,6 @@ impl From<CustomPen> for Value {
     }
 }
 
-/// Most pens the gallery keeps.
-pub const MAX_PENS: usize = 24;
-
 /// A pen from `{"kind"?, "color"?, "width"?}` (the kind's defaults for what's left out; the
 /// width clamped). Anything but an object, an unknown kind or a malformed colour is refused.
 pub fn custom_pen(v: &Value) -> Result<CustomPen, CmdError> {
@@ -115,7 +112,7 @@ pub fn custom_pen(v: &Value) -> Result<CustomPen, CmdError> {
 /// settings file loses those pens, never the rest of the settings).
 pub fn lenient_pens<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<CustomPen>, D::Error> {
     let v = Value::deserialize(d)?;
-    Ok(v.as_array().map(|a| a.iter().filter_map(|x| custom_pen(x).ok()).take(MAX_PENS).collect()).unwrap_or_default())
+    Ok(v.as_array().map(|a| a.iter().filter_map(|x| custom_pen(x).ok()).collect()).unwrap_or_default())
 }
 
 /// Strokes and drawings picked with the lasso on `page`. Good while the document is as it was
@@ -290,9 +287,6 @@ fn pen(s: &mut Session, v: &Value, tool: InkTool) -> CmdResult {
 /// Add a pen to the gallery and pick it up.
 fn add_pen(s: &mut Session, v: &Value) -> CmdResult {
     let pen = custom_pen(v)?;
-    if s.view.draw.pens.len() >= MAX_PENS {
-        return Err(CmdError::Failed(format!("the pen gallery holds at most {MAX_PENS} pens")));
-    }
     s.view.draw.pens.push(pen);
     *s.view.draw.settings_mut(pen.kind) = PenSettings { color: pen.color, width: pen.width };
     s.view.draw.mode = DrawMode::Pen(pen.kind);
@@ -1064,10 +1058,11 @@ mod tests {
         for bad in [json!({"kind": "crayon"}), json!({"color": "blue"}), json!(5), json!(null)] {
             assert!(s.run("draw.addPen", &bad).is_err(), "{bad}");
         }
-        for _ in 0..super::MAX_PENS + 3 {
-            let _ = s.run("draw.addPen", &json!({}));
+        let before = s.view.draw.pens.len();
+        for _ in 0..30 {
+            s.run("draw.addPen", &json!({})).unwrap();
         }
-        assert_eq!(s.view.draw.pens.len(), super::MAX_PENS);
+        assert_eq!(s.view.draw.pens.len(), before + 30, "WHIQ item 76: the gallery keeps every pen, as Word's Pens gallery");
         s.run("draw.removePen", &json!({"index": 0})).unwrap();
         assert!(s.run("draw.removePen", &json!({"index": 999})).is_err());
         // A saved gallery keeps its pens and drops the junk around them.

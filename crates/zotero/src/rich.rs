@@ -6,9 +6,6 @@ use wordcraft_doc::edit::Fragment;
 use wordcraft_doc::para::OBJ;
 use wordcraft_doc::{Block, CharProps, Document, Paragraph};
 
-/// Most paragraphs taken from one text (a bibliography of thousands of entries is fine).
-const MAX_PARAS: usize = 100_000;
-
 fn style_props(base: &CharProps, src: &CharProps) -> CharProps {
     let mut p = base.clone();
     if src.bold.is_some() {
@@ -40,7 +37,7 @@ fn style_props(base: &CharProps, src: &CharProps) -> CharProps {
 
 fn from_doc(d: &Document, base: &CharProps) -> Vec<Paragraph> {
     let mut out = Vec::new();
-    for b in d.body.iter().take(MAX_PARAS) {
+    for b in &d.body {
         let Some(src) = b.as_para() else { continue };
         let mut p = Paragraph::new();
         p.mark = base.clone();
@@ -57,7 +54,6 @@ fn from_doc(d: &Document, base: &CharProps) -> Vec<Paragraph> {
 
 fn plain(text: &str, base: &CharProps) -> Vec<Paragraph> {
     text.split('\n')
-        .take(MAX_PARAS)
         .map(|l| {
             let mut p = Paragraph::with_text(l.trim_end_matches('\r'), base.clone());
             p.mark = base.clone();

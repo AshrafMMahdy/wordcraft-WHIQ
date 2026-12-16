@@ -440,15 +440,26 @@ fn autocorrect_tab(app: &mut WordApp, ui: &mut Ui, f: &mut AutoCorrectForm) {
     let list = f.options.list();
     let typed = f.from.trim().to_lowercase();
     let mut picked: Option<(String, String)> = None;
-    egui::ScrollArea::vertical().id_salt("ac_list").max_height(170.0).auto_shrink([false, true]).show(ui, |ui| {
-        egui::Grid::new("ac_list_grid").num_columns(2).spacing(vec2(8.0, 1.0)).striped(true).show(ui, |ui| {
-            for (a, b, _) in list.iter().filter(|(a, _, _)| typed.is_empty() || a.to_lowercase().starts_with(&typed)).take(500) {
-                let selected = f.from == *a;
-                if ui.add_sized(vec2(110.0, 16.0), egui::Button::selectable(selected, a.as_str())).clicked() {
-                    picked = Some((a.clone(), b.clone()));
+    // Every entry, as Word lists them; only the rows in view are built, so the long list scrolls as fast as a short one.
+    let shown: Vec<&(String, String, _)> = list.iter().filter(|(a, _, _)| typed.is_empty() || a.to_lowercase().starts_with(&typed)).collect();
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        egui::ScrollArea::vertical().id_salt("ac_list").max_height(170.0).auto_shrink([false, true]).show_rows(ui, 16.0, shown.len(), |ui, rows| {
+            for i in rows {
+                let Some((a, b, _)) = shown.get(i) else { continue };
+                let stripe = ui.painter().add(egui::Shape::Noop);
+                let row = ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let selected = f.from == *a;
+                    if ui.add_sized(vec2(110.0, 16.0), egui::Button::selectable(selected, a.as_str())).clicked() {
+                        picked = Some((a.clone(), b.clone()));
+                    }
+                    ui.label(b.as_str());
+                });
+                if i % 2 == 1 {
+                    let r = row.response.rect.with_max_x(ui.max_rect().max.x);
+                    ui.painter().set(stripe, egui::Shape::rect_filled(r, 0.0, ui.visuals().faint_bg_color));
                 }
-                ui.label(b.as_str());
-                ui.end_row();
             }
         });
     });

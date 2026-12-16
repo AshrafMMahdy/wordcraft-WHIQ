@@ -57,14 +57,6 @@ pub fn ui_needs_system_cjk(texts: &[&str], embedded: &[&CraftFont]) -> bool {
     !ui_uncovered_cjk(texts, embedded).is_empty()
 }
 
-/// Files larger than this are skipped (the big system CJK collections are around 20–80 MB).
-const MAX_FILE: u64 = 128 << 20;
-/// Faces looked at in one collection.
-const MAX_FACES: u32 = 64;
-/// Entries looked at in one macOS font asset folder (each font is one `<hash>.asset` folder).
-const MAX_ASSETS: usize = 8192;
-/// Characters a face's coverage is measured on.
-const MAX_NEEDED: usize = 4096;
 /// The tables skrifa reads glyph outlines from: TrueType, CFF, CFF2 and VARC. A face with
 /// outlines only in Apple's `hvgl` table has none of them, and the interface draws its characters
 /// as blank space.
@@ -149,21 +141,21 @@ pub fn system_cjk_ui_font(hans: bool, needed: &[char]) -> Option<SystemUiFont> {
 /// The installed CJK font for a Chinese, Korean or Japanese interface.
 pub fn system_cjk_ui_font_for(hans: bool, korean: bool, needed: &[char]) -> Option<SystemUiFont> {
     let probe = [probe(hans, korean)];
-    let needed = if needed.is_empty() { &probe[..] } else { needed.get(..MAX_NEEDED).unwrap_or(needed) };
+    let needed = if needed.is_empty() { &probe[..] } else { needed };
     find_ui_font(&with_asset_data(crate::system_font_dirs()), &candidates(hans, korean), needed, hans)
 }
 
 /// `dirs` and, for each macOS font asset folder among them (`com_apple_MobileAsset_Font<N>`),
 /// the `AssetData` folder of every `<hash>.asset` in it: macOS ships PingFang there, e.g.
 /// `/System/Library/AssetsV2/com_apple_MobileAsset_Font7/<hash>.asset/AssetData/PingFang.ttc`
-/// (#486). One level, at most [`MAX_ASSETS`] entries per folder.
+/// (#486). One level.
 pub(crate) fn with_asset_data(dirs: Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
     let mut out = Vec::with_capacity(dirs.len());
     for d in dirs {
         let assets = d.file_name().is_some_and(|n| n.to_string_lossy().starts_with("com_apple_MobileAsset_Font"));
         if assets && let Ok(entries) = std::fs::read_dir(&d) {
             let mut found: Vec<_> =
-                entries.flatten().take(MAX_ASSETS).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "asset")).collect();
+                entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "asset")).collect();
             found.sort();
             out.extend(found.into_iter().map(|p| p.join("AssetData")));
         }
@@ -183,7 +175,9 @@ pub(crate) fn find_ui_font(dirs: &[std::path::PathBuf], names: &[&str], needed: 
             continue;
         }
         let Some(size) = std::fs::metadata(&path).ok().filter(|m| m.is_file()).map(|m| m.len()) else { continue };
-        if size > MAX_FILE {
+        // A file is read whole, so one past this process's memory budget is passed over (the big system CJK collections are
+        // around 20–80 MB); the interface takes the next best installed font.
+        if usize::try_from(size).is_ok_and(|n| n > crate::fontdb::max_font_file_bytes()) {
             continue;
         }
         let Ok(bytes) = std::fs::read(&path) else { continue };
@@ -212,7 +206,7 @@ pub(crate) fn pick_face(data: &[u8], needed: &[char], hans: bool) -> Option<(u32
     }
     let count = match FileRef::new(data).ok()? {
         FileRef::Font(_) => 1,
-        FileRef::Collection(c) => c.len().min(MAX_FACES),
+        FileRef::Collection(c) => c.len().min(crate::fontdb::MAX_FACES_PER_FILE),
     };
     let mut best: Option<((usize, bool, bool), u32, String)> = None;
     for i in 0..count {

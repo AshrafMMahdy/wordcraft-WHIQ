@@ -100,9 +100,6 @@ mod xdg {
 
     use super::{DESKTOP_ID, application_dirs, xdg_mime_args};
 
-    /// The longest error text from `xdg-mime` shown in the status bar.
-    const MAX_ERROR: usize = 200;
-
     pub(super) fn make_default() -> Result<DefaultApp, String> {
         if std::env::var_os("FLATPAK_ID").is_some() || std::path::Path::new("/.flatpak-info").exists() {
             return Err(
@@ -123,7 +120,7 @@ mod xdg {
         }
         let stderr = String::from_utf8_lossy(&out.stderr);
         let first = stderr.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
-        let message: String = first.chars().take(MAX_ERROR).collect();
+        let message = first.to_string();
         Err(if message.is_empty() { format!("xdg-mime failed ({})", out.status) } else { format!("xdg-mime failed: {message}") })
     }
 }

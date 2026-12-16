@@ -11,8 +11,6 @@ use crate::ZoteroError;
 
 /// Zotero's word-processor integration port.
 pub const PORT: u16 = 23116;
-/// Largest payload accepted (a long bibliography's rich text is a few MB at most).
-pub const MAX_FRAME: usize = 32 * 1024 * 1024;
 /// Integration template version we implement.
 pub const TEMPLATE_VERSION: u32 = 1;
 
@@ -40,8 +38,13 @@ pub fn read_frame(r: &mut impl Read) -> Result<Option<Frame>, ZoteroError> {
     let [t0, t1, t2, t3, l0, l1, l2, l3] = head;
     let txid = u32::from_be_bytes([t0, t1, t2, t3]);
     let len = usize::try_from(u32::from_be_bytes([l0, l1, l2, l3])).unwrap_or(usize::MAX);
-    if len > MAX_FRAME {
-        return Err(ZoteroError::Protocol(format!("frame of {len} bytes is over the {MAX_FRAME}-byte limit")));
+    // A frame is read whole: one past this process's memory budget is refused before anything is allocated.
+    let budget = usize::try_from(wordcraft_doc::memory::budget()).unwrap_or(usize::MAX);
+    if len > budget {
+        return Err(ZoteroError::Protocol(format!(
+            "Zotero sent a message of {len} bytes, past this process's {} MB memory budget (--max-memory-mb); nothing was read",
+            budget >> 20
+        )));
     }
     let mut payload = vec![0u8; len];
     r.read_exact(&mut payload).map_err(|e| ZoteroError::Io(e.to_string()))?;
@@ -50,8 +53,10 @@ pub fn read_frame(r: &mut impl Read) -> Result<Option<Frame>, ZoteroError> {
 
 /// Write one frame.
 pub fn write_frame(w: &mut impl Write, txid: u32, payload: &[u8]) -> Result<(), ZoteroError> {
-    let len = u32::try_from(payload.len()).ok().filter(|l| (*l as usize) <= MAX_FRAME);
-    let Some(len) = len else { return Err(ZoteroError::Protocol("reply too large".into())) };
+    // The protocol's length field is 4 bytes.
+    let Some(len) = u32::try_from(payload.len()).ok() else {
+        return Err(ZoteroError::Protocol(format!("a reply of {} bytes is past the 4 GB a Zotero message can hold", payload.len())));
+    };
     let mut buf = Vec::with_capacity(8 + payload.len());
     buf.extend_from_slice(&txid.to_be_bytes());
     buf.extend_from_slice(&len.to_be_bytes());

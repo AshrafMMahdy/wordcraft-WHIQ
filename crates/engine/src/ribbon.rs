@@ -23,12 +23,10 @@ pub const CONTEXTUAL_TABS: [&str; 7] =
 /// The Quick Access Toolbar's commands until the user changes them.
 pub const DEFAULT_QAT: [&str; 3] = ["file.save", "edit.undo", "edit.redo"];
 
-/// Limits on what a (possibly hand-edited) saved layout can hold.
-const MAX_TABS: usize = 64;
-const MAX_GROUPS: usize = 64;
-const MAX_COMMANDS: usize = 200;
-const MAX_NAME: usize = 64;
-const MAX_ID: usize = 128;
+// AGREED LIMIT (owner, 2026-11-28): 1,024 characters — a custom tab's or group's name — why: Word's own (MS-CUSTOMUI's ST_String, the
+// format Word's Customize Ribbon exports, holds 1 to 1,024 characters); a longer typed name is refused in words — item 26 rule 6
+// (classified in item 76; it was 64, and a longer name was cut without a word).
+pub const MAX_NAME: usize = 1024;
 
 /// A ribbon tab in the customized order: a built-in tab (which can be hidden and gain custom
 /// groups) or a custom one.
@@ -66,11 +64,21 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
-/// A name the user typed: trimmed, without control characters, at most [`MAX_NAME`] characters.
+/// A name: trimmed, without control characters; `None` when nothing is left.
 fn clean_name(s: &str) -> Option<String> {
-    let s: String = s.trim().chars().filter(|c| !c.is_control()).take(MAX_NAME).collect();
+    let s: String = s.trim().chars().filter(|c| !c.is_control()).collect();
     let s = s.trim().to_string();
     (!s.is_empty()).then_some(s)
+}
+
+/// A name the user or the agent typed: as [`clean_name`], refused in words when empty or past Word's [`MAX_NAME`].
+fn typed_name(s: &str, empty: &str) -> Result<String, String> {
+    let name = clean_name(s).ok_or_else(|| empty.to_string())?;
+    let n = name.chars().count();
+    if n > MAX_NAME {
+        return Err(format!("a ribbon name holds at most {MAX_NAME} characters, as in Word; this one has {n}: send a shorter name"));
+    }
+    Ok(name)
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -95,7 +103,7 @@ fn unique(base: &str, taken: impl Fn(&str) -> bool) -> String {
     if !taken(base) {
         return base.to_string();
     }
-    (2..1000).map(|n| format!("{base} {n}")).find(|n| !taken(n)).unwrap_or_else(|| base.to_string())
+    (2u64..).map(|n| format!("{base} {n}")).find(|n| !taken(n)).unwrap_or_else(|| base.to_string())
 }
 
 /// Move the item at `i` by `by` places (clamped to the list). Returns its new index.
@@ -113,22 +121,93 @@ fn shift<T>(v: &mut [T], i: usize, by: i64) -> usize {
 }
 
 impl RibbonLayout {
+    /// A layout sent with `tools.customizeRibbon`: every entry it holds must be usable, or the layout is refused in words naming
+    /// each one (the saved settings file is read leniently by [`RibbonLayout::from_value`] instead).
+    pub fn check(v: &Value, reg: &Registry) -> Result<(), String> {
+        let mut bad: Vec<String> = Vec::new();
+        let name_of = |x: &Value, what: &str, bad: &mut Vec<String>| -> Option<String> {
+            match x.get("name").and_then(Value::as_str).map(|n| typed_name(n, "")) {
+                Some(Ok(n)) => Some(n),
+                Some(Err(e)) if !e.is_empty() => {
+                    bad.push(format!("{what}: {e}"));
+                    None
+                }
+                _ => {
+                    bad.push(format!("{what} has no `name`"));
+                    None
+                }
+            }
+        };
+        let ids = |list: Option<&Value>, what: &str, bad: &mut Vec<String>| {
+            let Some(list) = list else { return };
+            let Some(list) = list.as_array() else {
+                bad.push(format!("{what} is not a list of command ids"));
+                return;
+            };
+            let mut seen: Vec<&str> = Vec::new();
+            for id in list {
+                match id.as_str() {
+                    Some(id) if reg.get(id).is_none() => bad.push(format!("{what}: unknown command `{id}` (engine.commands lists them)")),
+                    Some(id) if seen.contains(&id) => bad.push(format!("{what}: `{id}` is listed twice")),
+                    Some(id) => seen.push(id),
+                    None => bad.push(format!("{what}: {id} is not a command id")),
+                }
+            }
+        };
+        if let Some(tabs) = v.get("tabs") {
+            let Some(tabs) = tabs.as_array() else { return Err("`layout.tabs` is a list of tabs: {name, custom?, hidden?, groups?}".into()) };
+            let mut names: Vec<String> = Vec::new();
+            for (i, t) in tabs.iter().enumerate() {
+                let what = format!("tab {}", i + 1);
+                let custom = t.get("custom").and_then(Value::as_bool).unwrap_or(false);
+                if let Some(name) = name_of(t, &what, &mut bad) {
+                    if names.iter().any(|n| same(n, &name)) {
+                        bad.push(format!("{what}: there is already a tab named `{name}`"));
+                    } else if custom && reserved(&name) {
+                        bad.push(format!("{what}: `{name}` is a built-in tab's name; a custom tab needs another"));
+                    } else if !custom && !built_in(&name) {
+                        bad.push(format!("{what}: `{name}` is not a built-in tab ({}); a new tab needs \"custom\": true", TABS.get(1..).unwrap_or_default().join(", ")));
+                    }
+                    names.push(name);
+                }
+                let Some(groups) = t.get("groups") else { continue };
+                let Some(groups) = groups.as_array() else {
+                    bad.push(format!("{what}: `groups` is a list of {{name, commands}}"));
+                    continue;
+                };
+                let mut gnames: Vec<String> = Vec::new();
+                for (j, g) in groups.iter().enumerate() {
+                    let gwhat = format!("{what}, group {}", j + 1);
+                    if let Some(name) = name_of(g, &gwhat, &mut bad) {
+                        if gnames.iter().any(|n| same(n, &name)) {
+                            bad.push(format!("{gwhat}: the tab already has a group named `{name}`"));
+                        }
+                        gnames.push(name);
+                    }
+                    ids(g.get("commands"), &gwhat, &mut bad);
+                }
+            }
+        }
+        ids(v.get("qat"), "the Quick Access Toolbar", &mut bad);
+        if bad.is_empty() { Ok(()) } else { Err(format!("the layout was not applied: {}", bad.join("; "))) }
+    }
+
     /// Read a saved layout, keeping only well-formed entries (never fails).
     pub fn from_value(v: &Value) -> RibbonLayout {
         let mut out = RibbonLayout::default();
-        for t in v.get("tabs").and_then(Value::as_array).into_iter().flatten().take(MAX_TABS) {
+        for t in v.get("tabs").and_then(Value::as_array).into_iter().flatten() {
             let Some(name) = t.get("name").and_then(Value::as_str).and_then(clean_name) else { continue };
             let custom = t.get("custom").and_then(Value::as_bool).unwrap_or(false);
             let hidden = t.get("hidden").and_then(Value::as_bool).unwrap_or(false);
             let mut groups: Vec<CustomGroup> = Vec::new();
-            for g in t.get("groups").and_then(Value::as_array).into_iter().flatten().take(MAX_GROUPS) {
+            for g in t.get("groups").and_then(Value::as_array).into_iter().flatten() {
                 let Some(gname) = g.get("name").and_then(Value::as_str).and_then(clean_name) else { continue };
                 if groups.iter().any(|x| same(&x.name, &gname)) {
                     continue;
                 }
                 let mut commands: Vec<String> = Vec::new();
-                for id in g.get("commands").and_then(Value::as_array).into_iter().flatten().take(MAX_COMMANDS).filter_map(Value::as_str) {
-                    if !id.is_empty() && id.len() <= MAX_ID && !commands.iter().any(|c| c == id) {
+                for id in g.get("commands").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                    if !id.is_empty() && !commands.iter().any(|c| c == id) {
                         commands.push(id.to_string());
                     }
                 }
@@ -138,8 +217,8 @@ impl RibbonLayout {
         }
         if let Some(q) = v.get("qat").and_then(Value::as_array) {
             let mut ids: Vec<String> = Vec::new();
-            for id in q.iter().take(MAX_COMMANDS).filter_map(Value::as_str) {
-                if !id.is_empty() && id.len() <= MAX_ID && !ids.iter().any(|c| c == id) {
+            for id in q.iter().filter_map(Value::as_str) {
+                if !id.is_empty() && !ids.iter().any(|c| c == id) {
                     ids.push(id.to_string());
                 }
             }
@@ -235,13 +314,10 @@ impl RibbonLayout {
     /// Add a custom tab (with one empty group) after `after`, or at the end. Returns its name.
     pub fn new_tab(&mut self, name: Option<&str>, after: Option<&str>) -> Result<String, String> {
         let name = match name {
-            Some(n) => clean_name(n).ok_or("a tab needs a name")?,
+            Some(n) => typed_name(n, "a tab needs a name")?,
             None => "New Tab".to_string(),
         };
         self.edit(|tabs| {
-            if tabs.len() >= MAX_TABS {
-                return Err("too many tabs".into());
-            }
             let name = unique(&name, |n| reserved(n) || tabs.iter().any(|t| same(&t.name, n)));
             let at = match after {
                 Some(a) => Self::tab_index(tabs, a)? + 1,
@@ -256,15 +332,12 @@ impl RibbonLayout {
     /// Add a custom group at the end of a tab. Returns its name.
     pub fn new_group(&mut self, tab: &str, name: Option<&str>) -> Result<String, String> {
         let name = match name {
-            Some(n) => clean_name(n).ok_or("a group needs a name")?,
+            Some(n) => typed_name(n, "a group needs a name")?,
             None => "New Group".to_string(),
         };
         self.edit(|tabs| {
             let i = Self::tab_index(tabs, tab)?;
             let t = tabs.get_mut(i).ok_or("no such tab")?;
-            if t.groups.len() >= MAX_GROUPS {
-                return Err("too many groups on this tab".into());
-            }
             let name = unique(&name, |n| t.groups.iter().any(|g| same(&g.name, n)));
             t.groups.push(CustomGroup { name: name.clone(), commands: Vec::new() });
             Ok(name)
@@ -283,9 +356,6 @@ impl RibbonLayout {
             let g = t.groups.get_mut(j).ok_or("no such group")?;
             if g.commands.iter().any(|c| c == id) {
                 return Ok(false);
-            }
-            if g.commands.len() >= MAX_COMMANDS {
-                return Err("too many commands in this group".into());
             }
             let at = after.and_then(|a| g.commands.iter().position(|c| c == a)).map_or(g.commands.len(), |p| p + 1);
             g.commands.insert(at, id.to_string());
@@ -322,7 +392,7 @@ impl RibbonLayout {
 
     /// Rename a custom tab or a custom group. Returns the new name.
     pub fn rename(&mut self, tab: &str, group: Option<&str>, to: &str) -> Result<String, String> {
-        let to = clean_name(to).ok_or("the new name is empty")?;
+        let to = typed_name(to, "the new name is empty")?;
         self.edit(|tabs| {
             let i = Self::tab_index(tabs, tab)?;
             match group {
@@ -395,9 +465,6 @@ impl RibbonLayout {
         let mut q: Vec<String> = self.qat().into_iter().map(str::to_string).collect();
         if q.iter().any(|c| c == id) {
             return Ok(false);
-        }
-        if q.len() >= MAX_COMMANDS {
-            return Err("the Quick Access Toolbar is full".into());
         }
         let at = after.and_then(|a| q.iter().position(|c| c == a)).map_or(q.len(), |p| p + 1);
         q.insert(at, id.to_string());

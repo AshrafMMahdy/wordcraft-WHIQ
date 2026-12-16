@@ -1253,8 +1253,17 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
         } else {
             balloons(app, ui, &painter, &rects, &layout, geo.scale, view_rect);
         }
-        // Find › Reading Highlight.
-        let marks: Vec<(Pos, Pos)> = app.session.find_highlights().iter().take(5000).cloned().collect();
+        // Find › Reading Highlight: every match on the pages in view (the matches are in document order, so the first one in
+        // view is found by halving, and a long document's thousands of matches cost only the ones shown).
+        let in_view: Vec<usize> = rects.iter().enumerate().filter(|(_, r)| r.intersects(view_rect)).map(|(i, _)| i).collect();
+        let marks: Vec<(Pos, Pos)> = match (in_view.first(), in_view.last()) {
+            (Some(&first), Some(&last)) => {
+                let all = app.session.find_highlights();
+                let start = all.partition_point(|(_, b)| layout.page_of(b).is_some_and(|p| p < first));
+                all.iter().skip(start).take_while(|(a, _)| layout.page_of(a).is_none_or(|p| p <= last)).cloned().collect()
+            }
+            _ => Vec::new(),
+        };
         for (a, b) in &marks {
             for (pi, r) in layout.selection_rects(&app.session.doc, a, b, app.session.page_hint) {
                 if let Some(pr) = rects.get(pi) {
@@ -1653,7 +1662,7 @@ fn balloons(app: &mut WordApp, ui: &mut Ui, painter: &egui::Painter, rects: &[Re
         by_page.entry(c.page).or_default().push((c.x, c.top + c.height, Balloon::Comment(id), pos));
     }
     let formats = if m.formatting { wordcraft_engine::cmd::review::format_changes(&app.session) } else { Vec::new() };
-    for (pos, author, props) in formats.into_iter().take(500) {
+    for (pos, author, props) in formats {
         let Some(c) = layout.caret_on(&pos, app.session.page_hint) else { continue };
         let what = crate::panes::describe_props(&props).join(", ");
         let text = if what.is_empty() { tl!("Formatted").to_string() } else { format!("{}: {what}", tl!("Formatted")) };
@@ -1661,7 +1670,7 @@ fn balloons(app: &mut WordApp, ui: &mut Ui, painter: &egui::Painter, rects: &[Re
     }
     // Each end of a tracked move.
     let moves = if m.insertions_deletions { wordcraft_engine::cmd::review::move_changes(&app.session) } else { Vec::new() };
-    for (pos, author, from) in moves.into_iter().take(500) {
+    for (pos, author, from) in moves {
         let Some(c) = layout.caret_on(&pos, app.session.page_hint) else { continue };
         let text = if from { tl!("Moved from") } else { tl!("Moved to") }.to_string();
         by_page.entry(c.page).or_default().push((c.x, c.top + c.height, Balloon::Format(author, text), pos));

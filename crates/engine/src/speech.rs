@@ -19,8 +19,6 @@ use wordcraft_doc::{Document, InlineObject, Pos};
 
 /// Longest sentence handed to the speech program (longer ones are split at a space).
 const MAX_SENTENCE: usize = 600;
-/// Most sentences in one queue.
-const MAX_SENTENCES: usize = 20_000;
 /// Speed limits (1.0 = the normal speed).
 // AGREED LIMIT (owner, 2026-12-11): 0.5 to 3 times — Read Aloud's voice speed (the desktop app's text to speech); outside, refused in words —
 // why: item 67.6, the owner kept it (Word's slider range is not published) — arbitrary by agreement.
@@ -122,12 +120,10 @@ pub fn sentences(doc: &Document, from: &Pos, to: Option<&Pos>, skip_citations: b
                 }
             }
         }
+        let all: Vec<char> = text.chars().collect();
         for (a, b) in split_sentences(&text) {
-            if out.len() >= MAX_SENTENCES {
-                return out;
-            }
-            let chars: Vec<char> = text.chars().skip(a).take(b - a).collect();
-            let spoken = tidy(&chars.iter().collect::<String>());
+            let Some(span) = all.get(a..b) else { continue };
+            let spoken = tidy(&span.iter().collect::<String>());
             if !spoken.chars().any(char::is_alphanumeric) {
                 continue;
             }

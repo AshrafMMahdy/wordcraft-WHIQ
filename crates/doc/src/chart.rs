@@ -13,11 +13,13 @@ use serde::{Deserialize, Serialize};
 
 /// Most series in a chart.
 // AGREED LIMIT (owner, 2026-11-28): 255 series a chart and 255 characters a title, series name or category label (Excel's own) —
-// a chart command past them is refused in words; a file's are cut — why: item 26 rule 6 — necessary (Excel's own limits).
+// a chart command past them is refused in words; a file's chart past them is not read as an editable chart (it stays as the file's
+// drawing, said where cut) — why: item 26 rule 6 — necessary (Excel's own limits).
 pub const MAX_SERIES: usize = 255;
 /// Most categories (points per series) in a chart.
 // AGREED LIMIT (owner, 2026-11-28): 4000 points a series, 100,000 cells (series × points) a chart — a chart command past them is
-// refused in words; a file's are cut — why: item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because the chart
+// refused in words; a file's chart past them is not read as an editable chart (it stays as the file's drawing, said where cut) — why:
+// item 26 rule 5, "Timers, memory, and safety - agreed" — necessary because the chart
 // drawing reads every cell.
 pub const MAX_POINTS: usize = 4000;
 /// Most cells (series × categories) in a chart: what the chart drawing reads at most.

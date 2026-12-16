@@ -14,7 +14,7 @@
 //! text alternative on every desktop platform; formats of other names (Word's "Office Open XML"
 //! with OMML, #1297) it can't, so they aren't offered.
 
-use wordcraft_engine::cmd::paste::MAX_PASTE_BYTES;
+use wordcraft_engine::cmd::paste::max_paste_bytes;
 use wordcraft_ui_egui::paste_picture::ClipboardPicture;
 
 fn open() -> Option<arboard::Clipboard> {
@@ -55,16 +55,18 @@ pub fn text() -> Option<String> {
     open()?.get_text().ok()
 }
 
-/// The clipboard's HTML (Windows: the fragment of its "HTML Format"), if not too large.
+/// The clipboard's HTML (Windows: the fragment of its "HTML Format"), whole: the paste command refuses one past the memory
+/// budget in words.
 pub fn html() -> Option<String> {
-    open()?.get().html().ok().filter(|h| h.len() <= MAX_PASTE_BYTES)
+    open()?.get().html().ok()
 }
 
 /// The clipboard's RTF: Windows ("Rich Text Format") and Wayland (`text/rtf`); not offered by
 /// arboard, so read here.
 pub fn rtf() -> Option<String> {
     let bytes = platform::rtf()?;
-    if bytes.len() > MAX_PASTE_BYTES {
+    // Read within this process's memory budget (the paste commands' own figure); past it the paste takes the HTML or the text.
+    if bytes.len() > max_paste_bytes() {
         return None;
     }
     // RTF is 7-bit by the spec; stray 8-bit bytes become replacement characters.
@@ -152,7 +154,7 @@ mod platform {
         }
         let offered = formats();
         let mime = ["text/rtf", "application/rtf", "text/richtext"].into_iter().find(|m| offered.iter().any(|o| o == m))?;
-        read(mime, super::MAX_PASTE_BYTES as u64)
+        read(mime, super::max_paste_bytes() as u64)
     }
 
     pub fn encoded_picture() -> Option<Vec<u8>> {
@@ -172,13 +174,13 @@ mod platform {
     pub fn formats() -> Vec<String> {
         let Ok(_open) = Clipboard::new_attempts(10) else { return Vec::new() };
         // Standard formats are named too (CF_BITMAP, CF_UNICODETEXT…).
-        EnumFormats::new().take(64).filter_map(raw::format_name_big).collect()
+        EnumFormats::new().filter_map(raw::format_name_big).collect()
     }
 
     pub fn rtf() -> Option<Vec<u8>> {
         let format = raw::register_format("Rich Text Format")?;
         let _open = Clipboard::new_attempts(10).ok()?;
-        if raw::size(format.get()).is_none_or(|n| n.get() > super::MAX_PASTE_BYTES) {
+        if raw::size(format.get()).is_none_or(|n| n.get() > super::max_paste_bytes()) {
             return None;
         }
         let mut out = Vec::new();
