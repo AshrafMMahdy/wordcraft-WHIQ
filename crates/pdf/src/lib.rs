@@ -56,6 +56,10 @@ use wordcraft_metafile::{Picture, PlacedItem};
 /// Largest page side we write (200", the PDF limit).
 const MAX_SIDE: f32 = 14_400.0;
 /// Largest picture side we embed (pixels).
+// AGREED LIMIT (owner, 2026-11-28): 30,000 px a side of a picture embedded in a PDF, and 4,096 tiles of a tiled page picture — a larger
+// picture is not embedded, and a finer tiling is stretched instead, and the answer says so — why: item 26 rule 5 (classified in item 76),
+// a picture is decoded whole and each tile is a drawing — necessary because a damaged picture can claim any size; real pictures and tiles
+// stay far below.
 const MAX_IMAGE_SIDE: u32 = 30_000;
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -191,8 +195,11 @@ fn export_streaming_inner(
     loop {
         match write_attempt_streaming(doc, lo, opts, chosen, survey.as_ref(), &outlined)? {
             Attempt::Done(bytes) => return Ok(bytes),
-            Attempt::BadFont(id, msg) if outlined.len() < MAX_OUTLINED_FONTS && outlined.insert(id) => {
+            // (every font that cannot be embedded is drawn as outlines, however many: item 76, past 32 the whole PDF failed; each
+            // font is tried once, so the retries end with the document's fonts)
+            Attempt::BadFont(id, msg) if outlined.insert(id) => {
                 log::warn!("PDF: {msg}; its text is drawn as outlines");
+                wordcraft_doc::notes::note(format!("{msg}: its text is drawn as outlines in the PDF (sharp, but not selectable or searchable)"));
             }
             Attempt::BadFont(_, msg) => return Err(PdfError::Write(msg)),
         }
@@ -384,16 +391,15 @@ fn export_layout_inner(doc: &Document, lay: &DocLayout, opts: &PdfOptions) -> Re
     loop {
         match write_attempt(doc, lay, opts, &pages, &outlined)? {
             Attempt::Done(bytes) => return Ok(bytes),
-            Attempt::BadFont(id, msg) if outlined.len() < MAX_OUTLINED_FONTS && outlined.insert(id) => {
+            Attempt::BadFont(id, msg) if outlined.insert(id) => {
                 log::warn!("PDF: {msg}; its text is drawn as outlines");
+                wordcraft_doc::notes::note(format!("{msg}: its text is drawn as outlines in the PDF (sharp, but not selectable or searchable)"));
             }
             Attempt::BadFont(_, msg) => return Err(PdfError::Write(msg)),
         }
     }
 }
 
-/// How many unsubsettable fonts we fall back to outlines for before giving up.
-const MAX_OUTLINED_FONTS: usize = 32;
 
 /// One try at writing the PDF.
 enum Attempt {
@@ -1176,7 +1182,7 @@ impl Exporter<'_> {
         }
         let kind: TagKind = match self.doc.para(story, path).map(|p| self.doc.styles.resolve_para(&p.props).outline_level) {
             Some(Some(l)) if l < 6 => {
-                let title = self.doc.para(story, path).map(|p| self.title_text(p, pl).trim().chars().take(200).collect::<String>());
+                let title = self.doc.para(story, path).map(|p| self.title_text(p, pl).trim().to_string());
                 Tag::Hn(NonZeroU16::new(u16::from(l) + 1).unwrap_or(NonZeroU16::MIN), title).into()
             }
             _ => Tag::P.into(),
@@ -1470,7 +1476,13 @@ impl Exporter<'_> {
             .and_then(|b| image::ImageReader::new(std::io::Cursor::new(b.as_slice())).with_guessed_format().ok()?.into_dimensions().ok());
         if let Some((pw, ph)) = dims.filter(|_| pic.fill_type.eq_ignore_ascii_case("tile")) {
             let (tw, th) = (pw as f32 * 0.75, ph as f32 * 0.75);
-            if tw >= 1.0 && th >= 1.0 && (w / tw).ceil() * (h / th).ceil() <= MAX_TILES {
+            let tiles = (w / tw.max(1.0)).ceil() * (h / th.max(1.0)).ceil();
+            if tiles > MAX_TILES {
+                wordcraft_doc::notes::note(format!(
+                    "the page's tiled picture would take {tiles} tiles, past the {MAX_TILES} the PDF draws: it is stretched over the page instead"
+                ));
+            }
+            if tw >= 1.0 && th >= 1.0 && tiles <= MAX_TILES {
                 let mut y = 0.0;
                 while y < h {
                     let mut x = 0.0;
@@ -1688,9 +1700,8 @@ impl Exporter<'_> {
             prev.2 = prev.2.max(x1);
             return;
         }
-        if self.links.len() < 10_000 {
-            self.links.push((x0, y0, x1, y1, link.to_string()));
-        }
+        // (every link: item 76, past 10,000 they were not written, without a word)
+        self.links.push((x0, y0, x1, y1, link.to_string()));
     }
 
     /// Where a bookmark is: (output page, x, y) — the page and line its start lands on, which
@@ -1784,7 +1795,8 @@ impl Exporter<'_> {
             let Placed::Lines { story: StoryRef::Body, path, para, l0: 0, x, y, .. } = it else { continue };
             let Some(p) = self.doc.para(StoryRef::Body, path) else { continue };
             let Some(level) = self.doc.styles.resolve_para(&p.props).outline_level else { continue };
-            let title: String = self.title_text(p, para).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
+            // (whole: item 76, bookmark titles and the watermark were cut at 200 characters without a word)
+            let title: String = self.title_text(p, para).split_whitespace().collect::<Vec<_>>().join(" ");
             if title.is_empty() {
                 continue;
             }
@@ -1797,7 +1809,7 @@ impl Exporter<'_> {
     fn watermark(&mut self, s: &mut Surface, wm: &wordcraft_doc::Watermark, w: f32, h: f32) {
         let r = wordcraft_fonts::word::resolve(&wm.font, false, false);
         let face = r.face;
-        let text: String = wm.text.chars().take(200).collect();
+        let text: String = wm.text.clone();
         let shaped = wordcraft_fonts::shape(&face, &text, &[], |c| c);
         let upem = face.upem.max(1.0) as f32;
         let raw_w: f32 = shaped.iter().map(|g| g.x_advance as f32).sum::<f32>() / upem;
@@ -1904,6 +1916,9 @@ struct Vector {
 /// Parses a metafile and embeds its bitmaps. None when the picture has no usable size.
 fn build_vector(bytes: &[u8]) -> Option<Vector> {
     let mut pic = wordcraft_metafile::parse(bytes).ok()?;
+    if pic.cut {
+        wordcraft_doc::notes::note("an EMF/WMF picture is past what WordCraft draws of one (200,000 items, 4,096 objects, 40 megapixels a bitmap, 2,000,000 path steps, 256 MB): the rest of it is not drawn");
+    }
     if !pic.has_size() {
         return None;
     }
@@ -1984,14 +1999,20 @@ fn path_from(b: &kurbo::BezPath) -> Option<Path> {
 fn load_image(data: &Arc<Vec<u8>>) -> Option<Image> {
     let fmt = image::guess_format(data).ok()?;
     // The side check below used to run only after a full decode; applying it as a decode limit
-    // rejects a small file that declares a huge image at header time instead. The default
-    // allocation cap (512 MB, what `load_from_memory_with_format` applied) stays in force.
+    // rejects a small file that declares a huge image at header time instead. The allocation is
+    // bounded by this process's memory budget (item 76: the library's 512 MB default).
     let mut reader = image::ImageReader::new(std::io::Cursor::new(data.as_slice())).with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_IMAGE_SIDE);
     limits.max_image_height = Some(MAX_IMAGE_SIDE);
+    limits.max_alloc = Some(wordcraft_doc::memory::budget());
     reader.limits(limits);
-    let dec = reader.decode().ok()?;
+    let Ok(dec) = reader.decode() else {
+        wordcraft_doc::notes::note(format!(
+            "a picture could not be put in the PDF: it does not decode, or is past {MAX_IMAGE_SIDE} px a side or this process's memory budget"
+        ));
+        return None;
+    };
     let (w, h) = (dec.width(), dec.height());
     if w == 0 || h == 0 || w > MAX_IMAGE_SIDE || h > MAX_IMAGE_SIDE {
         return None;

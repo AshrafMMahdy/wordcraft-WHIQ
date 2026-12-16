@@ -234,6 +234,9 @@ pub fn metafile_size(bytes: &[u8]) -> Option<(f32, f32, &'static str)> {
         return None;
     }
     let pic = wordcraft_metafile::parse(bytes).ok()?;
+    if pic.cut {
+        wordcraft_doc::notes::note("an EMF/WMF picture is past what WordCraft draws of one (200,000 items, 4,096 objects, 40 megapixels a bitmap, 2,000,000 path steps, 256 MB): the rest of it is not drawn");
+    }
     let (w, h) = (pic.width, pic.height);
     if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
         return None;
@@ -292,6 +295,9 @@ fn vector_for(doc: &Document, key: &str) -> Option<Arc<Vector>> {
 /// Parses a metafile and decodes its bitmaps. None when the picture has no usable size.
 fn build_vector(bytes: &[u8]) -> Option<Vector> {
     let mut pic = wordcraft_metafile::parse(bytes).ok()?;
+    if pic.cut {
+        wordcraft_doc::notes::note("an EMF/WMF picture is past what WordCraft draws of one (200,000 items, 4,096 objects, 40 megapixels a bitmap, 2,000,000 path steps, 256 MB): the rest of it is not drawn");
+    }
     if !pic.has_size() {
         return None;
     }
@@ -359,6 +365,9 @@ fn device_pixel(view: Affine) -> f64 {
 }
 
 /// Largest page-background picture decoded, in pixels (hostile files).
+// AGREED LIMIT (owner, 2026-11-28): 64 megapixels of a page's background picture — a larger one is not drawn and the answer says so — why:
+// item 26 rule 5 (classified in item 76), it is decoded whole for every page drawn — necessary because a damaged picture can claim any
+// size; a real page background is a few megapixels.
 const MAX_BACKGROUND_PIXELS: u64 = 64 * 1024 * 1024;
 
 /// Draw the page's picture or texture fill (Design › Page Color › Fill Effects) behind the content:
@@ -368,6 +377,13 @@ fn draw_page_picture(ctx: &mut RenderContext, doc: &Document, page: &Page, view:
     let Some(bytes) = doc.media.get(&pic.media) else { return };
     match image_size(&bytes) {
         Some((w, h)) if w > 0 && h > 0 && (w as u64) * (h as u64) <= MAX_BACKGROUND_PIXELS => {}
+        Some((w, h)) if w > 0 && h > 0 => {
+            wordcraft_doc::notes::note(format!(
+                "the page's background picture is {w} x {h} pixels, past the {} megapixels drawn: it is not drawn",
+                MAX_BACKGROUND_PIXELS >> 20
+            ));
+            return;
+        }
         _ => return,
     }
     let Some(pm) = pixmap_for(doc, &pic.media) else { return };

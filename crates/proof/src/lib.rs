@@ -182,10 +182,8 @@ pub fn user_dictionary() -> Vec<String> {
 
 /// Longest custom-dictionary word kept, in characters (mirrors `file.options` validation).
 pub const MAX_CUSTOM_WORD_CHARS: usize = 64;
-/// Most custom-dictionary words read from one file (caps a hostile file).
-const MAX_CUSTOM_WORDS: usize = 100_000;
-/// Largest custom-dictionary file read, in bytes (caps a hostile file).
-const MAX_CUSTOM_FILE_BYTES: u64 = 1_000_000;
+// (A custom dictionary is read whole and every word kept: item 76, past 1 MB or 100,000 words the rest was dropped without a word; the
+// words are held in memory either way.)
 
 /// `w` as a custom-dictionary word: trimmed and lower-cased, or `None` when it isn't a single
 /// word of at most [`MAX_CUSTOM_WORD_CHARS`] characters (empty, spaces, control characters, or
@@ -202,20 +200,18 @@ pub fn custom_word(w: &str) -> Option<String> {
     Some(w.to_lowercase())
 }
 
-/// The valid words of the custom-dictionary file at `path`, reading at most
-/// [`MAX_CUSTOM_FILE_BYTES`] of it and keeping at most [`MAX_CUSTOM_WORDS`]. A missing or
-/// unreadable file reads as no words.
+/// The valid words of the custom-dictionary file at `path`, all of them. A missing or unreadable
+/// file reads as no words.
 fn read_dictionary_file(path: &std::path::Path) -> Vec<String> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    let Ok(file) = std::fs::File::open(path) else { return Vec::new() };
-    // `take` bounds the read itself, so a huge file is never read whole.
-    if file.take(MAX_CUSTOM_FILE_BYTES).read_to_end(&mut bytes).is_err() {
+    let Ok(mut file) = std::fs::File::open(path) else { return Vec::new() };
+    if file.read_to_end(&mut bytes).is_err() {
         return Vec::new();
     }
     // Lossy: a cut multi-byte tail becomes U+FFFD and is skipped by validation below,
     // instead of discarding the whole file.
-    String::from_utf8_lossy(&bytes).lines().filter_map(custom_word).take(MAX_CUSTOM_WORDS).collect()
+    String::from_utf8_lossy(&bytes).lines().filter_map(custom_word).collect()
 }
 
 /// Read custom-dictionary words from a file into the user dictionary (one word per line;
@@ -226,9 +222,6 @@ pub fn load_user_dictionary(path: &std::path::Path) -> Vec<String> {
     let mut set = user_words().write().unwrap_or_else(|e| e.into_inner());
     let mut added = Vec::new();
     for w in words {
-        if set.len() >= MAX_CUSTOM_WORDS {
-            break;
-        }
         if set.insert(w.clone()) {
             added.push(w);
         }
@@ -252,9 +245,6 @@ pub fn save_user_dictionary(path: &std::path::Path, removed: &[String]) -> std::
         let mut set = user_words().write().unwrap_or_else(|e| e.into_inner());
         let mut changed = false;
         for w in on_disk {
-            if set.len() >= MAX_CUSTOM_WORDS {
-                break;
-            }
             if !removed.contains(&w) && set.insert(w) {
                 changed = true;
             }

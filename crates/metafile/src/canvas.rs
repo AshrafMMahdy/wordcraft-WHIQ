@@ -205,6 +205,8 @@ pub(crate) struct Canvas {
     in_path: bool,
     path: Vec<Op>,
     full: bool,
+    /// Something was left out past a bound without stopping the parse (an object, path operations).
+    cut: bool,
 }
 
 impl Canvas {
@@ -228,12 +230,18 @@ impl Canvas {
             in_path: false,
             path: Vec::new(),
             full: false,
+            cut: false,
         }
     }
 
     /// True once the item cap is hit; the readers stop there and keep what they have.
     pub fn full(&self) -> bool {
         self.full
+    }
+
+    /// The parse stopped at a bound, or left something out past one.
+    pub fn cut(&self) -> bool {
+        self.full || self.cut
     }
 
     fn push(&mut self, raw: Raw) {
@@ -351,7 +359,7 @@ impl Canvas {
                     *s = Some(obj);
                 }
             }
-            Some(_) => {}
+            Some(_) => self.cut = true,
             None => match self.free.pop_first() {
                 Some(i) => {
                     #[cfg(test)]
@@ -363,7 +371,7 @@ impl Canvas {
                     }
                 }
                 None if self.objects.len() < MAX_OBJECTS => self.objects.push(Some(obj)),
-                None => {}
+                None => self.cut = true,
             },
         }
     }
@@ -431,6 +439,7 @@ impl Canvas {
     fn push_path_ops(&mut self, ops: impl IntoIterator<Item = Op>) {
         for op in ops {
             if self.path.len() >= MAX_PATH_OPS {
+                self.cut = true;
                 return;
             }
             self.path.push(op);

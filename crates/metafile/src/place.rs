@@ -6,6 +6,8 @@ use kurbo::{Affine, BezPath, Rect, Shape};
 use crate::{Item, Picture, Seg};
 
 /// Largest bitmap side the renderers draw: within the PDF image limit and the rasteriser's 16-bit sides.
+// AGREED LIMIT (owner, 2026-11-28): 30,000 px a side of a bitmap in a metafile — the PDF image limit and the rasteriser's 16-bit sides —
+// why: item 26 rule 6 (classified in item 76) — necessary (the formats' own).
 pub const MAX_BITMAP_SIDE: u32 = 30_000;
 /// Placed coordinates past this (target units) are far off any page; such items are left out.
 const MAX_COORD: f64 = 1e6;

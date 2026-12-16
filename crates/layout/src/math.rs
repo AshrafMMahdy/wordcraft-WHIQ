@@ -362,6 +362,9 @@ struct Ctx {
     node_stack: Vec<usize>,
 }
 
+// AGREED LIMIT (owner, 2026-11-28): 200,000 parts of one equation laid out — past it the rest is not drawn and the answer says so — why:
+// item 26 rule 5 (classified in item 76), as the equation readers' own bounds — necessary because a damaged equation can repeat without
+// end; real ones take hundreds.
 const MAX_NODES: usize = 200_000;
 
 /// Constants as fractions of the em when there's no `MATH` table.
@@ -548,6 +551,7 @@ impl Ctx {
         for (i, n) in a.iter().enumerate() {
             self.nodes += 1;
             if self.nodes > MAX_NODES {
+                wordcraft_doc::notes::note(format!("an equation has more than {MAX_NODES} parts: the rest is not drawn"));
                 break;
             }
             let path = self.path.clone();
@@ -1485,7 +1489,7 @@ impl Ctx {
         // Each row: segments split at `&`.
         let mut segs_rows: Vec<Vec<Bx>> = Vec::new();
         let mut row_paths = Vec::new();
-        for (ri, r) in rows.iter().take(1000).enumerate() {
+        for (ri, r) in rows.iter().enumerate() {
             self.path.push((me, ri));
             row_paths.push(self.path.clone());
             let atoms = if r.is_empty() { vec![(self.placeholder(st), 0)] } else { self.row(r, st, d, 0) };
@@ -1554,7 +1558,7 @@ impl Ctx {
     fn numbered(&mut self, rows: &[Arg], st: St, avail: f32, counter: &mut u32) -> Bx {
         let em = self.em(st);
         let parts: Vec<(Arg, Arg, usize)> =
-            rows.iter().take(1000).map(|r| split_number(r).unwrap_or_else(|| (r.clone(), Vec::new(), usize::MAX))).collect();
+            rows.iter().map(|r| split_number(r).unwrap_or_else(|| (r.clone(), Vec::new(), usize::MAX))).collect();
         self.node_stack.push(0);
         let eq_rows: Vec<Arg> = parts.iter().map(|(e, _, _)| e.clone()).collect();
         let (eq, bases) = self.eq_rows(&eq_rows, st, 1);
@@ -1810,7 +1814,7 @@ impl Ctx {
         let em = self.em(st);
         let mut cells: Vec<Vec<Bx>> = Vec::new();
         let mut flat = 0usize;
-        for r in rows.iter().take(1000) {
+        for r in rows.iter() {
             let mut row = Vec::new();
             for (ci, c) in r.iter().enumerate() {
                 if ci < 64 {

@@ -162,6 +162,9 @@ pub fn contour_area(r: Rect, float: &Float, outline: &[(f32, f32)]) -> Option<(R
 }
 
 /// Largest picture (each side, pixels) whose transparency is looked at.
+// AGREED LIMIT (owner, 2026-11-28): 8,192 px a side of a picture traced for Tight or Through wrapping — a larger one wraps by its box and
+// the answer says so — why: item 26 rule 5 (classified in item 76), every pixel is looked at on each layout — necessary because a
+// damaged picture can claim any size; Word itself traces a reduced picture.
 const MAX_PICTURE_SIDE: u32 = 8192;
 
 /// The outline of a picture's opaque pixels within `crop` (left, top, right, bottom fractions),
@@ -176,9 +179,14 @@ pub fn picture_outline(bytes: &[u8], crop: [f32; 4]) -> Option<Vec<(f32, f32)>> 
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_PICTURE_SIDE);
     limits.max_image_height = Some(MAX_PICTURE_SIDE);
-    limits.max_alloc = Some(512 << 20);
+    limits.max_alloc = Some(wordcraft_doc::memory::budget());
     reader.limits(limits);
-    let img = reader.decode().ok()?;
+    let Ok(img) = reader.decode() else {
+        wordcraft_doc::notes::note(format!(
+            "a picture set to Tight or Through wrapping is past {MAX_PICTURE_SIDE} px a side (or does not decode): text wraps around its box"
+        ));
+        return None;
+    };
     if !img.color().has_alpha() {
         return None;
     }

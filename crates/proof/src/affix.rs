@@ -27,6 +27,8 @@ use crate::patterns::{FxHasher, FxMap};
 
 const MAGIC: &str = "WCAFF1";
 /// Longest word (in bytes) looked up; longer input is never a dictionary word.
+// AGREED LIMIT (owner, 2026-11-28): 120 bytes a dictionary word — the compiled dictionary format's own (its stems are stored within it),
+// so a longer word is never one of its words — why: item 26 rule 6 (classified in item 76) — necessary (the format's own).
 pub const MAX_WORD_BYTES: usize = 120;
 /// Empty slot in the stem hash table.
 const EMPTY: u32 = u32::MAX;

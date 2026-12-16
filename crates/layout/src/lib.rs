@@ -662,6 +662,9 @@ impl Totals {
 
 /// The most extra layout passes for page totals in the body: a total that changes the page
 /// count (its digits pushing text to another page) is tried again, this many times at most.
+// AGREED LIMIT (owner, 2026-11-28): 3 layout passes for page totals and for footnotes numbered on each page, 64 re-layouts of one paragraph for the page numbers and wrap areas it runs onto, and column balancing over 16 pages in 12 passes — why: item 26 rule 5 (classified in item 76), each pass lays out the pages again; the
+// numbers change a line's width by a digit at most, so a pass past these does not change the result Word would show — necessary because
+// a document whose totals and pages chase each other would otherwise be laid out without end.
 const MAX_TOTAL_PASSES: usize = 3;
 
 /// A layout pass: finished, or to be done again with the page totals it found.
@@ -1570,6 +1573,10 @@ fn separator_rules(blocks: &Blocks, items: &[Placed]) -> Vec<Placed> {
     rules
 }
 /// The most pages added after the body for footnotes still continuing.
+// AGREED LIMIT (owner, 2026-11-28): 10,000 pages added after the body for footnotes still continuing, and 200,000 repeated header rows of
+// one table — past them the rest of the note runs off the last page, or the header rows are not repeated, and the answer says so — why:
+// item 26 rule 5 (classified in item 76), each is a page or row laid out again — necessary because a damaged file can make either grow
+// without end; a real document stays far below.
 const MAX_NOTE_PAGES: usize = 10_000;
 
 /// A footnote waiting for the bottom of a page: its items laid out from y = 0, and its height.
@@ -2705,6 +2712,11 @@ fn place_endnotes(ctx: &mut Ctx, pb: &mut PageBuilder, ids: Vec<u32>, block: usi
         let mut note = NoteBox { id, items, h, cont: false };
         loop {
             let room = pb.bottom - pb.y;
+            if added >= MAX_NOTE_PAGES && note.h > room + 0.01 {
+                wordcraft_doc::notes::note(format!(
+                    "a footnote continues past the {MAX_NOTE_PAGES} pages laid out after the body for it: the rest runs off the last page"
+                ));
+            }
             let cut = if note.h <= room + 0.01 || added >= MAX_NOTE_PAGES {
                 None
             } else {
@@ -3937,6 +3949,9 @@ fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc::Table, bl
             if !header_rows.contains(&ri) && header_repeats < MAX_HEADER_REPEATS {
                 for hr in &header_rows {
                     if header_repeats >= MAX_HEADER_REPEATS {
+                        wordcraft_doc::notes::note(format!(
+                            "a table repeats its header rows more than {MAX_HEADER_REPEATS} times: they are not repeated on the later pages"
+                        ));
                         break;
                     }
                     if let Some(h) = tl.rows.get(*hr) {

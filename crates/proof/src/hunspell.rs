@@ -14,8 +14,10 @@ use std::sync::RwLock;
 
 use crate::affix::AffixDict;
 
-/// Largest `.aff` or `.dic` file read (real ones are a few MB).
-const MAX_FILE: u64 = 64 << 20;
+/// Largest `.aff` or `.dic` file read: this process's memory budget (item 76: 64 MiB, refused naming only the file's size).
+fn max_file() -> u64 {
+    wordcraft_doc::memory::budget()
+}
 
 /// An extra directory searched first (a setting), set by the front end.
 static EXTRA_DIR: RwLock<Option<PathBuf>> = RwLock::new(None);
@@ -118,8 +120,14 @@ pub fn find_in(dir: &Path, names: &[&str]) -> Option<(PathBuf, PathBuf)> {
 pub fn load(aff: &Path, dic: &Path) -> Result<AffixDict, String> {
     let read = |p: &Path| -> Result<Vec<u8>, String> {
         let len = std::fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?.len();
-        if len > MAX_FILE {
-            return Err(format!("{}: too large ({len} bytes)", p.display()));
+        let most = max_file();
+        if len > most {
+            return Err(format!(
+                "{}: {} MB, more than this process's memory budget of {} MB (a dictionary is read whole)",
+                p.display(),
+                len.div_ceil(1 << 20),
+                most >> 20
+            ));
         }
         std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))
     };

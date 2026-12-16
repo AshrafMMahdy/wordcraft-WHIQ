@@ -9,6 +9,7 @@ description = "WordCraft proofing per language: spelling, suggestions, grammar c
 workspace = true
 
 [dependencies]
+wordcraft-doc = { workspace = true }
 log = { workspace = true }
 miniz_oxide = "0.8"
 

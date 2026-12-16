@@ -37,9 +37,7 @@ const STRIPE: f32 = 3.0;
 const EDGE: f32 = 12.0;
 /// Smallest card height when cards have to be clipped to fit a page.
 const MIN_CARD: f32 = 18.0;
-const MAX_BALLOONS: usize = 5_000;
-const MAX_REPLIES: usize = 200;
-const MAX_PARENT_CHAIN: usize = 64;
+// (Every comment balloon and reply: item 76, past 5,000 / 200 they were not drawn, without a word.)
 
 /// Path given to the synthetic author-name paragraphs: no paragraph of the comment's story has it.
 const HEADER_PATH: u32 = u32::MAX;
@@ -58,7 +56,8 @@ struct Card {
 /// The thread a comment belongs to: the comment at the top of its parent chain.
 fn root(doc: &Document, id: u32) -> u32 {
     let mut cur = id;
-    for _ in 0..MAX_PARENT_CHAIN {
+    // (as far as the comments go; a loop stops at their number — item 76: it stopped at 64)
+    for _ in 0..doc.comments.len() {
         match doc.comments.get(&cur).and_then(|c| c.parent) {
             Some(p) if p != cur && doc.comments.contains_key(&p) => cur = p,
             _ => break,
@@ -80,9 +79,6 @@ pub fn anchors(doc: &Document) -> Vec<(u32, Pos)> {
                 continue;
             }
             out.push((*id, Pos { story: StoryRef::Body, path: path.clone(), off }));
-            if out.len() >= MAX_BALLOONS {
-                return out;
-            }
         }
     }
     out
@@ -95,9 +91,7 @@ pub fn replies(doc: &Document) -> BTreeMap<u32, Vec<u32>> {
         let r = root(doc, *id);
         if r != *id {
             let v = m.entry(r).or_default();
-            if v.len() < MAX_REPLIES {
-                v.push(*id);
-            }
+            v.push(*id);
         }
     }
     m

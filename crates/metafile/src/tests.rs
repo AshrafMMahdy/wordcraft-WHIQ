@@ -884,6 +884,7 @@ fn place_fits_the_frame_scales_strokes_and_drops_far_paths() {
             Item::Path { segs: vec![Seg::Move(0.0, 0.0), Seg::Line(10.0, 10.0)], fill: None, stroke: Some(([0, 0, 0, 255], 4.0)), even_odd: true },
             Item::Path { segs: vec![Seg::Move(0.0, 0.0), Seg::Line(2e6, 0.0)], fill: None, stroke: None, even_odd: true },
         ],
+        cut: false,
     };
     let placed = pic.place(kurbo::Rect::new(0.0, 0.0, 200.0, 100.0), [0.0; 4]);
     assert_eq!(placed.len(), 1);
@@ -904,6 +905,7 @@ fn place_keeps_only_finite_bounded_bitmaps_with_area() {
             bitmap([0.0, 0.0, f32::INFINITY, 10.0]),
             bitmap([10.0, 5.0, 10.0, 10.0]),
         ],
+        cut: false,
     };
     let placed = pic.place(kurbo::Rect::new(0.0, 0.0, 200.0, 100.0), [0.0; 4]);
     assert_eq!(placed.len(), 1);
@@ -923,7 +925,7 @@ fn take_pixels_returns_only_drawable_bitmaps() {
     assert_eq!(wide.take_pixels(), None);
     let mut path = Item::Path { segs: Vec::new(), fill: None, stroke: None, even_odd: false };
     assert_eq!(path.take_pixels(), None);
-    let pic = |width: f32, height: f32| crate::Picture { width, height, items: Vec::new() };
+    let pic = |width: f32, height: f32| crate::Picture { width, height, items: Vec::new(), cut: false };
     assert!(pic(1.0, 2.0).has_size());
     assert!(!pic(0.0, 2.0).has_size() && !pic(f32::NAN, 2.0).has_size() && !pic(1.0, f32::INFINITY).has_size());
 }

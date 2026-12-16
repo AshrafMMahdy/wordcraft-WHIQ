@@ -114,9 +114,9 @@ pub fn cell_margins(doc: &wordcraft_doc::Document, t: &Table, row: usize, cell: 
     t.rows.get(row).and_then(|r| r.cells.get(cell)).and_then(|c| c.props.margins).unwrap_or_else(|| default_margins(t, style.as_ref()))
 }
 
-/// The most paragraphs [`measure_table_columns`] lays out: a huge table is measured by its first
-/// rows only, so AutoFit stays quick.
-const MEASURE_BUDGET: usize = 4000;
+/// The paragraphs [`measure_table_columns`] lays out: all of them, as Word measures every cell for AutoFit (item 76: past 4,000 the
+/// rows were not measured, without a word).
+const MEASURE_BUDGET: usize = usize::MAX;
 /// The line length paragraphs are measured at: wide enough that nothing real wraps.
 const MEASURE_WIDE: f32 = 15_840.0;
 /// What an empty cell's text needs (about a paragraph mark), points.

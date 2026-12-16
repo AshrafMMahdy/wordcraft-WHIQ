@@ -25,6 +25,10 @@ use canvas::Raw;
 use geom::{Op, P};
 pub use place::{MAX_BITMAP_SIDE, PlacedItem};
 
+// AGREED LIMIT (owner, 2026-11-28): an EMF/WMF picture is drawn up to 200,000 items, 4,096 objects, 40 megapixels a bitmap, 1,024 saved
+// states, 2,000,000 path operations and 256 MB of paths and pixels — past them the parse stops and draws what it has, and the answer says
+// so (`Picture::cut`) — why: item 26 rule 5 (classified in item 76), every record of a metafile is replayed on each drawing — necessary
+// because a damaged metafile can repeat records or claim sizes without end; a real one stays far below.
 /// Items kept from one file. Past the cap the parse stops and keeps what it has.
 pub(crate) const MAX_ITEMS: usize = 200_000;
 /// Object table slots (WMF handles, EMF object indices).
@@ -46,6 +50,9 @@ pub struct Picture {
     pub width: f32,
     pub height: f32,
     pub items: Vec<Item>,
+    /// The parse stopped at one of the bounds above (or an object, a path or a bitmap past them was left out): what is drawn is
+    /// incomplete, and the drawing's caller says so.
+    pub cut: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -97,7 +104,10 @@ pub fn parse(bytes: &[u8]) -> Result<Picture, Error> {
     } else {
         return Err(Error::NotMetafile);
     };
-    Ok(build(cv.items, frame))
+    let cut = cv.cut();
+    let mut pic = build(cv.items, frame);
+    pic.cut = cut;
+    Ok(pic)
 }
 
 /// True when the bytes start like a WMF (placeable or plain header) or an EMF.
@@ -114,7 +124,7 @@ fn build(raw: Vec<Raw>, frame: Option<Frame>) -> Picture {
         Some(f) => (f.rect, f.size.unwrap_or((f.rect[2], f.rect[3]))),
         None => match bbox(&raw) {
             Some([x0, y0, x1, y1]) => ([x0, y0, x1 - x0, y1 - y0], (x1 - x0, y1 - y0)),
-            None => return Picture { width: 0.0, height: 0.0, items: Vec::new() },
+            None => return Picture { width: 0.0, height: 0.0, items: Vec::new(), cut: false },
         },
     };
     let sx = if rect[2] > 0.0 { size.0 / rect[2] } else { 1.0 };
@@ -139,7 +149,7 @@ fn build(raw: Vec<Raw>, frame: Option<Frame>) -> Picture {
         }
     });
     let items = items.collect();
-    Picture { width: f(size.0).unwrap_or(0.0), height: f(size.1).unwrap_or(0.0), items }
+    Picture { width: f(size.0).unwrap_or(0.0), height: f(size.1).unwrap_or(0.0), items, cut: false }
 }
 
 fn f(v: f64) -> Option<f32> {

@@ -2236,7 +2236,11 @@ fn break_lines(pl: &mut ParaLayout, env: &ParaEnv, mark_style: u32, level: Optio
             }
             break;
         }
+        // AGREED LIMIT (owner, 2026-11-28): 200,000 lines of one paragraph — the rest is not laid out and the answer says so — why: item 26
+        // rule 5 (classified in item 76), a paragraph is laid out whole on each change — necessary because one paragraph of thousands of
+        // pages is a damaged file; a real one runs a few pages.
         if lines.len() > 200_000 {
+            wordcraft_doc::notes::note("a paragraph runs to more than 200,000 lines: the rest of it is not laid out");
             break;
         }
     }
@@ -2711,7 +2715,8 @@ fn lang_at(runs: &[ProofRun], off: usize) -> wordcraft_proof::ProofLang {
 /// ([`wordcraft_proof::check_text_with`]: what spelling skips, and grammar only with `grammar`),
 /// and none touching a run left unchecked.
 pub fn paragraph_issues(p: &Paragraph, runs: &[ProofRun], spelling: &wordcraft_proof::Options, grammar: bool) -> Vec<wordcraft_proof::Issue> {
-    if p.text.trim().is_empty() || p.text.len() > 100_000 {
+    // (any length: item 76, a paragraph past 100,000 bytes was never checked, without a word)
+    if p.text.trim().is_empty() {
         return Vec::new();
     }
     let text = proof_text(p);
