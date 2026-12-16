@@ -1256,6 +1256,14 @@ impl Styles {
             if out.iter().any(|(m, _): &(&str, &StyleInfo)| *m == n) {
                 break;
             }
+            // the document model's agreed guard on a parent chain, said when it stops one
+            if out.len() == wordcraft_doc::styles::MAX_STYLE_CHAIN {
+                wordcraft_doc::notes::note(format!(
+                    "the ODT style {name} has a chain of more than {} parent styles: the styles past them are not applied (a damaged file)",
+                    wordcraft_doc::styles::MAX_STYLE_CHAIN
+                ));
+                break;
+            }
             out.push((n, s));
             cur = s.parent.as_deref();
         }
@@ -2765,7 +2773,8 @@ mod tests {
             r#"<office:document-styles {NS_T}><office:automatic-styles><style:page-layout style:name="pU"><style:page-layout-properties fo:page-width="21cm" fo:page-height="29.7cm"/></style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name="Standard" style:page-layout-name="pU"/></office:master-styles></office:document-styles>"#
         );
         let doc = import(&package(&content, Some(&styles))).unwrap();
-        assert_eq!(doc.sections().len(), 10_000);
+        // WHIQ (item 76): every section the file starts (they were cut at 10,000)
+        assert_eq!(doc.sections().len(), 20_001);
         let content = format!(
             r#"<office:document-content {NS_T}><office:automatic-styles><style:style style:name="Many" style:family="section"><style:section-properties><style:columns fo:column-count="1000" fo:column-gap="1e30in"/></style:section-properties></style:style></office:automatic-styles><office:body><office:text><text:p>before</text:p><text:section text:style-name="Many"><text:p>cols</text:p></text:section></office:text></office:body></office:document-content>"#
         );

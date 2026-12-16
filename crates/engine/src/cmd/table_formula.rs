@@ -487,9 +487,16 @@ struct Here<'a> {
 }
 
 impl Here<'_> {
-    /// Count `n` more cells read.
+    /// Count `n` more cells read. WHIQ (item 76): no count of ours stops it; every 4,096 cells is a safe point, so a formula a file
+    /// makes long (a field code naming the same table range thousands of times) runs as a job the agent sees and can stop (`cancel`),
+    /// as every long call does — it was refused past 100,000 cells as "Formula too complex".
     fn visit(&self, n: usize) -> Result<(), CmdError> {
-        self.visits.set(self.visits.get().saturating_add(n));
+        let before = self.visits.get();
+        let after = before.saturating_add(n);
+        self.visits.set(after);
+        if before / 4096 != after / 4096 {
+            crate::whiq_progress::check("working out a table formula")?;
+        }
         Ok(())
     }
 
@@ -920,7 +927,7 @@ mod tests {
         assert_eq!(ev(&t, 0, 0, "=-+-+2").unwrap(), 2.0);
         for f in [format!("={}1", "1^".repeat(40)), format!("={}1", "+".repeat(40)), format!("={}1", "-+".repeat(20))] {
             let err = ev(&t, 0, 0, &f).unwrap_err();
-            assert!(err.to_string().contains("nested too deeply"), "{f}: {err}");
+            assert!(err.to_string().contains(&format!("nested more than {MAX_DEPTH} levels deep")), "{f}: {err}");
         }
     }
 }

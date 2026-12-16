@@ -72,6 +72,9 @@ pub(crate) struct Reader<'p> {
     pub doc: Document,
     pub pc: PropCtx,
     revs: HashMap<(u8, String, String, Option<String>), u32>,
+    /// The (author, date) pairs whose kept revision attributes are noted (the first seen wins; a set, so each revision element costs
+    /// one lookup — the kept text was copied and scanned whole for each, n²).
+    noted_revisions: std::collections::HashSet<(String, String)>,
     /// Move ranges (`w:moveFromRangeStart` …) seen so far.
     pub moves: MoveCtx,
     media_by_path: HashMap<String, String>,
@@ -178,6 +181,7 @@ pub(crate) fn read_opened(pkg: &Package) -> Result<Document, DocxError> {
         doc,
         pc: PropCtx::default(),
         revs: HashMap::new(),
+        noted_revisions: std::collections::HashSet::new(),
         moves: MoveCtx::default(),
         media_by_path: HashMap::new(),
         hf_by_path: HashMap::new(),
@@ -670,7 +674,10 @@ impl Reader<'_> {
             RevisionKind::Format => 2,
         };
         // WHIQ: attributes beyond the ones read (`w16du:dateUtc`) are kept for the author and date.
-        if let Some(x) = crate::keep::extra_attrs(e, &["w:id", "w:author", "w:date", "w:name", "w:original"]) {
+        if !self.noted_revisions.contains(&(author.clone(), date.clone()))
+            && let Some(x) = crate::keep::extra_attrs(e, &["w:id", "w:author", "w:date", "w:name", "w:original"])
+        {
+            self.noted_revisions.insert((author.clone(), date.clone()));
             crate::keep::note_revision(&mut self.doc, &author, &date, &x);
         }
         let key = (k, author.clone(), date.clone(), move_name.clone());
@@ -873,10 +880,12 @@ impl Reader<'_> {
         // (every style, and the latent styles whole: item 76, past 10,000 styles or 1 MiB they were dropped without a word — the
         // file's own markup is in memory already)
         sheet.latent_styles = root.child("w:latentStyles").map(|l| l.to_xml());
+        // the ids already in the sheet, to keep the first of each (a set: a lookup in the list per style was n²)
+        let mut ids: std::collections::HashSet<String> = sheet.styles.iter().map(|st| st.id.clone()).collect();
         for s in root.children("w:style") {
             let Some(raw_id) = s.attr("w:styleId").filter(|i| !i.is_empty()) else { continue };
             let id = self.pc.style_id(raw_id);
-            if sheet.get(&id).is_some() {
+            if !ids.insert(id.clone()) {
                 continue;
             }
             let kind = match s.attr("w:type").unwrap_or("paragraph") {

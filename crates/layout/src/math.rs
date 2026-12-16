@@ -1557,8 +1557,7 @@ impl Ctx {
     /// number at the right margin. Automatic numbers (`#` alone) count up from `counter`.
     fn numbered(&mut self, rows: &[Arg], st: St, avail: f32, counter: &mut u32) -> Bx {
         let em = self.em(st);
-        let parts: Vec<(Arg, Arg, usize)> =
-            rows.iter().map(|r| split_number(r).unwrap_or_else(|| (r.clone(), Vec::new(), usize::MAX))).collect();
+        let parts: Vec<(Arg, Arg, usize)> = rows.iter().map(|r| split_number(r).unwrap_or_else(|| (r.clone(), Vec::new(), usize::MAX))).collect();
         self.node_stack.push(0);
         let eq_rows: Vec<Arg> = parts.iter().map(|(e, _, _)| e.clone()).collect();
         let (eq, bases) = self.eq_rows(&eq_rows, st, 1);
@@ -1816,10 +1815,10 @@ impl Ctx {
         let mut flat = 0usize;
         for r in rows.iter() {
             let mut row = Vec::new();
-            for (ci, c) in r.iter().enumerate() {
-                if ci < 64 {
-                    row.push(self.sub(flat, c, st, d));
-                }
+            // every column the equation holds (item 76's review: past 64 they were not drawn, without a word; Word's own 64 is what
+            // an edit is refused at, and a converted equation can hold more)
+            for c in r.iter() {
+                row.push(self.sub(flat, c, st, d));
                 flat += 1;
             }
             cells.push(row);

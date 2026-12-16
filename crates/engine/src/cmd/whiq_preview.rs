@@ -91,7 +91,12 @@ fn options(s: &Session, v: &Value, default_chars: usize, most: usize) -> Result<
         None => wp::PICTURE_BUDGET,
         // WHIQ (item 76): up to this process's memory budget (1 GiB was a number of no one's)
         Some(n) if (1..=wordcraft_doc::memory::budget()).contains(&n) => n,
-        Some(n) => return Err(CmdError::Params(format!("pictureBudget is from 1 byte to this process's memory budget, {} bytes (got {n})", wordcraft_doc::memory::budget()))),
+        Some(n) => {
+            return Err(CmdError::Params(format!(
+                "pictureBudget is from 1 byte to this process's memory budget, {} bytes (got {n})",
+                wordcraft_doc::memory::budget()
+            )));
+        }
     };
     Ok(wp::Options {
         title: title(s, v),

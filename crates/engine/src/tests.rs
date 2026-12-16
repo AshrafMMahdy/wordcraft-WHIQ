@@ -1354,7 +1354,7 @@ fn clipboard_pane_collects_copies_and_pastes_one_undoably() {
 }
 
 #[test]
-fn clipboard_pane_is_capped_and_rejects_bad_indexes() {
+fn clipboard_pane_holds_24_items_and_rejects_bad_indexes() {
     let mut s = s();
     let words: Vec<String> = (0..30).map(|i| format!("w{i}")).collect();
     run(&mut s, "document.setText", json!({"text": words.join(" ")}));
@@ -1377,12 +1377,13 @@ fn clipboard_pane_is_capped_and_rejects_bad_indexes() {
     assert_eq!(text(&s), before);
     assert_eq!(s.clip_history.len(), 24);
 
-    // A huge copy still reaches the clipboard but is not collected.
+    // A huge copy is collected too: the pane holds Office's 24 items, whatever their size (item 76).
     run(&mut s, "document.setText", json!({"text": "x".repeat(3 << 20)}));
     run(&mut s, "select.all", json!({}));
     run(&mut s, "edit.copy", json!({}));
     assert_eq!(s.clipboard_text.len(), 3 << 20);
-    assert_eq!(s.clip_history.items()[0].text, "w29");
+    assert_eq!(s.clip_history.items()[0].text.len(), 3 << 20);
+    assert_eq!(s.clip_history.len(), 24);
 }
 
 #[test]

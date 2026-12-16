@@ -36,7 +36,6 @@ pub use smart_art::smart_art_items;
 pub use wordml2003_write::write as write_wordml2003;
 pub use write::{write, write_as, write_to};
 
-
 /// Read a Word XML file (`.xml`): a Word XML Document (Flat OPC, the whole package in one XML
 /// file) or a Word 2003 XML Document (WordprocessingML 2003), told apart by the root element.
 /// Any other XML gives [`DocxError::NotWordXml`].

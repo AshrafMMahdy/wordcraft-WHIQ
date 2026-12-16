@@ -163,7 +163,7 @@ fn dttm(v: u32) -> String {
     let day = (v >> 11) & 0x1F;
     let month = (v >> 16) & 0x0F;
     let year = 1900 + ((v >> 20) & 0x1FF);
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
     let days = match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
@@ -197,6 +197,55 @@ pub(crate) fn authors(table: &[u8], fc: u32, lcb: u32) -> Vec<String> {
         out.push(String::from_utf16_lossy(&units));
     }
     out
+}
+
+/// WHIQ (item 70): a row inserted or deleted with Track Changes is a change of its own — a revision of its own, as a `.docx` row's
+/// `w:ins` / `w:del` is (the walk runs a revision on from the paragraph mark before a table into its rows, so resolving one
+/// resolved the other) — and the cell marks and text in it inserted / deleted by the same author at the same time are part of it
+/// (the walk gives a cell mark after unmarked text a revision of its own, so accepting the row left them marked).
+///
+/// A row's own revision copies the author's name too, so it is charged to the text budget as the walk's are.
+pub(crate) fn unify_rows(blocks: &mut [std::sync::Arc<wordcraft_doc::Block>], revs: &mut Vec<Revision>, budget: &std::cell::Cell<u64>) {
+    use wordcraft_doc::Block;
+    let same = |revs: &[Revision], a: Option<u32>, row: Option<u32>| match (a, row) {
+        (Some(a), Some(r)) => {
+            let (x, y) = (revs.get(a as usize), revs.get(r as usize));
+            x.zip(y).is_some_and(|(x, y)| x.kind == y.kind && x.author == y.author && x.date == y.date)
+        }
+        _ => false,
+    };
+    let fresh = |revs: &mut Vec<Revision>, r: Option<u32>| -> Option<u32> {
+        let copy = revs.get(r? as usize)?.clone();
+        if !charge(budget, &copy.author) {
+            return None;
+        }
+        let id = u32::try_from(revs.len()).ok()?;
+        revs.push(copy);
+        Some(id)
+    };
+    for b in blocks.iter_mut() {
+        let Block::Table(t) = std::sync::Arc::make_mut(b) else { continue };
+        for row in &mut t.rows {
+            let (old_i, old_d) = (row.props.ins, row.props.del);
+            let (ri, rd) = (fresh(revs, old_i), fresh(revs, old_d));
+            (row.props.ins, row.props.del) = (ri, rd);
+            for cell in &mut row.cells {
+                for cb in cell.blocks.iter_mut() {
+                    if let Block::Para(p) = std::sync::Arc::make_mut(cb) {
+                        for run in p.runs.iter_mut().map(|r| &mut r.props).chain(std::iter::once(&mut p.mark)) {
+                            if same(revs, run.ins, ri) {
+                                run.ins = ri;
+                            }
+                            if same(revs, run.del, rd) {
+                                run.del = rd;
+                            }
+                        }
+                    }
+                }
+                unify_rows(&mut cell.blocks, revs, budget);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -282,54 +331,5 @@ mod tests {
         assert_eq!(list.len(), 4);
         assert_eq!((list[0].author.as_str(), list[0].kind), ("Ann", RevisionKind::Insert));
         assert_eq!(list[3].kind, RevisionKind::Delete);
-    }
-}
-
-/// WHIQ (item 70): a row inserted or deleted with Track Changes is a change of its own — a revision of its own, as a `.docx` row's
-/// `w:ins` / `w:del` is (the walk runs a revision on from the paragraph mark before a table into its rows, so resolving one
-/// resolved the other) — and the cell marks and text in it inserted / deleted by the same author at the same time are part of it
-/// (the walk gives a cell mark after unmarked text a revision of its own, so accepting the row left them marked).
-///
-/// A row's own revision copies the author's name too, so it is charged to the text budget as the walk's are.
-pub(crate) fn unify_rows(blocks: &mut [std::sync::Arc<wordcraft_doc::Block>], revs: &mut Vec<Revision>, budget: &std::cell::Cell<u64>) {
-    use wordcraft_doc::Block;
-    let same = |revs: &[Revision], a: Option<u32>, row: Option<u32>| match (a, row) {
-        (Some(a), Some(r)) => {
-            let (x, y) = (revs.get(a as usize), revs.get(r as usize));
-            x.zip(y).is_some_and(|(x, y)| x.kind == y.kind && x.author == y.author && x.date == y.date)
-        }
-        _ => false,
-    };
-    let fresh = |revs: &mut Vec<Revision>, r: Option<u32>| -> Option<u32> {
-        let copy = revs.get(r? as usize)?.clone();
-        if !charge(budget, &copy.author) {
-            return None;
-        }
-        let id = u32::try_from(revs.len()).ok()?;
-        revs.push(copy);
-        Some(id)
-    };
-    for b in blocks.iter_mut() {
-        let Block::Table(t) = std::sync::Arc::make_mut(b) else { continue };
-        for row in &mut t.rows {
-            let (old_i, old_d) = (row.props.ins, row.props.del);
-            let (ri, rd) = (fresh(revs, old_i), fresh(revs, old_d));
-            (row.props.ins, row.props.del) = (ri, rd);
-            for cell in &mut row.cells {
-                for cb in cell.blocks.iter_mut() {
-                    if let Block::Para(p) = std::sync::Arc::make_mut(cb) {
-                        for run in p.runs.iter_mut().map(|r| &mut r.props).chain(std::iter::once(&mut p.mark)) {
-                            if same(revs, run.ins, ri) {
-                                run.ins = ri;
-                            }
-                            if same(revs, run.del, rd) {
-                                run.del = rd;
-                            }
-                        }
-                    }
-                }
-                unify_rows(&mut cell.blocks, revs, budget);
-            }
-        }
     }
 }

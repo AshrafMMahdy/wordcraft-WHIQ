@@ -86,14 +86,14 @@ fn group_xf(grp: &El) -> Xf {
 }
 
 /// Shapes in `tree` (depth-first through groups), each with its transform into the drawing.
-fn collect<'a>(tree: &'a El, xf: Xf, depth: usize, out: &mut Vec<(Xf, &'a El)>) {
+fn collect<'a>(tree: &'a El, xf: Xf, out: &mut Vec<(Xf, &'a El)>) {
     for e in tree.els() {
         match e.name.as_str() {
             "dsp:sp" if out.len() < MAX_SHAPES => out.push((xf, e)),
             "dsp:sp" => wordcraft_doc::notes::note(format!(
                 "a SmartArt drawing of the file holds more than {MAX_SHAPES} shapes: the rest are not drawn; the SmartArt is kept whole"
             )),
-            "dsp:grpSp" => collect(e, xf.then(group_xf(e)), depth + 1, out),
+            "dsp:grpSp" => collect(e, xf.then(group_xf(e)), out),
             _ => {}
         }
     }
@@ -104,7 +104,7 @@ fn collect<'a>(tree: &'a El, xf: Xf, depth: usize, out: &mut Vec<(Xf, &'a El)>) 
 pub(crate) fn diagram_items(drawing: &El, theme: &[Rgb], w: f32, h: f32, image: &mut dyn FnMut(&str) -> Option<String>) -> Vec<GraphicItem> {
     let Some(tree) = drawing.find("dsp:spTree") else { return Vec::new() };
     let mut shapes = Vec::new();
-    collect(tree, Xf::ID, 0, &mut shapes);
+    collect(tree, Xf::ID, &mut shapes);
     let placed: Vec<(Xf, &El, [f64; 4])> = shapes
         .into_iter()
         .filter_map(|(xf, sp)| {

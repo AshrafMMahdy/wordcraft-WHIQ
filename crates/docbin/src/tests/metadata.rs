@@ -92,7 +92,8 @@ fn malformed_or_oversized_summary_does_not_break_doc_open() {
         bad[at..at + 4].copy_from_slice(&value.to_le_bytes());
         assert!(open_with_metadata(&bad, false).core.title.is_empty(), "offset {at}");
     }
+    // WHIQ (item 76): a long title is read whole (it was dropped past 64 KB without a word)
     let huge = summary(1252, &[(2, 30, vec![b'x'; (64 << 10) + 1])]);
-    assert!(open_with_metadata(&huge, false).core.title.is_empty());
+    assert_eq!(open_with_metadata(&huge, false).core.title.len(), (64 << 10) + 1);
     assert!(open_with_metadata(&vec![0; (2 << 20) + 1], false).core.title.is_empty());
 }

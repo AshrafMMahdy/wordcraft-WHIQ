@@ -969,6 +969,22 @@ pub fn structure_actions(root: &Arg, pos: &MathPos) -> Vec<(usize, &'static str,
 // own (MS-OI29500 §22.1.2.67: "Word allows at most 64 columns in a matrix") (classified in item 76) — necessary (Word's own limit).
 pub const MAX_MATRIX_COLS: usize = 64;
 
+/// A matrix's rows as Word holds them: at most [`MAX_MATRIX_COLS`] columns a row. A longer row keeps its first columns, and that is said
+/// (`what` names where the equation came from) — one rule for every reader of equations (LaTeX, the linear format, MathML, Word's own).
+pub fn word_matrix_rows<T>(rows: Vec<Vec<T>>, what: &str) -> Vec<Vec<T>> {
+    if rows.iter().any(|r| r.len() > MAX_MATRIX_COLS) {
+        crate::notes::note(format!(
+            "{what} has a matrix row of more than {MAX_MATRIX_COLS} columns: the first {MAX_MATRIX_COLS} were kept (Word's own most)"
+        ));
+    }
+    rows.into_iter()
+        .map(|mut r| {
+            r.truncate(MAX_MATRIX_COLS);
+            r
+        })
+        .collect()
+}
+
 pub fn apply_structure(root: &mut Arg, pos: &MathPos, level: usize, action: &str) -> Option<MathPos> {
     let pos = clamp(root, pos);
     let &(j, c) = pos.path.get(level)?;

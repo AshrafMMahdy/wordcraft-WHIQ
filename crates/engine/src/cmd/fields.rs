@@ -14,9 +14,7 @@ use wordcraft_doc::{Pos, StoryRef};
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
-/// Longest field code accepted.
-// WHIQ (item 76): a field code of any length (one over 4,096 bytes was "bad field code"); the .docx reader keeps any too
-const MAX_CODE: usize = usize::MAX;
+// WHIQ (item 76): a field code of any length (one over 4,096 bytes was "bad field code"); the .docx reader keeps any too.
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -156,8 +154,10 @@ pub fn show_results(s: &mut Session) -> Result<(), CmdError> {
 fn set_code(s: &mut Session, v: &Value) -> CmdResult {
     // WHIQ: the nesting markers (`wordcraft_doc::fields::NEST_BEGIN`…) are the reader's alone.
     let code = wordcraft_doc::fields::strip_nest_markers(p::req_str(v, "code")?.trim());
-    if code.is_empty() || code.len() > MAX_CODE || code.contains(OBJ) {
-        return Err(CmdError::Params("bad field code".into()));
+    if code.is_empty() || code.contains(OBJ) {
+        return Err(CmdError::Params(
+            "`code` must be a field code (for example \"PAGE\" or \"DATE \\@ \"d MMMM yyyy\"\"), not empty and without an object placeholder".into(),
+        ));
     }
     let Some(f) = selected(s).into_iter().next() else { return Err(none_selected()) };
     with_field(s, &f.at, |o| match o {

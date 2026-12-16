@@ -14,9 +14,7 @@ use std::sync::Arc;
 use wordcraft_doc::graphic::{Embedded, EmbeddedRef};
 
 use super::Reader;
-use crate::package::{
-    CUSTOM_XML_ROOTS, ContentTypes, Rel, Rels, manifest_field_ok, rel_is, rt,
-};
+use crate::package::{CUSTOM_XML_ROOTS, ContentTypes, Rel, Rels, manifest_field_ok, rel_is, rt};
 use crate::xml::{El, MAX_DEPTH, NAMESPACES, esc};
 
 /// Relationship types (last path segment) the reader models or the writer produces itself, so
@@ -60,7 +58,6 @@ pub const HANDLED_RELS: &[&str] = &[
     "subDocument",
     "ink",
 ];
-
 
 impl Reader<'_> {
     /// Keep custom XML stores reached from the main document or package, without evaluating
@@ -196,21 +193,26 @@ impl Reader<'_> {
 }
 
 /// The relationship ids `e` uses (attributes in the relationships namespace, and VML's
-/// `o:relid`), in document order. `None` past [`MAX_IDS`].
+/// `o:relid`), in document order, each once (every id: item 76, past 64 the object was not kept, without a word).
 pub(super) fn rel_ids(e: &El, out: &mut Vec<String>, depth: usize) -> Option<()> {
+    // (a set for "each once": a search of the list per attribute was n²)
+    let mut seen: std::collections::HashSet<String> = out.iter().cloned().collect();
+    collect_rel_ids(e, out, &mut seen, depth);
+    Some(())
+}
+
+fn collect_rel_ids(e: &El, out: &mut Vec<String>, seen: &mut std::collections::HashSet<String>, depth: usize) {
     if depth > MAX_DEPTH {
-        return Some(());
+        return;
     }
     for (k, v) in &e.attrs {
-        if (k.starts_with("r:") || k == "o:relid") && !out.contains(v) {
-            // (every id: item 76, past 64 the object was not kept, without a word)
+        if (k.starts_with("r:") || k == "o:relid") && seen.insert(v.clone()) {
             out.push(v.clone());
         }
     }
     for c in e.els() {
-        rel_ids(c, out, depth + 1)?;
+        collect_rel_ids(c, out, seen, depth + 1);
     }
-    Some(())
 }
 
 /// `e` as a standalone element: its XML with the namespace declarations its canonical prefixes

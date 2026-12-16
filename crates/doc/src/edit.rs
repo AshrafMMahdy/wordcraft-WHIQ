@@ -289,6 +289,17 @@ impl Document {
 
     /// Insert a block before the block at `path` (same container).
     pub fn insert_block(&mut self, story: crate::StoryRef, path: &Path, block: Block) -> Result<()> {
+        // WHIQ (item 76): every way a table goes in (Insert Table, Quick Tables, Convert Text to Table, Draw Table, AutoFormat, paste)
+        // keeps the document's 24 levels, refused in words past them — a deeper table was kept but out of every walk of the document
+        if let Block::Table(t) = &block {
+            let level = crate::table_depth(path) + crate::table_nesting(t);
+            if level > crate::MAX_TABLE_DEPTH {
+                return Err(DocError::Invalid(format!(
+                    "this table would be {level} tables deep, and a document holds tables at most {} deep: put it in an outer cell",
+                    crate::MAX_TABLE_DEPTH
+                )));
+            }
+        }
         let i = path.last();
         let bl = self.container_mut(story, path)?;
         if i > bl.len() {
@@ -623,6 +634,16 @@ impl Document {
         }
         if self.para_at(pos).is_none() {
             return Err(DocError::BadPath(pos.path.to_string()));
+        }
+        // WHIQ (item 76): a pasted table keeps the document's 24 levels too (see insert_block), refused in words before anything changes
+        let at = crate::table_depth(&pos.path);
+        if let Some(level) = blocks.iter().filter_map(Block::as_table).map(|t| at + crate::table_nesting(t)).max()
+            && level > crate::MAX_TABLE_DEPTH
+        {
+            return Err(DocError::Invalid(format!(
+                "the pasted table would be {level} tables deep, and a document holds tables at most {} deep: paste it in an outer cell",
+                crate::MAX_TABLE_DEPTH
+            )));
         }
         // Pasted text boxes get stories of their own (never shared with the copy's source).
         let mut budget = MAX_PASTED_BOXES;

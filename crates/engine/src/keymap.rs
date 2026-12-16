@@ -15,7 +15,6 @@ use serde_json::Value;
 
 use crate::{CommandSpec, Registry};
 
-
 /// Named (non-character) keys, in their canonical spelling.
 const NAMED: &[&str] =
     &["Left", "Right", "Up", "Down", "Home", "End", "PageUp", "PageDown", "Enter", "Tab", "Backspace", "Delete", "Escape", "Space", "Insert"];

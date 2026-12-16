@@ -483,8 +483,7 @@ fn shared_strings(xml: &[u8]) -> Vec<String> {
         },
         Ev::End(n) => match n.as_slice() {
             b"si" => {
-                if let Some(s) = cur.take()
-                {
+                if let Some(s) = cur.take() {
                     out.push(s);
                 }
             }
@@ -668,10 +667,14 @@ fn xlsx_rows(pkg: &mut Package<'_>, path: &str) -> Result<Vec<Vec<String>>, Stri
             b"c" => {
                 let Some(c) = cell.take() else { return };
                 let text = xlsx_value(&c, &shared, &formats, wb.date1904);
-                if text.is_empty() || c.col >= MAX_COLS {
+                if text.is_empty() {
                     return;
                 }
-                if !rows.contains_key(&row_no) && rows.len() >= MAX_ROWS {
+                // Excel's own sheet: a cell past its last column (XFD) or row (1,048,576) is the file's damage, left out and said
+                if c.col >= MAX_COLS || (!rows.contains_key(&row_no) && rows.len() >= MAX_ROWS) {
+                    wordcraft_doc::notes::note(format!(
+                        "the workbook has cells past Excel's last column (XFD) or row ({MAX_ROWS}): they were left out (a damaged file)"
+                    ));
                     return;
                 }
                 let row = rows.entry(row_no).or_default();
@@ -1075,7 +1078,10 @@ mod tests {
         );
         let (_, rows) = read_rows(&xlsx(&sheet), Pick::Index(0)).unwrap();
         assert_eq!(rows[0][0].chars().count(), MAX_CELL_CHARS);
-        assert_eq!(rows[0], [long[..MAX_CELL_CHARS].to_string(), String::new(), "1E308".to_string()]);
+        // WHIQ (item 76): to Excel's last column (XFD), as Excel reads it
+        assert_eq!(rows[0].len(), MAX_COLS);
+        assert_eq!(rows[0][..3], [long[..MAX_CELL_CHARS].to_string(), String::new(), "1E308".to_string()]);
+        assert_eq!(rows[0][MAX_COLS - 1], "1");
         for junk in [&b""[..], b"PK\x03\x04junk", b"not a zip", &zip(&[("content.xml", "<<<")])] {
             let _ = sheet_names(junk);
             let _ = read_rows(junk, Pick::Index(0));

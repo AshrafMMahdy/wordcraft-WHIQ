@@ -367,7 +367,6 @@ pub(crate) fn stylesheet(raw: &[crate::stsh::RawStyle], fonts: &[String]) -> Sty
     sheet
 }
 
-
 /// The parent of style `istd`: its zero-based `istdBase` ([MS-DOC] §2.9.260), when that names
 /// another existing, named style (0x0FFF means none).
 fn base_of(raw: &[crate::stsh::RawStyle], istd: usize) -> Option<usize> {
@@ -376,14 +375,21 @@ fn base_of(raw: &[crate::stsh::RawStyle], istd: usize) -> Option<usize> {
     (b != 0x0FFF && b != istd && raw.get(b).is_some_and(|s| !s.name.is_empty())).then_some(b)
 }
 
-/// Style `istd` and its ancestors, root first and `istd` last. Cycles and chains deeper than
-/// the stylesheet itself are cut (item 76: a chain stopped at 16 without a word).
+/// Style `istd` and its ancestors, root first and `istd` last. A cycle stops it; so does the document model's agreed guard on a chain
+/// ([`wordcraft_doc::styles::MAX_STYLE_CHAIN`], said) — item 76: it stopped at 16 without a word.
 fn style_chain(raw: &[crate::stsh::RawStyle], istd: usize) -> Vec<usize> {
     let mut chain = vec![istd];
     let mut cur = istd;
     while chain.len() <= raw.len() {
         let Some(b) = base_of(raw, cur) else { break };
         if chain.contains(&b) {
+            break;
+        }
+        if chain.len() == wordcraft_doc::styles::MAX_STYLE_CHAIN {
+            wordcraft_doc::notes::note(format!(
+                "a .doc style is based on a chain of more than {} styles: the styles past them are not applied (a damaged file)",
+                wordcraft_doc::styles::MAX_STYLE_CHAIN
+            ));
             break;
         }
         chain.push(b);

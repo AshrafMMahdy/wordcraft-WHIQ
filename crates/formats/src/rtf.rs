@@ -30,6 +30,15 @@ const MAX_GROUPS: usize = 512;
 fn max_pict() -> usize {
     usize::try_from(wordcraft_doc::memory::budget()).unwrap_or(usize::MAX)
 }
+
+/// Said once a document (the notes are kept once each): a picture past the memory budget keeps only what fits.
+fn pict_past_budget() {
+    wordcraft_doc::notes::note(format!(
+        "an RTF picture is larger than this process's {} MB memory budget ({}): only the part that fits was read",
+        wordcraft_doc::memory::budget() >> 20,
+        wordcraft_doc::memory::budget_source()
+    ));
+}
 // (Sections read, `\sect`: every one — item 76: past 10,000 a break only ended the paragraph, without a word.)
 
 // ---------------------------------------------------------------------------------------------
@@ -698,8 +707,7 @@ enum Dest {
     RevTbl,
 }
 
-/// Most authors read from a `\revtbl` (hostile input).
-// (every revision author: item 76, past 10,000 they were dropped without a word)
+// Every author of a `\revtbl` is read (item 76: past 10,000 they were dropped without a word).
 
 /// Tracked-change character properties: `\revised` / `\deleted`, their authors (`\revtbl`
 /// indices) and dates (DTTM).
@@ -1324,6 +1332,8 @@ impl Reader {
                         Some(h) => {
                             if self.pict_hex.len() < max_pict() {
                                 self.pict_hex.push((h << 4) | v);
+                            } else {
+                                pict_past_budget();
                             }
                         }
                         None => self.pict_half = Some(v),
@@ -2056,9 +2066,12 @@ fn parse_full(bytes: &[u8]) -> Result<Parsed, String> {
                         let end = i.saturating_add(n).min(bytes.len());
                         if r.st.dest == Dest::Pict
                             && let Some(data) = bytes.get(i..end)
-                            && r.pict_hex.len() + data.len() <= max_pict()
                         {
-                            r.pict_hex.extend_from_slice(data);
+                            if r.pict_hex.len() + data.len() <= max_pict() {
+                                r.pict_hex.extend_from_slice(data);
+                            } else {
+                                pict_past_budget();
+                            }
                         }
                         i = end;
                         continue;
@@ -2675,7 +2688,7 @@ mod tests {
         assert_eq!(runs.first().and_then(|r| r.1.clone()), Some(("Unknown".to_string(), String::new())));
         assert_eq!(runs.get(1).and_then(|r| r.2.clone()), Some(("Unknown".to_string(), String::new())));
         assert_eq!(runs.get(2).and_then(|r| r.1.clone()), Some(("Ann".to_string(), String::new())));
-        // A huge table is capped, and indices past the cap are "Unknown".
+        // WHIQ (item 76): a huge table is read whole (it was cut at 10,000, and indices past it read "Unknown").
         let mut rtf = String::from("{\\rtf1{\\*\\revtbl ");
         for i in 0..20_000 {
             rtf.push_str(&format!("{{A{i};}}"));
@@ -2683,7 +2696,7 @@ mod tests {
         rtf.push_str("}{\\revised\\revauth15000 x}{\\revised\\revauth9999 y}\\par}");
         let doc = import(rtf.as_bytes()).unwrap();
         let runs = tracked_runs(&doc);
-        assert_eq!(runs.first().and_then(|r| r.1.clone()).map(|a| a.0).as_deref(), Some("Unknown"));
+        assert_eq!(runs.first().and_then(|r| r.1.clone()).map(|a| a.0).as_deref(), Some("A15000"));
         assert_eq!(runs.get(1).and_then(|r| r.1.clone()).map(|a| a.0).as_deref(), Some("A9999"));
         // Unterminated table and revision words outside the body never panic.
         for bad in [&br"{\rtf1{\*\revtbl {Al"[..], br"{\rtf1{\*\revtbl \revised\deleted{x}}y\par}", br"{\rtf1\revauth\revdttm\deleted"] {

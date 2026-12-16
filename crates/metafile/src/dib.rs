@@ -91,6 +91,9 @@ pub(crate) fn info_len(dib: Bytes) -> Option<usize> {
 pub(crate) fn decode_clip(info: Bytes, bits: Bytes, keep_alpha: bool, src: [i64; 4], dst: [f64; 4]) -> Option<(Rgba, [f64; 4])> {
     let hd = Header::read(info)?;
     let pixels = hd.w.checked_mul(hd.h)?;
+    if pixels > MAX_PIXELS {
+        crate::left_out();
+    }
     if pixels == 0 || pixels > MAX_PIXELS {
         return None;
     }

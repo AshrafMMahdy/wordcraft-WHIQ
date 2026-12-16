@@ -586,13 +586,14 @@ fn search_results(app: &mut WordApp, ui: &mut Ui) {
     ui.label(egui::RichText::new(format!("{n} results")).small().weak());
     let line = ui.fonts_mut(|f| f.row_height(&regular(12.0)).max(f.row_height(&semibold(12.0))));
     let gap = ui.spacing().item_spacing.y;
-    let row_h = 2.0 * line + 3.0 * gap + 1.0;
+    // two lines of context, the button's padding and a gap for the rule under each row: every row this height
+    let row_h = 2.0 * line + 2.0 * ui.spacing().button_padding.y + gap + 1.0;
     let mut picked: Option<(Pos, Pos)> = None;
     egui::ScrollArea::vertical().id_salt("nav_results").auto_shrink([false, false]).show_rows(ui, row_h, n, |ui, rows| {
         let results = app.session.find.results.get(rows).unwrap_or_default();
         for (a, b) in results {
             ui.allocate_ui_with_layout(vec2(ui.available_width(), row_h), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_min_height(row_h);
+                ui.set_height(row_h);
                 let Some(p) = app.session.doc.para_at(a) else { return };
                 let from = p.clamp(a.off.saturating_sub(30));
                 let to = p.clamp((b.off + 40).min(p.len()));
@@ -604,14 +605,21 @@ fn search_results(app: &mut WordApp, ui: &mut Ui) {
                 job.append(pre, 0.0, fmt(ui.visuals().text_color()));
                 // The match is marked the way Find marks it on the page, per theme (#656).
                 let mark = Tokens::get(ui.ctx()).find_highlight;
-                job.append(hit, 0.0, egui::TextFormat { font_id: semibold(12.0), background: mark, color: ui.visuals().text_color(), ..Default::default() });
+                job.append(
+                    hit,
+                    0.0,
+                    egui::TextFormat { font_id: semibold(12.0), background: mark, color: ui.visuals().text_color(), ..Default::default() },
+                );
                 job.append(post, 0.0, fmt(ui.visuals().text_color()));
                 job.wrap.max_width = ui.available_width();
                 job.wrap.max_rows = 2;
-                if ui.add(egui::Button::new(job).frame(false)).clicked() {
+                // laid out here: a Button given a job replaces its wrapping, a galley is drawn as it is (two lines at most)
+                let galley = ui.fonts_mut(|f| f.layout_job(job));
+                if ui.add(egui::Button::new(galley).frame(false)).clicked() {
                     picked = Some((a.clone(), b.clone()));
                 }
-                ui.separator();
+                let r = ui.max_rect();
+                ui.painter().hline(r.x_range(), r.bottom() - 0.5, ui.visuals().widgets.noninteractive.bg_stroke);
             });
         }
     });

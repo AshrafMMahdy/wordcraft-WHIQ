@@ -162,7 +162,17 @@ fn parse_lvl(table: &[u8], at: usize) -> Option<(RawLvl, usize)> {
 fn parse_plf_lfo(table: &[u8], fc: u32, defs: &[ListDef], numbering: &mut Numbering, fonts: &[String]) {
     let at = fc as usize;
     let Some(lfo_mac) = table.get(at..at.saturating_add(4)).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])) else { return };
-    let lfo_mac = lfo_mac as usize;
+    // The overrides the table holds (16 bytes each after the count): a count past them is the file's damage, read to the table's
+    // end and said (item 76's review: the raw count allocated 17 GB for a 20 KB file).
+    let room = table.len().saturating_sub(at.saturating_add(4)) / 16;
+    let lfo_mac = if lfo_mac as usize > room {
+        wordcraft_doc::notes::note(format!(
+            "the .doc's list override table claims {lfo_mac} overrides but holds {room}: the {room} it holds were read (a damaged file)"
+        ));
+        room
+    } else {
+        lfo_mac as usize
+    };
     let mut lsids = Vec::with_capacity(lfo_mac);
     let mut clfolvls = Vec::with_capacity(lfo_mac);
     for i in 0..lfo_mac {

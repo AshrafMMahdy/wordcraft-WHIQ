@@ -30,8 +30,13 @@ impl Writer<'_> {
     pub fn blocks(&mut self, w: &mut W, bl: &Blocks, rels: &mut PartRels, top: bool, depth: usize) {
         if depth > MAX_DEPTH {
             // WHIQ (item 76): written as its text, and said (it was written as one empty paragraph without a word)
-            wordcraft_doc::notes::note(format!("a table nested more than {MAX_DEPTH} tables deep was saved as its text (the deepest a document holds)"));
-            w.raw(&format!("<w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", crate::xml::esc(&wordcraft_doc::blocks_text(bl).replace(['\n', '\r'], " "))));
+            wordcraft_doc::notes::note(format!(
+                "a table nested more than {MAX_DEPTH} tables deep was saved as its text (the deepest a document holds)"
+            ));
+            w.raw(&format!(
+                "<w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+                crate::xml::esc(&wordcraft_doc::blocks_text(bl).replace(['\n', '\r'], " "))
+            ));
             return;
         }
         let plan = super::sdt::plan(bl);
@@ -285,7 +290,7 @@ impl Writer<'_> {
             self.rev_close(w, &props);
         }
         let toc_end = std::mem::take(&mut self.toc_end_here);
-        self.para_content(w, p, rels, depth);
+        self.para_content(w, p, rels);
         if toc_end {
             w.raw(r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#);
         }
@@ -297,7 +302,7 @@ impl Writer<'_> {
         self.opaque_after(w, p, rels);
     }
 
-    fn para_content(&mut self, w: &mut W, p: &Paragraph, rels: &mut PartRels, depth: usize) {
+    fn para_content(&mut self, w: &mut W, p: &Paragraph, rels: &mut PartRels) {
         // Taken first: a text box in this paragraph writes paragraphs of its own.
         let inline = std::mem::take(&mut self.inline_controls);
         let saved_wrap_base = std::mem::replace(&mut self.inline_wrap_base, self.inline_wraps.len());
@@ -409,7 +414,7 @@ impl Writer<'_> {
             }
             match piece {
                 Piece::Obj(o, _) => {
-                    self.object(w, o, props, rels, depth);
+                    self.object(w, o, props, rels);
                     i += 1;
                 }
                 _ => {
@@ -566,14 +571,14 @@ impl Writer<'_> {
         }
     }
 
-    fn object(&mut self, w: &mut W, o: &InlineObject, props: &CharProps, rels: &mut PartRels, depth: usize) {
+    fn object(&mut self, w: &mut W, o: &InlineObject, props: &CharProps, rels: &mut PartRels) {
         let start = w.s.len();
-        self.object_written(w, o, props, rels, depth);
+        self.object_written(w, o, props, rels);
         // WHIQ: what the writer left out of a drawing kept from the file comes back.
         self.merge_kept_drawing(&mut w.s, start, o, rels);
     }
 
-    fn object_written(&mut self, w: &mut W, o: &InlineObject, props: &CharProps, rels: &mut PartRels, depth: usize) {
+    fn object_written(&mut self, w: &mut W, o: &InlineObject, props: &CharProps, rels: &mut PartRels) {
         // WHIQ: an object read from an `mc:AlternateContent` and not edited since is written back
         // with every branch of it (a VML fallback, a 3-D model's picture…).
         if self.has_kept_alternates
@@ -804,7 +809,7 @@ impl Writer<'_> {
                 w.empty("wp:cNvGraphicFramePr", &[]);
                 w.open("a:graphic", &[]);
                 w.open("a:graphicData", &[("uri", "http://schemas.microsoft.com/office/word/2010/wordprocessingShape")]);
-                self.wsp(w, o, None, (0.0, 0.0), rels, depth);
+                self.wsp(w, o, None, (0.0, 0.0), rels);
                 w.close("a:graphicData");
                 w.close("a:graphic");
                 w.close(if float.wrap == Wrap::Inline { "wp:inline" } else { "wp:anchor" });
@@ -868,7 +873,7 @@ impl Writer<'_> {
                         }
                         InlineObject::Shape { extra, .. } => {
                             let id = self.shape_docpr(extra.id);
-                            self.wsp(w, &c.obj, Some(&id), at, rels, depth);
+                            self.wsp(w, &c.obj, Some(&id), at, rels);
                         }
                         _ => {}
                     }
@@ -1148,7 +1153,7 @@ impl Writer<'_> {
 
     /// A shape's or text box's `wps:wsp`, at `off` in its group (or 0, 0). In a group it carries
     /// its own `wps:cNvPr` with drawing id `id`.
-    fn wsp(&mut self, w: &mut W, o: &InlineObject, id: Option<&str>, off: (f32, f32), rels: &mut PartRels, depth: usize) {
+    fn wsp(&mut self, w: &mut W, o: &InlineObject, id: Option<&str>, off: (f32, f32), rels: &mut PartRels) {
         let InlineObject::Shape { kind, w: sw, h: sh, fill, stroke, stroke_width, story, effects, float, freeform, extra } = o else { return };
         let geom = freeform.as_deref().filter(|_| *kind == ShapeKind::Freeform);
         w.open("wps:wsp", &[]);
@@ -1229,7 +1234,9 @@ impl Writer<'_> {
             }
             w.open("w:txbxContent", &[]);
             let blocks = part.blocks.clone();
-            self.blocks(w, &blocks, rels, false, depth + 1);
+            // a text box is a story of its own: its tables count from 0, as the document model and the reader count them (item 76's
+            // review: a box in a 24-deep cell was saved as text); boxes within boxes are bounded by the model's own agreed depth
+            self.blocks(w, &blocks, rels, false, 0);
             w.close("w:txbxContent");
             w.close("wps:txbx");
             self.boxes.leave();

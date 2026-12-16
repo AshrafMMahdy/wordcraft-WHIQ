@@ -956,14 +956,14 @@ fn vml_textpath_in_header_is_the_watermark() {
     let kept: Vec<_> = d.parts.get(&fid).unwrap().blocks.iter().filter_map(|b| b.as_para()).flat_map(|p| p.objects.iter()).collect();
     assert!(matches!(kept.as_slice(), [InlineObject::Opaque { xml, .. }] if xml.contains("BOZZA")), "{kept:?}");
 
-    // Hostile values: an oversized string is capped, garbage rotation/opacity/colour don't panic,
-    // an empty string is no watermark.
+    // Hostile values: a long string is kept whole (WHIQ item 76: it was cut at 200 characters), garbage rotation/opacity/colour don't
+    // panic, an empty string is no watermark.
     let long = "W".repeat(10_000);
     let hostile = format!(
         r##"<v:shape id="PowerPlusWaterMarkObject9" style="rotation:NaNfd;width:-1e40pt" fillcolor="#zz" ><v:fill opacity="1e99f"/><v:textpath style="font-family:;" string="{long}"/></v:shape>"##
     );
     let wm = read(&hostile, true).0.expect("watermark");
-    assert_eq!(wm.text.chars().count(), 200);
+    assert_eq!(wm.text.chars().count(), 10_000);
     assert!(!wm.font.is_empty());
     assert_eq!(read(r#"<v:shape id="PowerPlusWaterMarkObject2"><v:textpath string="  "/></v:shape>"#, true).0, None);
 }
@@ -2531,14 +2531,15 @@ fn native_ink_copies_have_independent_parts_and_current_frames() {
 }
 
 #[test]
-fn native_ink_markup_limit_does_not_write_a_dangling_reference() {
+// WHIQ (item 76): ink markup of any size is kept, and its reference resolves (past 1 MiB it was dropped)
+fn native_ink_markup_of_any_size_keeps_a_resolving_reference() {
     let mut files = unzip(&ink_docx(false, false));
     let body = text(&files, "word/document.xml").replace("<a:graphicData ", &format!(r#"<a:graphicData padding="{}" "#, "x".repeat(1024 * 1024 + 1)));
     files.insert("word/document.xml".into(), body.into_bytes());
     let entries: Vec<_> = files.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())).collect();
     let d = wordcraft_docx::read(&zip(&entries)).unwrap();
     let files = unzip(&wordcraft_docx::write(&d).unwrap());
-    assert!(!text(&files, "word/document.xml").contains("w14:contentPart"));
+    check_ink(&files);
 }
 
 #[test]

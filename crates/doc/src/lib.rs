@@ -1444,6 +1444,11 @@ pub fn table_depth(path: &Path) -> usize {
     path.0.len().saturating_sub(1) / 3
 }
 
+/// How many tables deep `t` is, itself included (1 for a table with no table in its cells).
+pub fn table_nesting(t: &Table) -> usize {
+    1 + t.rows.iter().flat_map(|r| r.cells.iter()).flat_map(|c| c.blocks.iter()).filter_map(|b| b.as_table()).map(table_nesting).max().unwrap_or(0)
+}
+
 fn walk(bl: &Blocks, prefix: &mut Vec<u32>, out: &mut Vec<Path>, depth: usize) {
     if depth > MAX_TABLE_DEPTH {
         return;

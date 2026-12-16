@@ -41,7 +41,10 @@ impl WrapPolygon {
             all.by_ref().take(MAX_WRAP_POINTS).map(|(x, y)| [x.clamp(-MAX_COORD, MAX_COORD) as i32, y.clamp(-MAX_COORD, MAX_COORD) as i32]).collect();
         let left = all.count();
         if left > 0 {
-            crate::notes::note(format!("a wrap polygon lists {} points: the {left} past the first {MAX_WRAP_POINTS} were left out", MAX_WRAP_POINTS + left));
+            crate::notes::note(format!(
+                "a wrap polygon lists {} points: the {left} past the first {MAX_WRAP_POINTS} were left out",
+                MAX_WRAP_POINTS + left
+            ));
         }
         (points.len() >= 3).then_some(WrapPolygon { edited, points })
     }

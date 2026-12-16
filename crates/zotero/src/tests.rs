@@ -303,9 +303,10 @@ fn frames_round_trip_and_bad_frames_are_errors() {
     assert_eq!(f, Some(Frame { txid: 7, payload: b"[1]".to_vec() }));
     assert_eq!(wire::read_frame(&mut [].as_slice()).unwrap(), None);
     assert!(wire::read_frame(&mut [0u8, 0, 0].as_slice()).is_err());
-    // Length over the cap, and a truncated payload.
+    // A 4 GB length that never arrives, and a truncated payload: refused in words, nothing held for the missing bytes.
     assert!(matches!(wire::read_frame(&mut [0u8, 0, 0, 1, 0xFF, 0xFF, 0xFF, 0xFF].as_slice()), Err(ZoteroError::Protocol(_))));
-    assert!(wire::read_frame(&mut [0u8, 0, 0, 1, 0, 0, 0, 9, b'x'].as_slice()).is_err());
+    let err = wire::read_frame(&mut [0u8, 0, 0, 1, 0, 0, 0, 9, b'x'].as_slice()).unwrap_err();
+    assert!(matches!(&err, ZoteroError::Protocol(m) if m.contains("1 of its 9 bytes")), "{err:?}");
 }
 
 #[test]

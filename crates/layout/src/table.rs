@@ -114,9 +114,6 @@ pub fn cell_margins(doc: &wordcraft_doc::Document, t: &Table, row: usize, cell: 
     t.rows.get(row).and_then(|r| r.cells.get(cell)).and_then(|c| c.props.margins).unwrap_or_else(|| default_margins(t, style.as_ref()))
 }
 
-/// The paragraphs [`measure_table_columns`] lays out: all of them, as Word measures every cell for AutoFit (item 76: past 4,000 the
-/// rows were not measured, without a word).
-const MEASURE_BUDGET: usize = usize::MAX;
 /// The line length paragraphs are measured at: wide enough that nothing real wraps.
 const MEASURE_WIDE: f32 = 15_840.0;
 /// What an empty cell's text needs (about a paragraph mark), points.
@@ -167,8 +164,8 @@ fn measure_para(p: &wordcraft_doc::Paragraph, env: &crate::para::ParaEnv) -> (f3
 /// What each grid column of `t` needs for AutoFit to Contents, as (narrowest, widest) in points
 /// with cell margins included: the narrowest fits each cell's longest word (text that can't
 /// wrap), the widest fits every paragraph on one line. A cell spanning several columns spreads
-/// what its columns lack over them. Paragraphs are laid out with the table style's formatting;
-/// after [`MEASURE_BUDGET`] paragraphs the remaining rows are skipped.
+/// what its columns lack over them. Paragraphs are laid out with the table style's formatting:
+/// every one, as Word measures every cell for AutoFit (item 76: past 4,000 the rows were not measured, without a word).
 pub fn measure_table_columns(doc: &wordcraft_doc::Document, t: &Table) -> Vec<(f32, f32)> {
     use wordcraft_doc::Block;
     let style = t.props.style.as_deref().and_then(|id| doc.styles.table_style(id));
@@ -178,8 +175,7 @@ pub fn measure_table_columns(doc: &wordcraft_doc::Document, t: &Table) -> Vec<(f
     let mut cols = vec![(0.0f32, 0.0f32); ncols];
     // Cells spanning several columns: (first column, span, min, max), applied after the others.
     let mut spanned: Vec<(usize, usize, f32, f32)> = Vec::new();
-    let mut budget = MEASURE_BUDGET;
-    'rows: for (ri, row) in t.rows.iter().enumerate() {
+    for (ri, row) in t.rows.iter().enumerate() {
         let mut g = 0usize;
         for cell in &row.cells {
             let span = cell.span();
@@ -209,10 +205,6 @@ pub fn measure_table_columns(doc: &wordcraft_doc::Document, t: &Table) -> Vec<(f
                 for b in &cell.blocks {
                     match &**b {
                         Block::Para(p) => {
-                            if budget == 0 {
-                                break 'rows;
-                            }
-                            budget -= 1;
                             let (a, b) = measure_para(p, &env);
                             min = min.max(a);
                             max = max.max(b);

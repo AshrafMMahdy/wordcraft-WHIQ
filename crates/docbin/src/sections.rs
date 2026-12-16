@@ -7,7 +7,6 @@ use wordcraft_doc::section::{Columns, SectionProps, SectionStart};
 use crate::fib::{Fib, pair};
 use crate::sprm::{self, Prl};
 
-
 // Section sprms ([MS-DOC] §2.6.4).
 const S_BKC: u16 = 0x3009;
 const S_TITLE_PAGE: u16 = 0x300A; // sprmSFTitlePage

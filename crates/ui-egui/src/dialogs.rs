@@ -2321,15 +2321,18 @@ fn body(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
             let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
             let mut run: Option<&str> = enter.then(|| hits.first().map(|c| c.id)).flatten();
             // Every command that matches, in a list that scrolls past about fourteen.
-            egui::ScrollArea::vertical().id_salt("command_hits").max_height(14.0 * ui.spacing().interact_size.y).show(ui, |ui| {
-                for c in &hits {
-                    let sc = crate::widgets::shortcut_text(app, c.id);
-                    let label = format!("{}   —   {}", tl!(c.label), crate::i18n::location(c.location));
-                    if ui.add(egui::Button::new(label).shortcut_text(sc).min_size(vec2(380.0, 0.0))).clicked() {
-                        run = Some(c.id);
+            egui::ScrollArea::vertical()
+                .id_salt("command_hits")
+                .max_height(14.0 * (ui.spacing().interact_size.y + 2.0 * ui.spacing().button_padding.y + ui.spacing().item_spacing.y))
+                .show(ui, |ui| {
+                    for c in &hits {
+                        let sc = crate::widgets::shortcut_text(app, c.id);
+                        let label = format!("{}   —   {}", tl!(c.label), crate::i18n::location(c.location));
+                        if ui.add(egui::Button::new(label).shortcut_text(sc).min_size(vec2(380.0, 0.0))).clicked() {
+                            run = Some(c.id);
+                        }
                     }
-                }
-            });
+                });
             // Search also finds the words in the document (the Navigation pane's results).
             let text = query.trim().to_string();
             let mut find = false;
@@ -3849,7 +3852,8 @@ mod tests {
             h.state_mut().dialog = Some(Dialog::Commands { query: query.into(), swallow: false });
             h.run_steps(4);
             assert!(
-                h.query(egui_kittest::kittest::By::new().role(egui::accesskit::Role::Button).label_contains(expected)).is_some(),
+                // Every match is listed now (item 76), so a label can be part of more than one.
+                h.query_all(egui_kittest::kittest::By::new().role(egui::accesskit::Role::Button).label_contains(expected)).next().is_some(),
                 "{language}: {query}\n{:?}",
                 h.query_all_by_role(egui::accesskit::Role::Button).collect::<Vec<_>>()
             );

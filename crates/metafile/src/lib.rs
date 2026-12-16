@@ -42,6 +42,9 @@ pub(crate) const MAX_PATH_OPS: usize = 2_000_000;
 /// Bytes of path ops and pixels kept from one file (about 256 MB).
 pub(crate) const MAX_BYTES: usize = 256 * 1024 * 1024;
 
+/// What the drawing's caller says when a picture is [`Picture::cut`]: every bound above, in one sentence (one wording everywhere).
+pub const CUT_NOTE: &str = "an EMF/WMF picture is past what WordCraft draws of one (200,000 items, 4,096 objects, 1,024 saved states, 40 megapixels a bitmap, 2,000,000 path steps, 256 MB): the rest of it is not drawn";
+
 /// A parsed metafile. Items use coordinates in `0..width` and `0..height`, y down.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Picture {
@@ -94,8 +97,19 @@ pub(crate) struct Frame {
     pub size: Option<(f64, f64)>,
 }
 
+thread_local! {
+    /// A bitmap or a path past [`MAX_PIXELS`] / [`MAX_PATH_OPS`] was left out during this thread's parse (said through `Picture::cut`).
+    static LEFT_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A bitmap or a path was left out at one of the bounds above (not for damage): the picture is marked [`Picture::cut`].
+pub(crate) fn left_out() {
+    LEFT_OUT.with(|c| c.set(true));
+}
+
 /// Parses a WMF (placeable or plain) or EMF file.
 pub fn parse(bytes: &[u8]) -> Result<Picture, Error> {
+    LEFT_OUT.with(|c| c.set(false));
     let b = Bytes(bytes);
     let (cv, frame) = if emf::is_emf(b) {
         emf::parse(b)?
@@ -104,7 +118,7 @@ pub fn parse(bytes: &[u8]) -> Result<Picture, Error> {
     } else {
         return Err(Error::NotMetafile);
     };
-    let cut = cv.cut();
+    let cut = cv.cut() || LEFT_OUT.with(std::cell::Cell::get);
     let mut pic = build(cv.items, frame);
     pic.cut = cut;
     Ok(pic)

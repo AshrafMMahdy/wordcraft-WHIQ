@@ -598,7 +598,7 @@ impl Lp {
         };
         match base {
             "matrix" | "pmatrix" | "bmatrix" | "Bmatrix" | "vmatrix" | "Vmatrix" | "smallmatrix" | "array" => {
-                let m = MNode::Matrix { rows, col_jc: Vec::new() };
+                let m = MNode::Matrix { rows: crate::math_edit::word_matrix_rows(rows, "a LaTeX equation"), col_jc: Vec::new() };
                 match delims {
                     Some((b, e)) => vec![wrap(m, b, e)],
                     None => vec![m],

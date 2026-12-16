@@ -1258,9 +1258,15 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
         let in_view: Vec<usize> = rects.iter().enumerate().filter(|(_, r)| r.intersects(view_rect)).map(|(i, _)| i).collect();
         let marks: Vec<(Pos, Pos)> = match (in_view.first(), in_view.last()) {
             (Some(&first), Some(&last)) => {
-                let all = app.session.find_highlights();
+                app.session.find_highlights(); // brought up to date; read below beside the document
+                let all: &[(Pos, Pos)] = app.session.find.highlights.as_ref().map_or(&[], |(_, v)| v.as_slice());
                 let start = all.partition_point(|(_, b)| layout.page_of(b).is_some_and(|p| p < first));
-                all.iter().skip(start).take_while(|(a, _)| layout.page_of(a).is_none_or(|p| p <= last)).cloned().collect()
+                let mut marks: Vec<(Pos, Pos)> =
+                    all.iter().skip(start).take_while(|(a, _)| layout.page_of(a).is_none_or(|p| p <= last)).cloned().collect();
+                // a match in a repeated header row shows on every page its table reaches, not only the page it starts on
+                let doc = &app.session.doc;
+                marks.extend(all.iter().take(start).filter(|(a, _)| in_header_row(doc, a)).cloned());
+                marks
             }
             _ => Vec::new(),
         };
@@ -3076,6 +3082,23 @@ fn link_under(app: &WordApp, layout: &DocLayout, page: usize, x: f32, y: f32, po
 /// so a document can't launch `file:` paths, programs or custom-scheme handlers.
 fn is_followable_link(url: &str) -> bool {
     wordcraft_doc::link::is_web_or_mail_link(url)
+}
+
+/// Whether `p` is in a table row that repeats as a header on each page (at any nesting level).
+fn in_header_row(doc: &wordcraft_doc::Document, p: &Pos) -> bool {
+    let path = &p.path.0;
+    let mut t_end = 1;
+    while t_end < path.len() {
+        let Some(t) = path.get(..t_end).and_then(|tp| doc.block(p.story, &wordcraft_doc::Path(tp.to_vec()))).and_then(|b| b.as_table()) else {
+            return false;
+        };
+        let row = path.get(t_end).and_then(|r| t.rows.get(*r as usize));
+        if row.is_some_and(|r| r.props.header) {
+            return true;
+        }
+        t_end += 3;
+    }
+    false
 }
 
 #[cfg(test)]

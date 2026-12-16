@@ -23,7 +23,9 @@ const MAX_NEST: usize = 32;
 
 /// Past [`MAX_NEST`]: said.
 fn nest_note() {
-    wordcraft_doc::notes::note(format!("the Markdown nests quotes, lists or links more than {MAX_NEST} deep: the deeper ones were read as plain text"));
+    wordcraft_doc::notes::note(format!(
+        "the Markdown nests quotes, lists or links more than {MAX_NEST} deep: the deeper ones were read as plain text"
+    ));
 }
 
 // ---------------------------------------------------------------------------------------------

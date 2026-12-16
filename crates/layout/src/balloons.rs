@@ -13,7 +13,7 @@
 //! are clipped to the page, and when a page has more comments than its markup area can hold the
 //! ones that find no room are left out.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use wordcraft_doc::para::InlineObject;
 use wordcraft_doc::props::{Border, BorderStyle, CharProps, Rgb, TextColor};
@@ -53,29 +53,49 @@ struct Card {
     color: Rgb,
 }
 
-/// The thread a comment belongs to: the comment at the top of its parent chain.
-fn root(doc: &Document, id: u32) -> u32 {
-    let mut cur = id;
-    // (as far as the comments go; a loop stops at their number — item 76: it stopped at 64)
-    for _ in 0..doc.comments.len() {
-        match doc.comments.get(&cur).and_then(|c| c.parent) {
-            Some(p) if p != cur && doc.comments.contains_key(&p) => cur = p,
-            _ => break,
+/// The thread each comment belongs to: the comment at the top of its parent chain, worked out once for all of them (each comment is
+/// walked once: item 76's review — a chain of n replies cost n² steps when each walked to its top). A parent chain that loops ends at
+/// the comment where it comes back, which then stands as the thread's top.
+fn roots(doc: &Document) -> HashMap<u32, u32> {
+    let mut memo: HashMap<u32, u32> = HashMap::new();
+    for &id in doc.comments.keys() {
+        if memo.contains_key(&id) {
+            continue;
+        }
+        let mut chain = Vec::new();
+        let mut on_chain = HashSet::new();
+        let mut cur = id;
+        let top = loop {
+            if let Some(&r) = memo.get(&cur) {
+                break r;
+            }
+            if !on_chain.insert(cur) {
+                break cur;
+            }
+            chain.push(cur);
+            match doc.comments.get(&cur).and_then(|c| c.parent) {
+                Some(p) if p != cur && doc.comments.contains_key(&p) => cur = p,
+                _ => break cur,
+            }
+        };
+        for c in chain {
+            memo.insert(c, top);
         }
     }
-    cur
+    memo
 }
 
 /// Each top-level comment anchored in the body, with where it starts, in document order. Replies
 /// have no balloon of their own: they go under the comment they answer.
 pub fn anchors(doc: &Document) -> Vec<(u32, Pos)> {
+    let roots = roots(doc);
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for path in doc.para_paths(StoryRef::Body) {
         let Some(p) = doc.para(StoryRef::Body, &path) else { continue };
         for off in p.object_offsets() {
             let Some(InlineObject::CommentStart { id }) = p.object_at(off) else { continue };
-            if !doc.comments.contains_key(id) || root(doc, *id) != *id || !seen.insert(*id) {
+            if !doc.comments.contains_key(id) || roots.get(id) != Some(id) || !seen.insert(*id) {
                 continue;
             }
             out.push((*id, Pos { story: StoryRef::Body, path: path.clone(), off }));
@@ -87,8 +107,9 @@ pub fn anchors(doc: &Document) -> Vec<(u32, Pos)> {
 /// Replies by the top-level comment they belong to, oldest (lowest id) first.
 pub fn replies(doc: &Document) -> BTreeMap<u32, Vec<u32>> {
     let mut m: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    let roots = roots(doc);
     for id in doc.comments.keys() {
-        let r = root(doc, *id);
+        let r = roots.get(id).copied().unwrap_or(*id);
         if r != *id {
             let v = m.entry(r).or_default();
             v.push(*id);

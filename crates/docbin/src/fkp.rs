@@ -4,7 +4,6 @@
 
 use crate::DocbinError;
 
-
 /// A parsed `PlcBte*`: FC breakpoints and the FKP page each range lives in.
 pub(crate) struct Bins {
     fcs: Vec<u32>,

@@ -400,7 +400,6 @@ fn export_layout_inner(doc: &Document, lay: &DocLayout, opts: &PdfOptions) -> Re
     }
 }
 
-
 /// One try at writing the PDF.
 enum Attempt {
     Done(Vec<u8>),
@@ -1917,7 +1916,7 @@ struct Vector {
 fn build_vector(bytes: &[u8]) -> Option<Vector> {
     let mut pic = wordcraft_metafile::parse(bytes).ok()?;
     if pic.cut {
-        wordcraft_doc::notes::note("an EMF/WMF picture is past what WordCraft draws of one (200,000 items, 4,096 objects, 40 megapixels a bitmap, 2,000,000 path steps, 256 MB): the rest of it is not drawn");
+        wordcraft_doc::notes::note(wordcraft_metafile::CUT_NOTE);
     }
     if !pic.has_size() {
         return None;

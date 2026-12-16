@@ -707,7 +707,7 @@ fn grid(matrix: bool, inner: Arg) -> MNode {
         }
     }
     if matrix {
-        MNode::Matrix { rows, col_jc: Vec::new() }
+        MNode::Matrix { rows: crate::math_edit::word_matrix_rows(rows, "an equation in the linear format"), col_jc: Vec::new() }
     } else {
         MNode::EqArr { rows: rows.into_iter().map(|r| r.into_iter().flatten().collect()).collect() }
     }

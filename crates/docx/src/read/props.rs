@@ -758,7 +758,10 @@ pub fn note_pr(e: &El, fmt: bool) -> NoteProps {
         num_start: e.child_val("w:numStart").and_then(int).map(|v| {
             let most = wordcraft_doc::section::MAX_NOTE_START as i64;
             if !(1..=most).contains(&v) {
-                wordcraft_doc::notes::note(format!("a footnote or endnote numbering \"start at\" of {v} was read as {}: it runs from 1 to {most}", v.clamp(1, most)));
+                wordcraft_doc::notes::note(format!(
+                    "a footnote or endnote numbering \"start at\" of {v} was read as {}: it runs from 1 to {most}",
+                    v.clamp(1, most)
+                ));
             }
             v.clamp(1, most) as u32
         }),

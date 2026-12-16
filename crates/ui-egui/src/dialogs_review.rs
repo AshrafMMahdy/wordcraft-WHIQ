@@ -444,17 +444,20 @@ fn autocorrect_tab(app: &mut WordApp, ui: &mut Ui, f: &mut AutoCorrectForm) {
     let shown: Vec<&(String, String, _)> = list.iter().filter(|(a, _, _)| typed.is_empty() || a.to_lowercase().starts_with(&typed)).collect();
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 1.0;
-        egui::ScrollArea::vertical().id_salt("ac_list").max_height(170.0).auto_shrink([false, true]).show_rows(ui, 16.0, shown.len(), |ui, rows| {
+        // every row the same height (the selectable button's own, at least), so the rows built are the rows in view
+        let row_h = ui.spacing().interact_size.y.max(16.0);
+        egui::ScrollArea::vertical().id_salt("ac_list").max_height(170.0).auto_shrink([false, true]).show_rows(ui, row_h, shown.len(), |ui, rows| {
             for i in rows {
                 let Some((a, b, _)) = shown.get(i) else { continue };
                 let stripe = ui.painter().add(egui::Shape::Noop);
-                let row = ui.horizontal(|ui| {
+                let row = ui.allocate_ui_with_layout(vec2(ui.available_width(), row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_height(row_h);
                     ui.spacing_mut().item_spacing.x = 8.0;
                     let selected = f.from == *a;
-                    if ui.add_sized(vec2(110.0, 16.0), egui::Button::selectable(selected, a.as_str())).clicked() {
+                    if ui.add_sized(vec2(110.0, row_h), egui::Button::selectable(selected, a.as_str())).clicked() {
                         picked = Some((a.clone(), b.clone()));
                     }
-                    ui.label(b.as_str());
+                    ui.add(egui::Label::new(b.as_str()).truncate());
                 });
                 if i % 2 == 1 {
                     let r = row.response.rect.with_max_x(ui.max_rect().max.x);

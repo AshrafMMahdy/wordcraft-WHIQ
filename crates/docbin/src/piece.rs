@@ -5,7 +5,6 @@ use wordcraft_doc::encoding::cp1252;
 
 use crate::DocbinError;
 
-
 /// One piece: text at FcCompressed `fc` (30-bit offset + compression bit).
 #[derive(Clone, Copy, Debug)]
 struct Pcd {
@@ -48,9 +47,7 @@ impl PieceTable {
                         .map(|b| u16::from_le_bytes([b[0], b[1]]) as usize)
                         .ok_or_else(|| DocbinError::Malformed("truncated Prc".into()))?;
                     let stop = i.checked_add(3).and_then(|v| v.checked_add(cb)).ok_or_else(|| DocbinError::Malformed("Prc size overflow".into()))?;
-                    if let Some(g) = clx.get(i + 3..stop)
-
-                    {
+                    if let Some(g) = clx.get(i + 3..stop) {
                         prc_grpprls.push(g.to_vec());
                     }
                     i = stop;

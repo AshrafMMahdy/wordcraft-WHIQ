@@ -6,7 +6,6 @@
 #![allow(clippy::unwrap_used)]
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use wordcraft_doc::media::{MediaMap, SpillFile, set_memory_share, set_spill_base, spill_base, spill_dir, sweep_stale};
 

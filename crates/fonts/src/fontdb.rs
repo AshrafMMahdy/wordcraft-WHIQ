@@ -634,6 +634,8 @@ fn local_names(f: &skrifa::FontRef<'_>, family: &str, id1: Option<&str>) -> Vec<
     let typographic = f.localized_strings(StringId::TYPOGRAPHIC_FAMILY_NAME).next().is_some();
     let legacy = if typographic { id1 } else { Some(family) };
     let mut out: Vec<LocalName> = Vec::new();
+    // (a set for the duplicate check: a name table of tens of thousands of records was checked against every name kept, n²)
+    let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
     for (id, english) in [(StringId::TYPOGRAPHIC_FAMILY_NAME, Some(family)), (StringId::FAMILY_NAME, legacy)] {
         let Some(english) = english else { continue };
         for s in f.localized_strings(id) {
@@ -642,7 +644,7 @@ fn local_names(f: &skrifa::FontRef<'_>, family: &str, id1: Option<&str>) -> Vec<
                 continue;
             }
             let name: String = s.chars().collect::<String>().trim().to_string();
-            if name.is_empty() || name.eq_ignore_ascii_case(english) || out.iter().any(|n| n.lang == lang && n.name == name) {
+            if name.is_empty() || name.eq_ignore_ascii_case(english) || !seen.insert((lang.clone(), name.clone())) {
                 continue;
             }
             out.push(LocalName { lang, name, english: english.to_string() });
@@ -676,7 +678,7 @@ pub(crate) fn legacy_family(family: &str, style: &str) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 fn file_face_names(path: &std::path::Path) -> Vec<Found> {
     use std::io::{Read, Seek, SeekFrom};
-    // AGREED LIMIT (owner, 2026-11-28): 1 MiB a name, OS/2 or fvar table read by the font scan — a file whose table is larger is not listed and the answer says so — why: item 26 rule 5 (classified in item 76), the scan opens every installed font file, and a damaged directory can claim any length — necessary because a name table's own format keeps it near 1 MB at the very most, and real ones are kilobytes.
+    // AGREED LIMIT (owner, 2026-11-28): 1 MiB a name, OS/2 or fvar table read by the font scan — a file whose name table is larger is not listed, one whose OS/2 or fvar table is larger is listed without it, and the answer says which — why: item 26 rule 5 (classified in item 76), the scan opens every installed font file, and a damaged directory can claim any length — necessary because a name table's own format keeps it near 1 MB at the very most, and real ones are kilobytes.
     const MAX_TABLE: u32 = 1 << 20;
     let Ok(mut file) = std::fs::File::open(path) else { return vec![] };
     let mut read_at = |offset: u64, len: usize| -> Option<Vec<u8>> {
@@ -711,8 +713,14 @@ fn file_face_names(path: &std::path::Path) -> Vec<Found> {
                 let rec = records.as_chunks::<16>().0.iter().find(|r| r.starts_with(tag))?;
                 let (offset, len) = (be32(rec, 8)?, be32(rec, 12)?);
                 if len > MAX_TABLE {
+                    // (the name table is the face's own: without it the file is not listed; OS/2 or fvar only lose what they give)
+                    let what = if tag == b"name" {
+                        "was not listed".to_string()
+                    } else {
+                        format!("was listed without its {} table (no code pages, or no named instances)", String::from_utf8_lossy(tag))
+                    };
                     wordcraft_doc::notes::note(format!(
-                        "the installed font file {} was not listed: its {} table claims {} bytes, past the {MAX_TABLE} the font scan reads (a damaged file)",
+                        "the installed font file {} {what}: its {} table claims {} bytes, past the {MAX_TABLE} the font scan reads (a damaged file)",
                         path.display(),
                         String::from_utf8_lossy(tag),
                         len
@@ -827,9 +835,17 @@ fn font_faces(f: &skrifa::FontRef<'_>, index: u32) -> Vec<Found> {
     let east_asian = east_asian_font(f);
     let axes = f.axes();
     let mut named: Vec<Found> = Vec::new();
-    for ni in f.named_instances().iter() {
+    let mut styles: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // the agreed 256 faces a file holds count a variable font's named instances too (item 76's review: 8,000 were all read)
+    let instances = f.named_instances().len();
+    if instances > MAX_FACES_PER_FILE as usize {
+        wordcraft_doc::notes::note(format!(
+            "the font {family} lists {instances} named instances; the first {MAX_FACES_PER_FILE} were read (WordCraft reads at most {MAX_FACES_PER_FILE} faces from one font file; a damaged font)"
+        ));
+    }
+    for ni in f.named_instances().iter().take(MAX_FACES_PER_FILE as usize) {
         let Some(style) = name(f, &[ni.subfamily_name_id()]) else { continue };
-        if named.iter().any(|n| n.style.eq_ignore_ascii_case(&style)) {
+        if !styles.insert(style.to_lowercase()) {
             continue;
         }
         let coords: Vec<([u8; 4], f32)> = axes.iter().zip(ni.user_coords()).map(|(a, v)| (a.tag().to_be_bytes(), v)).collect();

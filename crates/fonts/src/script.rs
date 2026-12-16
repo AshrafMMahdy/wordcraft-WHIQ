@@ -105,6 +105,28 @@ pub fn fallback_rank(c: char, family: &str) -> usize {
     list.len() + 1
 }
 
+/// Whether `c` belongs to a script whose letters join their neighbours (Arabic, Syriac, Mongolian…),
+/// so a letter's form depends on the text on either side of it (upstream #4093).
+pub fn joins_cursively(c: char) -> bool {
+    c >= '\u{0600}'
+        && matches!(
+            c.script(),
+            Script::Adlam
+                | Script::Arabic
+                | Script::Chorasmian
+                | Script::Hanifi_Rohingya
+                | Script::Mandaic
+                | Script::Manichaean
+                | Script::Mongolian
+                | Script::Nko
+                | Script::Old_Uyghur
+                | Script::Phags_Pa
+                | Script::Psalter_Pahlavi
+                | Script::Sogdian
+                | Script::Syriac
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,26 +154,4 @@ mod tests {
         assert!(fallback_rank('த', "Noto Sans Tamil") < fallback_rank('த', "Arial"));
         assert_eq!(fallback_rank('a', "Arial"), fallback_rank('a', "Noto Sans"));
     }
-}
-
-/// Whether `c` belongs to a script whose letters join their neighbours (Arabic, Syriac, Mongolian…),
-/// so a letter's form depends on the text on either side of it (upstream #4093).
-pub fn joins_cursively(c: char) -> bool {
-    c >= '\u{0600}'
-        && matches!(
-            c.script(),
-            Script::Adlam
-                | Script::Arabic
-                | Script::Chorasmian
-                | Script::Hanifi_Rohingya
-                | Script::Mandaic
-                | Script::Manichaean
-                | Script::Mongolian
-                | Script::Nko
-                | Script::Old_Uyghur
-                | Script::Phags_Pa
-                | Script::Psalter_Pahlavi
-                | Script::Sogdian
-                | Script::Syriac
-        )
 }

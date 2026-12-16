@@ -166,7 +166,10 @@ impl RibbonLayout {
                     } else if custom && reserved(&name) {
                         bad.push(format!("{what}: `{name}` is a built-in tab's name; a custom tab needs another"));
                     } else if !custom && !built_in(&name) {
-                        bad.push(format!("{what}: `{name}` is not a built-in tab ({}); a new tab needs \"custom\": true", TABS.get(1..).unwrap_or_default().join(", ")));
+                        bad.push(format!(
+                            "{what}: `{name}` is not a built-in tab ({}); a new tab needs \"custom\": true",
+                            TABS.get(1..).unwrap_or_default().join(", ")
+                        ));
                     }
                     names.push(name);
                 }

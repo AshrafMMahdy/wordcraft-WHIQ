@@ -24,7 +24,6 @@ pub struct Overstrike {
     pub args: Vec<String>,
 }
 
-
 /// Parse an `EQ \o` field code; `None` for any other field (or EQ switch).
 pub fn parse_overstrike(instr: &str) -> Option<Overstrike> {
     let t = instr.trim_start();

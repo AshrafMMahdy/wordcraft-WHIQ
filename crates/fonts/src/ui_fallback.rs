@@ -154,8 +154,7 @@ pub(crate) fn with_asset_data(dirs: Vec<std::path::PathBuf>) -> Vec<std::path::P
     for d in dirs {
         let assets = d.file_name().is_some_and(|n| n.to_string_lossy().starts_with("com_apple_MobileAsset_Font"));
         if assets && let Ok(entries) = std::fs::read_dir(&d) {
-            let mut found: Vec<_> =
-                entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "asset")).collect();
+            let mut found: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "asset")).collect();
             found.sort();
             out.extend(found.into_iter().map(|p| p.join("AssetData")));
         }

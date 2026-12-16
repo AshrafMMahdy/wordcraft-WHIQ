@@ -46,8 +46,12 @@ pub fn read_frame(r: &mut impl Read) -> Result<Option<Frame>, ZoteroError> {
             budget >> 20
         )));
     }
-    let mut payload = vec![0u8; len];
-    r.read_exact(&mut payload).map_err(|e| ZoteroError::Io(e.to_string()))?;
+    // Grown as the bytes arrive, so a length the sender never delivers holds no memory.
+    let mut payload = Vec::new();
+    r.take(len as u64).read_to_end(&mut payload).map_err(|e| ZoteroError::Io(e.to_string()))?;
+    if payload.len() < len {
+        return Err(ZoteroError::Protocol(format!("the connection closed inside a message: {} of its {len} bytes arrived", payload.len())));
+    }
     Ok(Some(Frame { txid, payload }))
 }
 

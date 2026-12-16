@@ -668,9 +668,10 @@ fn elem(e: &El, depth: usize, budget: &mut usize) -> Arg {
             let rows: Vec<Vec<Arg>> = e
                 .els()
                 .filter(|r| matches!(local(&r.name), "mtr" | "mlabeledtr"))
-                // every row (item 76: past 256 they were dropped without a word); Word's own 64 columns a row
-                .map(|r| r.els().filter(|c| local(&c.name) == "mtd").take(wordcraft_doc::math_edit::MAX_MATRIX_COLS).map(|c| children(c, d, budget)).collect())
+                // every row (item 76: past 256 they were dropped without a word); Word's own 64 columns a row, said past it
+                .map(|r| r.els().filter(|c| local(&c.name) == "mtd").map(|c| children(c, d, budget)).collect())
                 .collect();
+            let rows = wordcraft_doc::math_edit::word_matrix_rows(rows, "a MathML equation");
             if rows.is_empty() {
                 return Vec::new();
             }

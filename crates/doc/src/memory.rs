@@ -23,6 +23,8 @@ pub fn budget() -> u64 {
 pub fn budget_source() -> &'static str {
     if BUDGET.load(Ordering::Relaxed) != 0 {
         "--max-memory-mb"
+    } else if cfg!(target_arch = "wasm32") {
+        "half the web page's 4 GiB address space"
     } else if machine_memory().is_some() {
         "half the machine's memory"
     } else {
@@ -35,8 +37,20 @@ pub fn set_budget(bytes: u64) {
     BUDGET.store(bytes, Ordering::Relaxed);
 }
 
-/// Physical memory of the machine, where the platform tells it without native calls (Linux).
+/// Physical memory of the machine, where the platform tells it without native calls (Linux). In a web page (wasm32) it is the 4 GiB
+/// address space the page's memory can never pass (WHIQ item 76: the page fell back to 4 GiB, all of it, and read fonts until the
+/// allocator failed).
 pub fn machine_memory() -> Option<u64> {
+    // read once: the readers ask for the budget per cell and per byte (item 76's review: /proc/meminfo read per call, 4 s for a
+    // 1 MB RTF picture)
+    static MACHINE: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *MACHINE.get_or_init(read_machine_memory)
+}
+
+fn read_machine_memory() -> Option<u64> {
+    if cfg!(target_arch = "wasm32") {
+        return Some(4 << 30);
+    }
     let text = std::fs::read_to_string("/proc/meminfo").ok()?;
     let line = text.lines().find(|l| l.starts_with("MemTotal:"))?;
     let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;

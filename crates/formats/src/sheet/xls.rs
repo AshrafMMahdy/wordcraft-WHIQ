@@ -12,9 +12,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Cursor, Read};
 
-use super::{
-    DateKind, Grid, MAX_CELL_CHARS, MAX_COLS, MAX_XFS, cells_full, max_cells, max_entry, builtin_date, custom_date, number, serial_date,
-};
+use super::{DateKind, Grid, MAX_CELL_CHARS, MAX_COLS, MAX_XFS, builtin_date, cells_full, custom_date, max_cells, max_entry, number, serial_date};
 
 /// The compound-file signature every `.xls` (and `.doc`) starts with.
 pub const MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];

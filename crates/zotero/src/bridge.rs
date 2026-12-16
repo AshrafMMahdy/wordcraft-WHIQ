@@ -610,7 +610,11 @@ fn set_bibliography_style(s: &mut Session, c: &Call) -> Result<(), String> {
     let entry = arg_i64(c, 4)?;
     let tabs: Vec<TabStop> = match c.args.get(5) {
         Some(Value::Array(t)) if t.len() > wordcraft_engine::cmd::para::MAX_TABS => {
-            return Err(format!("a paragraph holds at most {} tab stops, as in Word; the bibliography style sent {}", wordcraft_engine::cmd::para::MAX_TABS, t.len()));
+            return Err(format!(
+                "a paragraph holds at most {} tab stops, as in Word; the bibliography style sent {}",
+                wordcraft_engine::cmd::para::MAX_TABS,
+                t.len()
+            ));
         }
         Some(Value::Array(t)) => t
             .iter()

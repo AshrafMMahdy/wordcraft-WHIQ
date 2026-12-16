@@ -253,7 +253,7 @@ fn nested_at(instr: &str, start: usize) -> Option<(usize, InstrPart<'_>)> {
     }
     let sep = sep?;
     let res_from = sep + NEST_SEP.len_utf8();
-    let rel_end = instr.get(res_from..)?.find(|c: char| c == NEST_END || c == NEST_BEGIN || c == NEST_SEP)?;
+    let rel_end = instr.get(res_from..)?.find([NEST_END, NEST_BEGIN, NEST_SEP])?;
     let res_end = res_from + rel_end;
     if !instr.get(res_end..)?.starts_with(NEST_END) {
         return None;

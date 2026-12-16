@@ -503,13 +503,10 @@ pub fn note_revision(doc: &mut wordcraft_doc::Document, author: &str, date: &str
     if author.contains(['\t', '\n']) || date.contains(['\t', '\n']) {
         return;
     }
-    let mut s = doc.passthrough.get(REVISION_ATTRS).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
-    // (any size: item 76, past 1 MiB the revisions' attributes were not kept, and lost on saving, without a word)
-    if s.lines().any(|l| l.split('\t').take(2).eq([author, date])) {
-        return;
-    }
-    s.push_str(&format!("{author}\t{date}\t{attrs}\n"));
-    doc.passthrough.insert(REVISION_ATTRS.into(), std::sync::Arc::new(s.into_bytes()));
+    // (any size: item 76, past 1 MiB the revisions' attributes were not kept, and lost on saving, without a word. The reader calls this
+    // once per author and date, so the kept text grows by appending, not by a scan of it for each revision.)
+    let entry = doc.passthrough.entry(REVISION_ATTRS.into()).or_insert_with(|| std::sync::Arc::new(Vec::new()));
+    std::sync::Arc::make_mut(entry).extend_from_slice(format!("{author}\t{date}\t{attrs}\n").as_bytes());
 }
 
 /// The revisions' kept attributes by (author, date).

@@ -939,9 +939,7 @@ fn math_seq(t: &[MTok], pos: &mut usize, depth: usize, in_opt: bool) -> String {
                 *pos += 1;
                 let name = name.as_str();
                 if depth >= MAX_NEST {
-                    wordcraft_doc::notes::note(format!(
-                        "the LaTeX nests math more than {MAX_NEST} deep: the commands past that depth were left out"
-                    ));
+                    wordcraft_doc::notes::note(format!("the LaTeX nests math more than {MAX_NEST} deep: the commands past that depth were left out"));
                     continue;
                 }
                 match name {

@@ -279,7 +279,6 @@ impl DrawingKeep {
     }
 }
 
-
 /// A drawing's alternative text (Picture/Shape Format › Accessibility › Alt Text).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
@@ -302,7 +301,6 @@ impl AltText {
         self.text.is_empty() && self.title.is_empty() && !self.decorative
     }
 }
-
 
 fn is_zero(v: &f32) -> bool {
     *v == 0.0

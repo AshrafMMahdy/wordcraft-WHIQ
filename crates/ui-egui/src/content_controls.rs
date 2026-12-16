@@ -62,11 +62,8 @@ pub fn paint(app: &mut WordApp, painter: &egui::Painter, t: &Tokens, layout: &Do
     app.controls.button = None;
     let story = app.session.sel.focus.story;
     let current = app.session.doc.control_at(&app.session.sel.focus);
-    let mut shown: Vec<ControlRange> = if app.session.view.design_mode {
-        app.session.doc.control_ranges(story)
-    } else {
-        current.clone().into_iter().collect()
-    };
+    let mut shown: Vec<ControlRange> =
+        if app.session.view.design_mode { app.session.doc.control_ranges(story) } else { current.clone().into_iter().collect() };
     // Check boxes are clickable wherever they are, framed or not.
     let all = if app.session.view.design_mode { shown.clone() } else { app.session.doc.control_ranges(story) };
     for r in all.iter().filter(|r| matches!(r.control.kind, ControlKind::CheckBox { .. })) {

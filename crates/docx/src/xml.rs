@@ -100,30 +100,33 @@ fn prefix_for(uri: &[u8], extra: &[(&'static str, &str)]) -> &'static str {
 }
 
 /// WHIQ: the URIs of namespaces no reader here knows, by the hash naming them (see
-/// [`unknown_prefix`]). Bounded; shared by the whole process.
+/// [`unknown_prefix`]): every one seen, shared by the whole process (one entry a distinct URI).
 fn unknown_namespaces() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
     static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> = std::sync::OnceLock::new();
     SEEN.get_or_init(Default::default)
 }
 
 /// WHIQ: a namespace no reader here knows, named `?hhhhhhhh` (a hash of its URI) instead of `?`,
-/// so markup in it can be written back (see [`El::to_xml_ext`]). Past the bound, on a hash
-/// collision or for an unusable URI it stays `?` (dropped on write, as before).
+/// so markup in it can be written back (see [`El::to_xml_ext`]). Two URIs with one hash take the next
+/// free name; only an unusable URI (not UTF-8, or holding `"`, `<` or `&`) stays `?` (dropped on write).
 fn unknown_prefix(uri: &[u8]) -> String {
     // (any number of namespaces, any URI length: item 76, past 4,096 namespaces or 1,024-byte URIs their markup was dropped on
-    // saving without a word; a hash collision or an unusable URI still is, as before)
+    // saving without a word; a hash shared by two URIs dropped the second's — it now takes the next free name)
     let Ok(uri) = std::str::from_utf8(uri) else { return "?".into() };
     if uri.is_empty() || uri.contains(['"', '<', '&']) {
         return "?".into();
     }
-    let h = format!("{:08x}", fnv1a(uri.as_bytes()));
     let Ok(mut seen) = unknown_namespaces().lock() else { return "?".into() };
-    match seen.get(&h) {
-        Some(u) if u == uri => format!("?{h}"),
-        Some(_) => "?".into(),
-        None => {
-            seen.insert(h.clone(), uri.to_string());
-            format!("?{h}")
+    let mut n = fnv1a(uri.as_bytes());
+    loop {
+        let h = format!("{n:08x}");
+        match seen.get(&h) {
+            Some(u) if u == uri => return format!("?{h}"),
+            Some(_) => n = n.wrapping_add(1),
+            None => {
+                seen.insert(h.clone(), uri.to_string());
+                return format!("?{h}");
+            }
         }
     }
 }

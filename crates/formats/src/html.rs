@@ -735,12 +735,8 @@ fn css_cell_borders(css: &str) -> Option<wordcraft_doc::props::Borders> {
 /// A column's or cell's width in points: its CSS `width` (an absolute length), else its `width` attribute (pixels). A
 /// percentage or `auto` gives none.
 fn width_pt(attrs: &[(String, String)], css: &str) -> Option<f32> {
-    let from_css = css
-        .split(';')
-        .filter_map(|d| d.split_once(':'))
-        .filter(|(k, _)| k.trim().eq_ignore_ascii_case("width"))
-        .last()
-        .map(|(_, v)| v.trim().to_string());
+    let from_css =
+        css.split(';').filter_map(|d| d.split_once(':')).rfind(|(k, _)| k.trim().eq_ignore_ascii_case("width")).map(|(_, v)| v.trim().to_string());
     let len = |v: &str| {
         let v = v.trim().to_ascii_lowercase();
         if v.is_empty() || v.ends_with('%') || v.ends_with("em") || v == "auto" { None } else { css_len_pt(&v).filter(|w| w.is_finite() && *w > 0.0) }
@@ -1585,8 +1581,7 @@ impl<'r> Builder<'r> {
                 let stated = css
                     .split(';')
                     .filter_map(|d| d.split_once(':'))
-                    .filter(|(k, _)| k.trim().eq_ignore_ascii_case("width"))
-                    .last()
+                    .rfind(|(k, _)| k.trim().eq_ignore_ascii_case("width"))
                     .map(|(_, v)| v.trim().trim_end_matches("!important").trim().to_string())
                     .or_else(|| attr(attrs, "width").map(str::to_string));
                 let pct = stated

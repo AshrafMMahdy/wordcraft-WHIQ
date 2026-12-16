@@ -37,6 +37,8 @@ pub(crate) struct Pictures {
     pub(crate) limit: usize,
     /// Anchors whose picture was dropped (only the first few are logged).
     dropped: usize,
+    /// A picture was left out for lack of room in the memory budget (said as that, not as unreadable).
+    past_budget: bool,
     /// Pictures kept as placeholders (formats we can't draw).
     placeholders: usize,
 }
@@ -50,6 +52,7 @@ impl Default for Pictures {
             total: 0,
             limit: max_media_bytes(),
             dropped: 0,
+            past_budget: false,
             placeholders: 0,
         }
     }
@@ -85,11 +88,17 @@ impl Pictures {
     fn read(&mut self, data: &[u8], fc_pic: u32) -> Option<Inline> {
         let room = self.limit.saturating_sub(self.total);
         if room == 0 {
+            self.past_budget = true;
             return None;
         }
         match locate(data, fc_pic, room)? {
             Found::Range(pic) => {
-                let bytes = data.get(pic.range.clone()).filter(|b| b.len() <= room)?.to_vec();
+                let bytes = data.get(pic.range.clone())?;
+                if bytes.len() > room {
+                    self.past_budget = true;
+                    return None;
+                }
+                let bytes = bytes.to_vec();
                 let key = self.insert(bytes, pic.ext, false)?;
                 Some(Inline { key, w: pic.w, h: pic.h, crop: [0.0; 4], alt: String::new(), stroke: pic.border })
             }
@@ -115,7 +124,10 @@ impl Pictures {
 
     /// Add picture bytes as a new media entry, within the byte cap.
     fn insert(&mut self, bytes: Vec<u8>, ext: &str, placeholder: bool) -> Option<String> {
-        let total = self.total.checked_add(bytes.len()).filter(|&t| t <= self.limit)?;
+        let Some(total) = self.total.checked_add(bytes.len()).filter(|&t| t <= self.limit) else {
+            self.past_budget = true;
+            return None;
+        };
         let key = format!("image{}.{ext}", self.media.len() + 1);
         if placeholder {
             wordcraft_doc::notes::note(format!(
@@ -136,7 +148,7 @@ impl Pictures {
         if self.dropped < 10 {
             log::warn!("docbin: picture at CP {cp} could not be read (or a picture cap was reached) and was dropped");
         }
-        if self.total >= self.limit {
+        if self.past_budget {
             wordcraft_doc::notes::note(format!(
                 "the file's pictures take more than this process's memory budget of {} MB: the later ones were left out",
                 self.limit >> 20

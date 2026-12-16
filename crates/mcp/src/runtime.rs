@@ -756,7 +756,7 @@ pub fn serve(
                 let jid = format!("job-{next_job}");
                 next_job += 1;
                 jobs.insert(jid.clone(), Job { tool: name.clone(), started: now, finished: None, result: None, progress: None });
-                write_line(&mut output, &rpc_result(id, job_started(&jid, &name)))?;
+                write_line(&mut output, &rpc_result(id, job_started(&jid, &name, 0)))?;
                 f.job = Some(jid);
                 f.deadline = None;
             }
@@ -946,7 +946,11 @@ pub fn serve(
                 }
                 if inflight.is_some() {
                     // WHIQ (item 76): the agreed hint, a quarter of the time the running call has run (it was a fixed 1,000 ms)
-                    let e = ToolError::busy(retry_after(inflight.as_ref().map_or(0, |f| f.started.elapsed().as_millis() as u64)), "another call", inflight.as_ref().and_then(|f| f.job.as_deref()));
+                    let e = ToolError::busy(
+                        retry_after(inflight.as_ref().map_or(0, |f| f.started.elapsed().as_millis() as u64)),
+                        "another call",
+                        inflight.as_ref().and_then(|f| f.job.as_deref()),
+                    );
                     write_line(&mut output, &rpc_error(id, -32000, &e))?;
                     continue;
                 }
@@ -1031,7 +1035,7 @@ pub fn serve(
                     let jid = format!("job-{next_job}");
                     next_job += 1;
                     jobs.insert(jid.clone(), Job { tool: f.tool.clone(), started: f.started, finished: None, result: None, progress: None });
-                    write_line(&mut output, &rpc_result(f.id.clone(), job_started(&jid, &f.tool)))?;
+                    write_line(&mut output, &rpc_result(f.id.clone(), job_started(&jid, &f.tool, f.started.elapsed().as_millis() as u64)))?;
                     f.job = Some(jid);
                     f.deadline = None;
                 }
@@ -1121,15 +1125,15 @@ fn cancel(args: &Value, inflight: &mut Option<Inflight>, jobs: &BTreeMap<String,
     )
 }
 
-fn job_started(jid: &str, tool: &str) -> Value {
+fn job_started(jid: &str, tool: &str, elapsed_ms: u64) -> Value {
     crate::whiq::json_result(
         json!({
             "job_id": jid,
             "status": "running",
             "tool": tool,
             "next_step": format!("call job_status {{\"job_id\": \"{jid}\"}} until status is not \"running\"; the result is kept for you"),
-            // the agreed hint for a call that has run its --job-after-ms (a quarter of it, 250 ms to 5 s); it was a fixed 1,000 ms
-            "retry_after_ms": retry_after(1000),
+            // the agreed hint: a quarter of the time the call has run (its --job-after-ms; 0 for a job asked with async), 250 ms to 5 s
+            "retry_after_ms": retry_after(elapsed_ms),
         }),
         &[],
     )

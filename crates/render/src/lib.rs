@@ -235,7 +235,7 @@ pub fn metafile_size(bytes: &[u8]) -> Option<(f32, f32, &'static str)> {
     }
     let pic = wordcraft_metafile::parse(bytes).ok()?;
     if pic.cut {
-        wordcraft_doc::notes::note("an EMF/WMF picture is past what WordCraft draws of one (200,000 items, 4,096 objects, 40 megapixels a bitmap, 2,000,000 path steps, 256 MB): the rest of it is not drawn");
+        wordcraft_doc::notes::note(wordcraft_metafile::CUT_NOTE);
     }
     let (w, h) = (pic.width, pic.height);
     if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
@@ -296,7 +296,7 @@ fn vector_for(doc: &Document, key: &str) -> Option<Arc<Vector>> {
 fn build_vector(bytes: &[u8]) -> Option<Vector> {
     let mut pic = wordcraft_metafile::parse(bytes).ok()?;
     if pic.cut {
-        wordcraft_doc::notes::note("an EMF/WMF picture is past what WordCraft draws of one (200,000 items, 4,096 objects, 40 megapixels a bitmap, 2,000,000 path steps, 256 MB): the rest of it is not drawn");
+        wordcraft_doc::notes::note(wordcraft_metafile::CUT_NOTE);
     }
     if !pic.has_size() {
         return None;

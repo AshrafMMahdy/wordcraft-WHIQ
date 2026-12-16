@@ -2448,6 +2448,11 @@ fn layout_pass(
         pb.new_page(last_block, top);
         pb.flush_notes();
     }
+    if !pb.carry.is_empty() {
+        wordcraft_doc::notes::note(format!(
+            "footnotes continue past the {MAX_NOTE_PAGES} pages laid out after the body for them: the rest of them is not shown (a damaged file)"
+        ));
+    }
     pb.carry.clear();
     // WHIQ: the pages left go to the sink, and the layout is what is left of the pages: their size
     // and number.
@@ -2714,7 +2719,7 @@ fn place_endnotes(ctx: &mut Ctx, pb: &mut PageBuilder, ids: Vec<u32>, block: usi
             let room = pb.bottom - pb.y;
             if added >= MAX_NOTE_PAGES && note.h > room + 0.01 {
                 wordcraft_doc::notes::note(format!(
-                    "a footnote continues past the {MAX_NOTE_PAGES} pages laid out after the body for it: the rest runs off the last page"
+                    "an endnote continues past the {MAX_NOTE_PAGES} pages laid out after the body for it: the rest runs off the last page"
                 ));
             }
             let cut = if note.h <= room + 0.01 || added >= MAX_NOTE_PAGES {
@@ -3945,7 +3950,12 @@ fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc::Table, bl
                 None => {}
             }
             pb.advance(block, body_top);
-            // Repeat header rows, up to this table's cap.
+            // Repeat header rows, up to this table's cap (said when it stops them, whatever the number of header rows).
+            if !header_rows.contains(&ri) && !header_rows.is_empty() && header_repeats >= MAX_HEADER_REPEATS {
+                wordcraft_doc::notes::note(format!(
+                    "a table repeats its header rows more than {MAX_HEADER_REPEATS} times: they are not repeated on the later pages"
+                ));
+            }
             if !header_rows.contains(&ri) && header_repeats < MAX_HEADER_REPEATS {
                 for hr in &header_rows {
                     if header_repeats >= MAX_HEADER_REPEATS {

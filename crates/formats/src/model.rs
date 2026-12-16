@@ -296,8 +296,8 @@ impl FTable {
                 if g < max_cols && active[g].0 > 0 {
                     let span = active[g].1.max(1) as usize;
                     out.push(Cell { colspan: span as u32, covered: true, ..Default::default() });
-                    for x in g..(g + span).min(max_cols) {
-                        active[x].0 -= 1;
+                    for a in active.iter_mut().take((g + span).min(max_cols)).skip(g) {
+                        a.0 -= 1;
                     }
                     g += span;
                     continue;
@@ -322,8 +322,8 @@ impl FTable {
                 c.rowspan = rows_below as u32 + 1;
                 if rows_below > 0 {
                     active[g] = (rows_below, span as u32);
-                    for x in g + 1..g + span {
-                        active[x] = (rows_below, 0);
+                    for a in active.iter_mut().take(g + span).skip(g + 1) {
+                        *a = (rows_below, 0);
                     }
                 }
                 out.push(c);

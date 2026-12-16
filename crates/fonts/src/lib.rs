@@ -15,8 +15,8 @@ mod ui_fallback;
 pub mod word;
 
 pub use fontdb::{
-    FALLBACK_FAMILY, FONT_FILE_EXTS, FaceRef, FontDb, FontFace, FontFormat, Installed, LocalName, UserFont, UserFontError,
-    base_style, bundled, decode_font_file, is_font_file_name, max_font_file_bytes, name_language_matches, sniff, system_font_dirs,
+    FALLBACK_FAMILY, FONT_FILE_EXTS, FaceRef, FontDb, FontFace, FontFormat, Installed, LocalName, UserFont, UserFontError, base_style, bundled,
+    decode_font_file, is_font_file_name, max_font_file_bytes, name_language_matches, sniff, system_font_dirs,
 };
 pub use harfrust::Feature;
 use harfrust::{Direction, ShapeOptions, Tag, UnicodeBuffer};

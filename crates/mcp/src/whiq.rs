@@ -182,7 +182,7 @@ fn own_tools() -> Vec<Value> {
             json!({
                 "page": n("1-based page (default 1)"),
                 "pages": s("Page range instead of one page, e.g. \"1-3,5\" or \"4-\""),
-                "dpi": n("Resolution, 7 to 576 (default 96; 72 = one pixel per point)"),
+                "dpi": n("Resolution, 7.2 to 576 (default 96; 72 = one pixel per point)"),
                 "scale": n("Pixels per point (overrides dpi)"),
                 "markup": b("true: Print Markup (tracked changes marked up, comments in balloons beside the page); false (default): the printed page"),
             }),
@@ -717,14 +717,14 @@ fn command(b: &mut dyn Backend, id: &str, params: Value, whole_call: bool, warni
         b.end_open(r.is_ok());
         return r;
     }
-    if matches!(id.to_ascii_lowercase().as_str(), "text.insert" | "select.text") {
-        if let Some(o) = params.get("occurrence").filter(|o| !o.is_u64()) {
-            return Err(ToolError::new(
-                "invalid_argument",
-                format!("`occurrence` takes a whole number from 1 (got {o})"),
-                "send it without quotes: occurrence 1 for the first match, 2 for the second…",
-            ));
-        }
+    if matches!(id.to_ascii_lowercase().as_str(), "text.insert" | "select.text")
+        && let Some(o) = params.get("occurrence").filter(|o| !o.is_u64())
+    {
+        return Err(ToolError::new(
+            "invalid_argument",
+            format!("`occurrence` takes a whole number from 1 (got {o})"),
+            "send it without quotes: occurrence 1 for the first match, 2 for the second…",
+        ));
     }
     match id.to_ascii_lowercase().as_str() {
         "text.insert" => insert_text(b, &params, whole_call, warnings),
@@ -789,14 +789,14 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
                 (None, Some(d)) => d / 72.0,
                 (None, None) => 96.0 / 72.0,
             };
-            // AGREED LIMIT (owner, 2026-11-28): 7 to 576 dpi (scale 0.1 to 8) — said in the argument's description, refused outside it —
+            // AGREED LIMIT (owner, 2026-11-28): 7.2 to 576 dpi (scale 0.1 to 8) — said in the argument's description, refused outside it —
             // why: item 26 rule 6, "Necessary limits - agreed" (classified in item 76) — 576 dpi keeps Word's largest page (22 in) within
             // the 16,000 pixels a side the renderer draws (render MAX_SIDE); below 7 dpi a page is no longer readable.
             if !scale.is_finite() || !(0.1..=8.0).contains(&scale) {
                 return Err(ToolError::new(
                     "invalid_argument",
-                    format!("resolution {:.0} dpi is outside 7–576 dpi", scale * 72.0),
-                    "ask for a dpi between 7 and 576 (96 is screen size)",
+                    format!("resolution {} dpi is outside 7.2–576 dpi", (scale * 720.0).round() / 10.0),
+                    "ask for a dpi between 7.2 and 576 (96 is screen size)",
                 ));
             }
             let total = page_count(b, a.get("markup").and_then(Value::as_bool).unwrap_or(false));
@@ -1213,43 +1213,42 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     // (item 29.8, owner D2 A) the open of a Word file says what a save would drop, before anything is edited; nothing when nothing
     if name == "open"
         && let (Ok(Out::Json(v)), Some(path)) = (&mut out, args.get("path").and_then(Value::as_str))
+        && matches!(ext_of(path).as_str(), "docx" | "docm" | "dotx" | "dotm")
     {
-        if matches!(ext_of(path).as_str(), "docx" | "docm" | "dotx" | "dotm") {
-            match wordcraft_engine::io::read_file(path) {
-                Err(e) => v["save_check"] = json!(format!("what a save would drop could not be checked: {e}")),
-                Ok(bytes) => {
-                    // (item 30, owner: "a damaged Word file opens with a warning") a main part that is not well formed opens as far
-                    // as it reads
-                    let damaged = wordcraft_docx::main_part_damage(&bytes);
-                    if let Some(why) = &damaged {
-                        v["damaged"] = json!(format!(
-                            "the file's main text part is damaged ({why}): the text before the damage opened, the text after it did not, and a save writes only what opened"
-                        ));
+        match wordcraft_engine::io::read_file(path) {
+            Err(e) => v["save_check"] = json!(format!("what a save would drop could not be checked: {e}")),
+            Ok(bytes) => {
+                // (item 30, owner: "a damaged Word file opens with a warning") a main part that is not well formed opens as far
+                // as it reads
+                let damaged = wordcraft_docx::main_part_damage(&bytes);
+                if let Some(why) = &damaged {
+                    v["damaged"] = json!(format!(
+                        "the file's main text part is damaged ({why}): the text before the damage opened, the text after it did not, and a save writes only what opened"
+                    ));
+                }
+                let drops = match would_drop(path, &bytes) {
+                    Ok(d) => d,
+                    Err(e) => {
+                        v["save_check"] = json!(format!("what a save would drop could not be checked: {e}"));
+                        None
                     }
-                    let drops = match would_drop(path, &bytes) {
-                        Ok(d) => d,
-                        Err(e) => {
-                            v["save_check"] = json!(format!("what a save would drop could not be checked: {e}"));
-                            None
-                        }
-                    };
-                    let drops = drops.is_some_and(|problems| {
-                        v["would_drop"] = problems;
-                        true
-                    });
-                    let step = match (damaged.is_some(), drops) {
-                        (true, true) => Some(
-                            "tell the user the file is damaged, that only the text before the damage opened, and that a save would also drop what would_drop lists; keep the original file",
-                        ),
-                        (true, false) => {
-                            Some("tell the user the file is damaged and that only the text before the damage opened; keep the original file")
-                        }
-                        (false, true) => Some("a save would drop what would_drop lists: tell the user before editing, or keep the original file"),
-                        (false, false) => None,
-                    };
-                    if let Some(step) = step {
-                        v["next_step"] = json!(step);
+                };
+                let drops = drops.is_some_and(|problems| {
+                    v["would_drop"] = problems;
+                    true
+                });
+                let step = match (damaged.is_some(), drops) {
+                    (true, true) => Some(
+                        "tell the user the file is damaged, that only the text before the damage opened, and that a save would also drop what would_drop lists; keep the original file",
+                    ),
+                    (true, false) => {
+                        Some("tell the user the file is damaged and that only the text before the damage opened; keep the original file")
                     }
+                    (false, true) => Some("a save would drop what would_drop lists: tell the user before editing, or keep the original file"),
+                    (false, false) => None,
+                };
+                if let Some(step) = step {
+                    v["next_step"] = json!(step);
                 }
             }
         }

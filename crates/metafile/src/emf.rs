@@ -198,6 +198,9 @@ fn arc32(r: Bytes) -> Option<([f64; 4], P, P)> {
 /// A point count from a record, rejected when it exceeds the path budget (before any allocation).
 fn budget(n: u32) -> Option<usize> {
     let n = n as usize;
+    if n > MAX_PATH_OPS {
+        crate::left_out();
+    }
     (n <= MAX_PATH_OPS).then_some(n)
 }
 

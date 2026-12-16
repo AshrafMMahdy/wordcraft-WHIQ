@@ -37,7 +37,6 @@ pub enum XmlKind {
     Other,
 }
 
-
 /// The text of `bytes` as UTF-8: UTF-16 with a byte-order mark is transcoded, a UTF-8 one dropped.
 fn utf8_text(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     match xml::utf16_to_utf8(bytes) {

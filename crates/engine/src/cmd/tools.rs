@@ -293,9 +293,7 @@ fn autocorrect_options(s: &mut Session, v: &Value) -> CmdResult {
         if bad(w) || w.contains(char::is_whitespace) {
             return Err(CmdError::Params("an INitial CAps exception is one word, like \"IDs\"".into()));
         }
-        if !INITIAL_CAPS_EXCEPTIONS.contains(&w)
-            && !ac.initial_caps_exceptions.iter().any(|e| e == w)
-        {
+        if !INITIAL_CAPS_EXCEPTIONS.contains(&w) && !ac.initial_caps_exceptions.iter().any(|e| e == w) {
             ac.initial_caps_exceptions.push(w.to_string());
         }
     }
@@ -408,12 +406,15 @@ pub fn specs() -> Vec<CommandSpec> {
                 s.clamp_selection();
             }
             let list: Vec<Value> = s.versions.iter().enumerate().map(|(i, (l, d, _))| json!({"index": i + s.versions_dropped, "label": l, "date": d})).collect();
-            Ok(match dropped {
-                Some(gone) => json!({"versions": list, "dropped": gone, "note": "50 versions are kept: the oldest was let go"}),
-                None => Value::Array(list),
-            })
+            // one shape every time: {versions, dropped?, note?}
+            let mut out = json!({"versions": list});
+            if let Some(gone) = dropped {
+                out["dropped"] = gone;
+                out["note"] = json!("50 versions are kept: the oldest was let go");
+            }
+            Ok(out)
         })
-        .params(r#"{"save"?: label, "restore"?: index}"#)
+        .params(r#"{"save"?: label, "restore"?: index} → {versions: [{index, label, date}], dropped?, note?}"#)
         .pure(),
         CommandSpec::new("file.recover", "Recover Unsaved Documents", "File › Info", |s, v| s.recover(v))
         .params(r#"{"restore"?: recoveryId, "discard"?: recoveryId, "refresh"?: true}; desktop only; returns {enabled,busy,documents,error}; restore loads asynchronously without a file path"#)
@@ -1087,10 +1088,10 @@ fn compare(s: &mut Session, v: &Value) -> CmdResult {
             map.insert(*rid, id);
         }
         for (rid, c) in &revised.comments {
-            if let (Some(id), Some(parent)) = (map.get(rid), c.parent.and_then(|p| map.get(&p))) {
-                if let Some(x) = s.doc.comments.get_mut(id) {
-                    x.parent = Some(*parent);
-                }
+            if let (Some(id), Some(parent)) = (map.get(rid), c.parent.and_then(|p| map.get(&p)))
+                && let Some(x) = s.doc.comments.get_mut(id)
+            {
+                x.parent = Some(*parent);
             }
         }
         revised.body.iter().map(|b| Arc::new(map_comments(b, &|id| map.get(&id).copied()))).collect()
@@ -1532,18 +1533,19 @@ fn inspect_doc(s: &mut Session, v: &Value) -> CmdResult {
     s.clamp_selection();
     // What a removal couldn't reach: hidden text still there, or kept in objects we don't model.
     // (item 76: these lists stopped at 1,000 without a word; now each says its total and that it was cut, as `hidden` does)
-    let (residual, residual_total): (Vec<Value>, usize) = if remove.iter().any(|r| r == "hidden") {
+    // (only the hidden pieces are cut at MAX_HIDDEN_LISTED; the objects not inspected are all listed)
+    let (residual, residual_total, residual_cut): (Vec<Value>, usize, bool) = if remove.iter().any(|r| r == "hidden") {
         let left = hidden_text(&s.doc);
         let mut v: Vec<Value> = left.iter().take(MAX_HIDDEN_LISTED).map(|h| h.report(&s.doc)).collect();
         let extra = unsupported_hidden(&s.doc);
         let total = left.len() + extra.len();
         v.extend(extra);
-        (v, total)
+        (v, total, left.len() > MAX_HIDDEN_LISTED)
     } else {
-        (Vec::new(), 0)
+        (Vec::new(), 0, false)
     };
     let mut out = json!({"found": report, "removed": remove, "residual": residual, "removedNotes": removed_notes});
-    if residual_total > MAX_HIDDEN_LISTED {
+    if residual_cut {
         out["residualTotal"] = json!(residual_total);
         out["residualTruncated"] = json!(true);
     }

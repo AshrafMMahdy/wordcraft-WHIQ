@@ -159,6 +159,8 @@ pub struct StoryCtx {
     pending: Vec<InlineObject>,
     /// Text-box nesting depth.
     pub story_depth: usize,
+    /// Tables open around the blocks being read, in this story (a text box's story starts again at 0, as the document model counts).
+    tables_open: usize,
     /// Reading a header or footer (not a text box inside one): where Word keeps its watermark.
     pub in_hf: bool,
 }
@@ -243,7 +245,7 @@ impl Reader<'_> {
                     out.push(para_block(p));
                 }
                 "w:tbl" => {
-                    if depth / 4 >= MAX_TABLE_DEPTH {
+                    if sc.tables_open >= MAX_TABLE_DEPTH {
                         // WHIQ (item 76): said (it was flattened without a word)
                         wordcraft_doc::notes::note(format!(
                             "a table nested more than {MAX_TABLE_DEPTH} tables deep was read as its text (the deepest a document holds)"
@@ -1419,7 +1421,7 @@ impl Reader<'_> {
         };
         let (cx, cy) = x.ch_off.unwrap_or((0.0, 0.0));
         let mut children = Vec::new();
-        self.group_members(sc, g, rels, (-cx, -cy, 1.0, 1.0), 0, &mut children);
+        self.group_members(sc, g, rels, (-cx, -cy, 1.0, 1.0), &mut children);
         if children.is_empty() {
             return None;
         }
@@ -1444,21 +1446,13 @@ impl Reader<'_> {
             stroke_width: ln.and_then(|l| l.attr("w")).and_then(|v| measure(v, 12_700.0)).unwrap_or(0.0).clamp(0.0, wordcraft_doc::MAX_LINE_WIDTH),
         };
         let mut children = Vec::new();
-        self.group_members(sc, c, rels, (0.0, 0.0, 1.0, 1.0), 0, &mut children);
+        self.group_members(sc, c, rels, (0.0, 0.0, 1.0, 1.0), &mut children);
         InlineObject::Group { w, h, float, ch_w: w.max(1.0), ch_h: h.max(1.0), children, canvas: Some(style) }
     }
 
     /// The members of group `g` into `out`, mapped into the outermost group's space by `t`
     /// (x0, y0, sx, sy: outer = x0 + inner × sx).
-    fn group_members(
-        &mut self,
-        sc: &mut StoryCtx,
-        g: &El,
-        rels: &Rels,
-        t: (f32, f32, f32, f32),
-        depth: usize,
-        out: &mut Vec<wordcraft_doc::para::GroupChild>,
-    ) {
+    fn group_members(&mut self, sc: &mut StoryCtx, g: &El, rels: &Rels, t: (f32, f32, f32, f32), out: &mut Vec<wordcraft_doc::para::GroupChild>) {
         let (x0, y0, sx, sy) = t;
         for e in g.els() {
             let e = match e.name.as_str() {
@@ -1478,15 +1472,14 @@ impl Reader<'_> {
             let x = group_xfrm(sppr);
             let ((ox, oy), (ew, eh)) = (x.off, x.ext);
             if e.name == "wpg:grpSp" || e.name == "wpg:wgp" {
-                if depth >= 8 {
-                    continue;
-                }
+                // Every level of nesting (item 76: groups past 8 levels were dropped without a word); the XML reader bounds
+                // nesting at its agreed 256 levels.
                 // Its members' space maps onto its own box.
                 let (cox, coy) = x.ch_off.unwrap_or((0.0, 0.0));
                 let (cw, ch) = x.ch_ext.filter(|(cw, ch)| *cw > 0.0 && *ch > 0.0).unwrap_or((ew.max(1.0), eh.max(1.0)));
                 let (kx, ky) = (ew / cw, eh / ch);
                 let nt = (x0 + (ox - cox * kx) * sx, y0 + (oy - coy * ky) * sy, sx * kx, sy * ky);
-                self.group_members(sc, e, rels, nt, depth + 1, out);
+                self.group_members(sc, e, rels, nt, out);
                 continue;
             }
             let max = crate::units::MAX_LEN_PT;
@@ -1701,7 +1694,7 @@ impl Reader<'_> {
         let (ch_w, ch_h) = vml_coordpair(grp, "coordsize").filter(|(cw, ch)| *cw > 0.0 && *ch > 0.0).unwrap_or((w.max(1.0), h.max(1.0)));
         let (cx, cy) = vml_coordpair(grp, "coordorigin").unwrap_or((0.0, 0.0));
         let mut children = Vec::new();
-        self.vml_group_members(sc, pict, grp, rels, (-cx, -cy, 1.0, 1.0), 0, &mut children);
+        self.vml_group_members(sc, pict, grp, rels, (-cx, -cy, 1.0, 1.0), &mut children);
         if children.is_empty() {
             return None;
         }
@@ -1718,7 +1711,6 @@ impl Reader<'_> {
         g: &El,
         rels: &Rels,
         t: (f32, f32, f32, f32),
-        depth: usize,
         out: &mut Vec<wordcraft_doc::para::GroupChild>,
     ) {
         let (x0, y0, sx, sy) = t;
@@ -1737,7 +1729,7 @@ impl Reader<'_> {
                 let (cox, coy) = vml_coordpair(e, "coordorigin").unwrap_or((0.0, 0.0));
                 let (kx, ky) = (ew / cw, eh / ch);
                 let nt = (x0 + (ox - cox * kx) * sx, y0 + (oy - coy * ky) * sy, sx * kx, sy * ky);
-                self.vml_group_members(sc, pict, e, rels, nt, depth + 1, out);
+                self.vml_group_members(sc, pict, e, rels, nt, out);
                 continue;
             }
             let Some(mut obj) = self.read_vml_shape(sc, pict, e, rels, Some((sx, sy))) else {
@@ -2069,7 +2061,9 @@ impl Reader<'_> {
                 crate::write::props::tcpr(&mut sim, &props, None);
                 props.ext_attrs = crate::keep::join(&[&keep_below(tc, &["w:tcPr"], &sim.s), &crate::keep::capture_tag("^c", tc, &[])]);
                 let mut blocks = Blocks::new();
+                sc.tables_open += 1;
                 self.read_blocks(sc, tc, rels, &mut blocks, depth + 4);
+                sc.tables_open -= 1;
                 self.flush_pending(sc, &mut blocks);
                 row.cells.push(Cell { props, blocks, controls: g.controls, wraps: g.wraps });
             }

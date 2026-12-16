@@ -429,6 +429,12 @@ pub struct TableStyleProps {
     pub parts: TableStyleParts,
 }
 
+// AGREED LIMIT (owner, 2026-11-28): 32 levels of based-on styles followed — past them the rest of the chain is not applied and the
+// answer says so — why: item 26 rule 5 (classified in item 76; it was removed, and item 76's review timed a damaged file's chain of
+// 20,000 styles at minutes a paragraph) — necessary because each style of the chain is found among all of them on every paragraph
+// drawn; Word's own styles chain 3 or 4 deep.
+pub const MAX_STYLE_CHAIN: usize = 32;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct StyleSheet {
@@ -788,8 +794,13 @@ impl StyleSheet {
         let mut out = Vec::new();
         let mut cur = self.get(id);
         while let Some(s) = cur {
-            // (a loop stops it; the chain is otherwise as long as the styles make it — item 76: it stopped at 32 without a word)
             if out.iter().any(|o: &&Style| o.id == s.id) {
+                break;
+            }
+            if out.len() == MAX_STYLE_CHAIN {
+                crate::notes::note(format!(
+                    "the style {id} is based on a chain of more than {MAX_STYLE_CHAIN} styles: the styles past them are not applied (a damaged file)"
+                ));
                 break;
             }
             out.push(s);

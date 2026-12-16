@@ -181,6 +181,8 @@ pub fn user_dictionary() -> Vec<String> {
 }
 
 /// Longest custom-dictionary word kept, in characters (mirrors `file.options` validation).
+// AGREED LIMIT (owner, 2026-11-28): 64 characters a custom-dictionary word — a longer one is refused when added and, in a file, left out
+// and said — why: item 26 rule 6 (classified in item 76) — Word's own limit on a custom-dictionary word.
 pub const MAX_CUSTOM_WORD_CHARS: usize = 64;
 // (A custom dictionary is read whole and every word kept: item 76, past 1 MB or 100,000 words the rest was dropped without a word; the
 // words are held in memory either way.)
@@ -205,13 +207,38 @@ pub fn custom_word(w: &str) -> Option<String> {
 fn read_dictionary_file(path: &std::path::Path) -> Vec<String> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    let Ok(mut file) = std::fs::File::open(path) else { return Vec::new() };
-    if file.read_to_end(&mut bytes).is_err() {
+    let Ok(file) = std::fs::File::open(path) else { return Vec::new() };
+    // Read whole, within this process's memory budget; a file past it is not read, and that is said.
+    let budget = wordcraft_doc::memory::budget();
+    if file.take(budget.saturating_add(1)).read_to_end(&mut bytes).is_err() {
         return Vec::new();
     }
-    // Lossy: a cut multi-byte tail becomes U+FFFD and is skipped by validation below,
-    // instead of discarding the whole file.
-    String::from_utf8_lossy(&bytes).lines().filter_map(custom_word).collect()
+    if bytes.len() as u64 > budget {
+        wordcraft_doc::notes::note(format!(
+            "the custom dictionary {} is larger than this process's {} MB memory budget ({}): it was not read",
+            path.display(),
+            budget >> 20,
+            wordcraft_doc::memory::budget_source()
+        ));
+        return Vec::new();
+    }
+    // Lossy: bytes that are not UTF-8 become U+FFFD, and that line is left out by validation below (said), instead of the whole file.
+    let text = String::from_utf8_lossy(&bytes);
+    let mut words = Vec::new();
+    let mut left = 0usize;
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        match custom_word(line) {
+            Some(w) => words.push(w),
+            None => left += 1,
+        }
+    }
+    if left > 0 {
+        wordcraft_doc::notes::note(format!(
+            "{left} line(s) of the custom dictionary {} are not words it can hold (more than {MAX_CUSTOM_WORD_CHARS} characters, as Word's limit, or spaces, control characters or bytes that are not UTF-8) and were left out",
+            path.display()
+        ));
+    }
+    words
 }
 
 /// Read custom-dictionary words from a file into the user dictionary (one word per line;
@@ -1105,15 +1132,15 @@ mod tests {
         hostile.extend(b"zxqhostileok\n  zxqhostiletrim  \nzxq hostile space\nzxq\x07bell\n");
         hostile.extend("zxq".repeat(30).bytes()); // 90 characters: too long
         hostile.push(b'\n');
-        // Pad past the 1 MB cap with blank lines; the word after it is never read.
+        // WHIQ (item 76): padded past the old 1 MB cap with blank lines; the word after it is read now (the file is read whole).
         hostile.resize(1_000_100, b'\n');
         hostile.extend(b"zxqhostilepastcap\n");
         std::fs::write(&path, &hostile).unwrap();
         let added = load_user_dictionary(&path);
         assert!(added.contains(&"zxqhostileok".to_string()) && added.contains(&"zxqhostiletrim".to_string()), "{added:?}");
         assert!(!added.iter().any(|w| w.contains("space") || w.contains("bell") || w.chars().count() > MAX_CUSTOM_WORD_CHARS), "{added:?}");
-        assert!(!is_correct("zxqhostilepastcap"), "the file is read only up to the cap");
-        assert_eq!(read_dictionary_file(&path).len(), 2);
+        assert!(is_correct("zxqhostilepastcap"), "the whole file is read");
+        assert_eq!(read_dictionary_file(&path).len(), 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

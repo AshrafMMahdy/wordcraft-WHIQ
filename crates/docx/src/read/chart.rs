@@ -509,16 +509,25 @@ fn numbers(el: Option<&El>, cap: usize) -> (Vec<Option<f64>>, Option<String>) {
 /// The `c:pt` texts of a cache by index. Indexes and counts from the file are capped.
 fn pts(cache: &El, cap: usize) -> Vec<Option<String>> {
     let asked = cache.child("c:ptCount").and_then(|c| c.attr("val")).and_then(int).unwrap_or(0);
-    if asked > cap as i64 {
+    // said when the count asks for more, or a point past the most is met (a count left out or too small says nothing of them)
+    let say = |n: String| {
         wordcraft_doc::notes::note(format!(
-            "a chart of the file has a series of {asked} points: the first {cap} are drawn (WordCraft draws at most {MAX_POINTS} a series, {MAX_CELLS} a chart); the chart is kept whole"
-        ));
+            "a chart of the file has a series of {n} points: the first {cap} are drawn (WordCraft draws at most {MAX_POINTS} a series, {MAX_CELLS} a chart); the chart is kept whole"
+        ))
+    };
+    if asked > cap as i64 {
+        say(asked.to_string());
     }
     let declared = asked.clamp(0, cap as i64) as usize;
     let mut out: Vec<Option<String>> = vec![None; declared];
+    let mut past = false;
     for p in cache.children("c:pt") {
         let Some(i) = p.attr("idx").and_then(int).and_then(|i| usize::try_from(i).ok()) else { continue };
         if i >= cap {
+            if !past && asked <= cap as i64 {
+                past = true;
+                say(format!("more than {cap}"));
+            }
             continue;
         }
         if out.len() <= i {

@@ -20,8 +20,6 @@ use super::Reader;
 use crate::package::Rels;
 use crate::xml::{El, MAX_DEPTH, NAMESPACES, Node, esc};
 
-
-
 /// Block-level children of story containers that are read elsewhere or carry nothing to keep.
 const BLOCK_SKIP: &[&str] = &["w:sectPr", "w:tcPr", "w:customXmlPr", "w:sdtPr", "w:sdtEndPr", "w:proofErr", "w:tblPr", "w:tblGrid", "w:trPr"];
 

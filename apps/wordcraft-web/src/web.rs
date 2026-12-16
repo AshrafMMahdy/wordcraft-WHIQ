@@ -50,7 +50,8 @@ pub fn start() {
                     font_store::load_all(cc.egui_ctx.clone());
                     let inbox: Inbox = Inbox::default();
                     let pasted: Inbox = Inbox::default();
-                    if let Err(e) = listen_for_pasted_pictures(pasted.clone(), cc.egui_ctx.clone()) {
+                    let messages = Rc::new(RefCell::new(Vec::new()));
+                    if let Err(e) = listen_for_pasted_pictures(pasted.clone(), cc.egui_ctx.clone(), messages.clone()) {
                         log::error!("pasting pictures is unavailable: {e}");
                     }
                     // The browser's locale picks the new document's paper, the units and the
@@ -60,7 +61,6 @@ pub fn start() {
                     let doc = if sample { wordcraft_engine::sample::sample_document() } else { wordcraft_engine::blank_document(&region) };
                     let mut session = Session::new(doc);
                     session.system_region = region;
-                    let messages = Rc::new(RefCell::new(Vec::new()));
                     let mut app = WordApp::new(session, services(inbox.clone(), cc.egui_ctx.clone(), dirty, saves.clone(), messages.clone()));
                     // Pasted pictures wait apart from dropped files: the app inserts one only when the page is the edit target (#1349).
                     app.services.pasted = Some(pasted);
@@ -130,7 +130,7 @@ impl eframe::App for WebShell {
 /// Pasting a picture (#45): eframe's paste handler only reads text, so a clipboard holding just
 /// pictures (a screenshot, a browser's Copy Image) is read here and the pictures arrive through
 /// the app's `pasted` queue, which inserts them only when the page is the edit target (#1349). A clipboard with text is left to eframe.
-fn listen_for_pasted_pictures(inbox: Inbox, ctx: egui::Context) -> Result<(), String> {
+fn listen_for_pasted_pictures(inbox: Inbox, ctx: egui::Context, messages: Rc<RefCell<Vec<String>>>) -> Result<(), String> {
     let document = web_sys::window().and_then(|w| w.document()).ok_or("no document")?;
     let on_paste = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::ClipboardEvent)>::new(move |e: web_sys::ClipboardEvent| {
         // The target is always eframe's hidden text input while the page has focus; the app decides (#1349).
@@ -139,10 +139,22 @@ fn listen_for_pasted_pictures(inbox: Inbox, ctx: egui::Context) -> Result<(), St
             return;
         }
         let Some(files) = data.files() else { return };
-        // Every picture pasted; `insert.picture` refuses one past the memory budget in words.
+        // Every picture pasted, each within this page's memory budget (read whole, then base64 for `insert.picture`): one past it is
+        // left and said.
+        let budget = wordcraft_doc::memory::budget() as f64;
         for i in 0..files.length() {
             let Some(file) = files.get(i) else { continue };
             if !file.type_().starts_with("image/") {
+                continue;
+            }
+            if file.size() * 4.0 / 3.0 > budget {
+                messages.borrow_mut().push(format!(
+                    "The pasted picture {} ({} MB) is too large for this page's {} MB memory budget; it was not inserted.",
+                    file.name(),
+                    (file.size() / 1048576.0).ceil(),
+                    (budget / 1048576.0).floor()
+                ));
+                ctx.request_repaint();
                 continue;
             }
             let inbox = inbox.clone();

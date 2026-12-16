@@ -298,8 +298,7 @@ impl Props {
                 if pid == 0x0381 {
                     let end = complex_at.min(body.len());
                     if let Some(data) = body.get(start..end) {
-                        let units: Vec<u16> =
-                            data.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|u| *u != 0).collect();
+                        let units: Vec<u16> = data.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|u| *u != 0).collect();
                         self.alt = String::from_utf16_lossy(&units);
                     }
                 }

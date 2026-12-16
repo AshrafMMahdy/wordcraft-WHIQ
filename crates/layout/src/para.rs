@@ -2721,7 +2721,12 @@ pub fn paragraph_issues(p: &Paragraph, runs: &[ProofRun], spelling: &wordcraft_p
     }
     let text = proof_text(p);
     let spans: Vec<(std::ops::Range<usize>, wordcraft_proof::ProofLang)> = runs.iter().map(|r| (r.range.clone(), r.lang)).collect();
-    let skip = |a: usize, b: usize| runs.iter().any(|r| r.skip && r.range.start < b && a < r.range.end);
+    // the runs left unchecked, in order: an issue is found among them by halving (each issue scanned every run before)
+    let skipped: Vec<&std::ops::Range<usize>> = runs.iter().filter(|r| r.skip).map(|r| &r.range).collect();
+    let skip = |a: usize, b: usize| {
+        let k = skipped.partition_point(|r| r.end <= a);
+        skipped.get(k).is_some_and(|r| r.start < b)
+    };
     wordcraft_proof::check_text_with(&text, &spans, spelling, grammar).into_iter().filter(|i| !skip(i.start, i.end)).collect()
 }
 
@@ -2737,8 +2742,12 @@ fn proof_issues(p: &Paragraph, runs: &[ProofRun], opts: &crate::ProofOptions) ->
 /// U+0001 bytes (neither words nor spaces).
 pub fn proof_text(p: &wordcraft_doc::Paragraph) -> String {
     let mut out = String::with_capacity(p.text.len());
+    // the deleted spans, from one walk of the runs (a run lookup per character was quadratic in a long paragraph of many runs)
+    let deleted_spans: Vec<std::ops::Range<usize>> = p.run_ranges().filter(|(_, c)| c.del.is_some()).map(|(r, _)| r).collect();
     for (i, c) in p.text.char_indices() {
-        let deleted = c == wordcraft_doc::para::OBJ || p.props_of_char(i).del.is_some();
+        let k = deleted_spans.partition_point(|r| r.end <= i);
+        let in_deleted = deleted_spans.get(k).is_some_and(|r| r.start <= i);
+        let deleted = c == wordcraft_doc::para::OBJ || in_deleted;
         if deleted {
             for _ in 0..c.len_utf8() {
                 out.push('\u{1}');

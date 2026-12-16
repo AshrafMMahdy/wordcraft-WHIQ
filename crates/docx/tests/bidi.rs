@@ -135,8 +135,9 @@ fn hostile_bidi_markup_is_bounded() {
     );
     let d = wordcraft_docx::read(&docx(&body)).unwrap();
     let c = &paras(&d)[0].runs[0].props;
-    assert_eq!(c.font_cs, None, "absurd font names are dropped");
-    assert_eq!(c.lang_bidi, None);
+    // WHIQ (item 76): what the file holds is kept, a long name too (it was dropped past a fixed length without a word)
+    assert_eq!(c.font_cs.as_deref().map(str::len), Some(10_000), "the file's font name is kept whole");
+    assert_eq!(c.lang_bidi.as_deref().map(str::len), Some(10_000));
     assert!(c.size_cs.is_none_or(|s| (1.0..=1638.0).contains(&s)));
 }
 

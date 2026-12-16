@@ -388,7 +388,7 @@ fn vba_signatures_survive_save() {
 }
 
 #[test]
-fn vba_related_parts_are_bounded_and_never_shadow_ours() {
+fn vba_related_parts_are_all_carried_and_never_shadow_ours() {
     let vba = fake_vba();
     let mut files = unzip(&docm_package(&vba, CT_DOCM));
     let mut rels = text(&files, "word/_rels/vbaProject.bin.rels");
@@ -421,8 +421,9 @@ fn vba_related_parts_are_bounded_and_never_shadow_ours() {
     assert_eq!(out.get("word/styles.xml").map(Vec::len), fresh.get("word/styles.xml").map(Vec::len), "our styles part is not shadowed");
     assert!(vba_rels.contains(r#"Type="urn:x:second" Target="vbaData.xml""#) && vba_rels.contains(REL_VBA_DATA), "{vba_rels}");
     assert_eq!(out.keys().filter(|k| *k == "word/vbaData.xml").count(), 1);
+    // Every related part is carried (item 76: past 64 the rest were dropped).
     let extras = out.keys().filter(|k| k.starts_with("word/extra")).count();
-    assert!((1..=64).contains(&extras), "{extras} extra parts carried");
+    assert_eq!(extras, 300, "{extras} extra parts carried");
     assert_package_consistent(&out);
 }
 

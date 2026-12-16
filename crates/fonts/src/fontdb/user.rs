@@ -292,6 +292,17 @@ impl FontDb {
                 super::MAX_FACES_PER_FILE
             )));
         }
+        // a variable font's named instances count as faces too
+        let instances: usize = (0..count)
+            .filter_map(|i| skrifa::FontRef::from_index(&sfnt, i).ok())
+            .map(|f| skrifa::MetadataProvider::named_instances(&f).len().max(1))
+            .sum();
+        if instances > super::MAX_FACES_PER_FILE as usize {
+            return Err(UserFontError::Unusable(format!(
+                "the file holds {instances} faces (its named instances counted); WordCraft reads at most {} faces from one font file (a damaged font)",
+                super::MAX_FACES_PER_FILE
+            )));
+        }
         let found = enumerate_faces(&sfnt);
         if found.is_empty() {
             return Err(UserFontError::Unusable("no face with a family name".into()));

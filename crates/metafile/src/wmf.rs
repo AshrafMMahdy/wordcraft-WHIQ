@@ -210,6 +210,7 @@ fn polypolygon(r: Bytes) -> Option<Vec<geom::Op>> {
     }
     let total = counts.iter().try_fold(0usize, |a, c| a.checked_add(*c))?;
     if total > MAX_PATH_OPS {
+        crate::left_out();
         return None;
     }
     let pts = r.tail(n.checked_mul(2)?.checked_add(8)?)?.points(0, total, false)?;
