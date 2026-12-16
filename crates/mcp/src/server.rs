@@ -60,7 +60,7 @@ const WHIQ_INSTRUCTIONS: &str = "Contract: no call is a dead stop. Every error h
 /// The `resources/list` result.
 pub fn resources_list() -> Value {
     json!({"resources": [
-        {"uri": DOC_URI, "name": "document", "title": "Active document", "description": "Blocks, text, formatting, sections, parts and selection of the document (document.inspect)", "mimeType": "application/json"},
+        {"uri": DOC_URI, "name": "document", "title": "Active document", "description": "Every block (text, formatting), the sections, parts and selection of the document (document.inspect)", "mimeType": "application/json"},
         {"uri": COMMANDS_URI, "name": "commands", "title": "Commands", "description": "Every command: id, label, ribbon location, shortcut, params, enabled (engine.commands)", "mimeType": "application/json"},
     ]})
 }

@@ -152,7 +152,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .params(r#"{} → {"removePersonalInfo": bool, "removeDateTime": bool} (file.privacyOptions changes them)"#)
             .pure(),
         CommandSpec::new("document.inspect", "Inspect Document", "Agents", inspect)
-            .params(r#"{"text"?: bool, "offset"?: block index to start at, "limit"?: blocks (default 2000)}"#)
+            .params(r#"{"text"?: bool, "offset"?: block index to start at, "limit"?: blocks (default: every block from offset)}"#)
             .pure(),
         CommandSpec::new("document.pageCount", "Count Pages", "Agents", |s, v| {
             let markup = p::bool(v, "markup").unwrap_or(false);
@@ -468,12 +468,14 @@ fn info(s: &mut Session, _: &Value) -> CmdResult {
 /// Structure for agents: blocks with text and formatting summary, selection, stats.
 fn inspect(s: &mut Session, v: &Value) -> CmdResult {
     let with_text = p::bool(v, "text").unwrap_or(true);
-    // WHIQ: a window of blocks (`offset`, `limit`); the answer says where the next one starts,
-    // so every block of a long document is reachable (the first 2,000 were all there was).
+    // WHIQ: a window of blocks (`offset`, `limit`); the answer says where the next one starts.
+    // With no `limit` every block from `offset` is read (item 76: the unmarked default of
+    // 2,000 left the rest of a document out of reach of a caller that cannot page, such as the
+    // `wordcraft://document` resource; the agent's `inspect` tool asks for its agreed window).
     let total_blocks = s.doc.body.len();
     // WHIQ (item 67): each read as its type and refused in words outside its range (read as the default, or moved, without a word)
     let offset = p::u64_in(v, "offset", 0, total_blocks as u64)?.unwrap_or(0) as usize;
-    let limit = p::u64_in(v, "limit", 1, u64::MAX)?.map_or(2000, |n| n as usize);
+    let limit = p::u64_in(v, "limit", 1, u64::MAX)?.map_or(usize::MAX, |n| n as usize);
     let mut blocks = Vec::new();
     for (i, b) in s.doc.body.iter().enumerate().skip(offset).take(limit) {
         match &**b {

@@ -286,14 +286,14 @@ fn load_system_fonts(ctx: egui::Context, messages: Rc<RefCell<Vec<String>>>) {
             };
             // Skip a face too big on its own or for what is left of the budget, before reading it.
             let size = blob.size().clamp(0.0, usize::MAX as f64) as usize;
-            if size > wordcraft_fonts::MAX_FONT_FILE_BYTES || total_bytes.saturating_add(size) > MAX_SYSTEM_FONT_BYTES {
+            if size > wordcraft_fonts::max_font_file_bytes() || total_bytes.saturating_add(size) > MAX_SYSTEM_FONT_BYTES {
                 continue;
             }
             let Ok(array_buffer) = wasm_bindgen_futures::JsFuture::from(blob.array_buffer()).await else {
                 continue;
             };
             let bytes = js_sys::Uint8Array::new(&array_buffer).to_vec();
-            if bytes.len() > wordcraft_fonts::MAX_FONT_FILE_BYTES {
+            if bytes.len() > wordcraft_fonts::max_font_file_bytes() {
                 continue;
             }
             total_bytes = total_bytes.saturating_add(bytes.len());

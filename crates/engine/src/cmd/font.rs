@@ -36,11 +36,11 @@ fn font_json(f: &UserFont) -> Value {
     })
 }
 
-/// Read a font file named by the user, refusing one larger than the cap before reading it.
+/// Read a font file named by the user, refusing one larger than the memory budget before reading it.
 #[cfg(not(target_arch = "wasm32"))]
 fn read_font_file(path: &str) -> Result<Vec<u8>, CmdError> {
     // Through `io`, which keeps automation inside its read root (#769).
-    crate::io::read_file_capped(path, wordcraft_fonts::MAX_FONT_FILE_BYTES as u64, "font file").map_err(CmdError::Failed)
+    crate::io::read_file_capped(path, wordcraft_fonts::max_font_file_bytes() as u64, "font file").map_err(CmdError::Failed)
 }
 
 fn add(s: &mut Session, v: &Value) -> CmdResult {
@@ -51,8 +51,13 @@ fn add(s: &mut Session, v: &Value) -> CmdResult {
     }
     let (name, bytes) = if let Some(d) = p::str(v, "data") {
         // Base64 is a third larger than the file: refuse before decoding an oversized one.
-        if d.len() / 4 * 3 > wordcraft_fonts::MAX_FONT_FILE_BYTES + 3 {
-            return Err(CmdError::Failed(format!("the font file is larger than {} MB", wordcraft_fonts::MAX_FONT_FILE_BYTES >> 20)));
+        let most = wordcraft_fonts::max_font_file_bytes();
+        if d.len() / 4 * 3 > most.saturating_add(3) {
+            return Err(CmdError::Failed(format!(
+                "the font file is about {} MB, more than this process's memory budget of {} MB (server_status gives it); a font is held in memory whole",
+                (d.len() / 4 * 3).div_ceil(1 << 20),
+                most >> 20
+            )));
         }
         let bytes = base64_decode(d).ok_or_else(|| CmdError::Params("bad base64 data".into()))?;
         (p::str(v, "name").unwrap_or("font").to_string(), bytes)

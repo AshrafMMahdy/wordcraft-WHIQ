@@ -290,7 +290,7 @@ fn fallback_reads_each_installed_font_file_once_however_many_characters_miss() {
 #[test]
 fn coverage_ranges_hold_exactly_the_mapped_characters() {
     let data = renamed("SourceSans3-Regular.ttf");
-    let ranges = coverage_ranges(&data);
+    let ranges = coverage_ranges(&data, std::path::Path::new("t.ttc"));
     assert!(ranges.windows(2).all(|w| w[0].1 + 1 < w[1].0), "sorted, disjoint and merged");
     let font = skrifa::FontRef::new(&data).unwrap();
     let mapped: Vec<u32> = font.charmap().mappings().map(|(cp, _)| cp).collect();
@@ -300,8 +300,8 @@ fn coverage_ranges_hold_exactly_the_mapped_characters() {
         assert_eq!(ranges_hold(&ranges, cp), font.charmap().map(cp).is_some(), "U+{cp:04X}");
     }
     // Damaged data indexes as nothing.
-    assert!(coverage_ranges(b"ttcf\0\x01\0\0\xff\xff\xff\xff").is_empty());
-    assert!(coverage_ranges(&data[..100]).is_empty());
+    assert!(coverage_ranges(b"ttcf\0\x01\0\0\xff\xff\xff\xff", std::path::Path::new("t.ttc")).is_empty());
+    assert!(coverage_ranges(&data[..100], std::path::Path::new("t.ttc")).is_empty());
 }
 
 /// A bundled font renamed by a `name` table holding just its family names: (Windows language id,

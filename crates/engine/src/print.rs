@@ -5,7 +5,7 @@
 //! and collation. Printer choice, duplex and pages per sheet belong to the OS print dialog.
 //!
 //! Page ranges and copies come from users and control channels, so they are bounded: a range
-//! text is at most [`MAX_SPEC_CHARS`] long, copies are clamped to [`MAX_COPIES`], and the
+//! text is at most [`MAX_SPEC_CHARS`] long, more copies than [`MAX_COPIES`] are refused in words, and the
 //! resulting page list is as long as the job.
 
 use serde_json::{Value, json};

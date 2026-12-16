@@ -19,14 +19,12 @@ use skrifa::raw::FileRef;
 
 use super::{FontBytes, FontDb, enumerate_faces, make_face};
 
-/// Largest font file accepted (as given: TTF, OTF, TTC, WOFF or WOFF2).
-pub const MAX_FONT_FILE_BYTES: usize = 50 << 20;
-/// Largest font a WOFF/WOFF2 file may unwrap to.
-const MAX_DECODED_BYTES: usize = 128 << 20;
-/// Most faces one file may add (collections, variable fonts' named instances).
-const MAX_FACES_PER_FILE: usize = 256;
-/// Most user fonts at once.
-const MAX_USER_FONTS: usize = 1000;
+/// Largest font file accepted (as given: TTF, OTF, TTC, WOFF or WOFF2, and as unwrapped): an
+/// added font is held in memory whole, so it is bounded by this process's memory budget, never
+/// by a fixed size (item 76: the 50 MB of before refused real CJK collections).
+pub fn max_font_file_bytes() -> usize {
+    usize::try_from(wordcraft_doc::memory::budget()).unwrap_or(usize::MAX)
+}
 /// File extensions [`FontDb::load_user_fonts`] reads (fonts are stored unwrapped).
 const STORED_EXTS: &[&str] = &["ttf", "otf", "ttc", "otc"];
 /// Extensions a font file the user picks or drops may have.
@@ -42,8 +40,11 @@ pub fn is_font_file_name(name: &str) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UserFontError {
     Empty,
+    /// Larger than `most` (the memory budget); `unwrapped` when a WOFF/WOFF2 file unwraps to it.
     TooLarge {
         bytes: usize,
+        most: usize,
+        unwrapped: bool,
     },
     /// Not a font file this reads (TrueType, OpenType, collections, WOFF, WOFF2).
     NotAFont,
@@ -53,7 +54,12 @@ pub enum UserFontError {
     Unusable(String),
     /// Every face in the file is already available.
     AlreadyAvailable(Vec<String>),
-    TooMany,
+    /// The added fonts (`held` bytes) and this one (`bytes`) together pass the memory budget (`most`).
+    NoRoom {
+        bytes: usize,
+        held: usize,
+        most: usize,
+    },
     /// The family isn't one the user added (bundled and system fonts can't be removed).
     NotUserFont(String),
 }
@@ -62,14 +68,24 @@ impl std::fmt::Display for UserFontError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             UserFontError::Empty => write!(f, "the font file is empty"),
-            UserFontError::TooLarge { bytes } => {
-                write!(f, "the font file is too large ({} MB; at most {} MB)", bytes.div_ceil(1 << 20), MAX_FONT_FILE_BYTES >> 20)
-            }
+            UserFontError::TooLarge { bytes, most, unwrapped } => write!(
+                f,
+                "the font {} {} MB, more than this process's memory budget of {} MB (server_status gives it); a font is held in memory whole",
+                if *unwrapped { "unwraps to" } else { "file is" },
+                bytes.div_ceil(1 << 20),
+                most >> 20
+            ),
             UserFontError::NotAFont => write!(f, "not a font file (TrueType, OpenType, TTC, WOFF or WOFF2)"),
             UserFontError::BadWebFont(e) => write!(f, "the web font couldn't be read: {e}"),
             UserFontError::Unusable(e) => write!(f, "the font couldn't be read: {e}"),
             UserFontError::AlreadyAvailable(families) => write!(f, "already available: {}", families.join(", ")),
-            UserFontError::TooMany => write!(f, "too many added fonts (at most {MAX_USER_FONTS}); remove some first"),
+            UserFontError::NoRoom { bytes, held, most } => write!(
+                f,
+                "the added fonts hold {} MB and this one is {} MB: together more than this process's memory budget of {} MB (server_status gives it); remove an added font you no longer use first",
+                held.div_ceil(1 << 20),
+                bytes.div_ceil(1 << 20),
+                most >> 20
+            ),
             UserFontError::NotUserFont(family) => write!(f, "{family:?} isn't a font you added"),
         }
     }
@@ -88,6 +104,8 @@ pub struct UserFont {
     /// Where it is stored (desktop); `None` when it lasts for the session only.
     pub path: Option<PathBuf>,
     face_ids: Vec<u32>,
+    /// Its size in memory (unwrapped), counted against the memory budget.
+    bytes: usize,
 }
 
 impl UserFont {
@@ -144,16 +162,17 @@ pub fn decode_font_file(bytes: &[u8]) -> Result<Vec<u8>, UserFontError> {
     if bytes.is_empty() {
         return Err(UserFontError::Empty);
     }
-    if bytes.len() > MAX_FONT_FILE_BYTES {
-        return Err(UserFontError::TooLarge { bytes: bytes.len() });
+    let most = max_font_file_bytes();
+    if bytes.len() > most {
+        return Err(UserFontError::TooLarge { bytes: bytes.len(), most, unwrapped: false });
     }
     let decoded = match sniff(bytes).ok_or(UserFontError::NotAFont)? {
         FontFormat::TrueType | FontFormat::OpenType | FontFormat::Collection => return Ok(bytes.to_vec()),
         FontFormat::Woff => unwrap_web_font(|| wuff::decompress_woff1(bytes))?,
         FontFormat::Woff2 => unwrap_web_font(|| wuff::decompress_woff2(bytes))?,
     };
-    if decoded.len() > MAX_DECODED_BYTES {
-        return Err(UserFontError::TooLarge { bytes: decoded.len() });
+    if decoded.len() > most {
+        return Err(UserFontError::TooLarge { bytes: decoded.len(), most, unwrapped: true });
     }
     match sniff(&decoded) {
         Some(FontFormat::TrueType | FontFormat::OpenType | FontFormat::Collection) => Ok(decoded),
@@ -257,20 +276,28 @@ impl FontDb {
 
     /// Check the faces in `sfnt` and add the new ones, recording them as a user font.
     fn add_user_faces(&self, name: &str, sfnt: Vec<u8>, path: Option<PathBuf>) -> Result<UserFont, UserFontError> {
-        if self.read_user().fonts.len() >= MAX_USER_FONTS {
-            return Err(UserFontError::TooMany);
+        let held: usize = self.read_user().fonts.iter().map(|f| f.bytes).sum();
+        let most = max_font_file_bytes();
+        if held.saturating_add(sfnt.len()) > most {
+            return Err(UserFontError::NoRoom { bytes: sfnt.len(), held, most });
         }
-        if FileRef::new(&sfnt).is_err() {
-            return Err(UserFontError::Unusable("not a valid OpenType file".into()));
+        let count = match FileRef::new(&sfnt) {
+            Ok(FileRef::Font(_)) => 1,
+            Ok(FileRef::Collection(c)) => c.len(),
+            Err(_) => return Err(UserFontError::Unusable("not a valid OpenType file".into())),
+        };
+        if count > super::MAX_FACES_PER_FILE {
+            return Err(UserFontError::Unusable(format!(
+                "the file lists {count} faces; WordCraft reads at most {} faces from one font file (a damaged collection)",
+                super::MAX_FACES_PER_FILE
+            )));
         }
         let found = enumerate_faces(&sfnt);
         if found.is_empty() {
             return Err(UserFontError::Unusable("no face with a family name".into()));
         }
-        if found.len() > MAX_FACES_PER_FILE {
-            return Err(UserFontError::Unusable(format!("more than {MAX_FACES_PER_FILE} faces")));
-        }
         let file = stored_name(name, &sfnt);
+        let bytes = sfnt.len();
         let data = Arc::new(sfnt);
         let mut new = Vec::new();
         for f in found {
@@ -308,6 +335,7 @@ impl FontDb {
             faces: added.iter().map(|f| (f.family.clone(), f.style.clone())).collect(),
             path,
             face_ids: added.iter().map(|f| f.id).collect(),
+            bytes,
         };
         user.fonts.push(font.clone());
         drop(user);
@@ -371,9 +399,11 @@ impl FontDb {
         for p in paths {
             let file = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             let read = match std::fs::metadata(&p) {
-                Ok(m) if m.len() > MAX_FONT_FILE_BYTES as u64 => {
-                    Err(UserFontError::TooLarge { bytes: usize::try_from(m.len()).unwrap_or(usize::MAX) })
-                }
+                Ok(m) if m.len() > max_font_file_bytes() as u64 => Err(UserFontError::TooLarge {
+                    bytes: usize::try_from(m.len()).unwrap_or(usize::MAX),
+                    most: max_font_file_bytes(),
+                    unwrapped: false,
+                }),
                 Ok(_) => std::fs::read(&p).map_err(|e| UserFontError::Unusable(e.to_string())),
                 Err(e) => Err(UserFontError::Unusable(e.to_string())),
             };
@@ -646,9 +676,7 @@ mod tests {
             assert!(i >= 9 || r.is_err(), "case {i}");
         }
         assert_eq!(db.families().len(), n + db.user_fonts().iter().map(|u| u.families().len()).sum::<usize>());
-        let mut big = regular.clone();
-        big.resize(MAX_FONT_FILE_BYTES + 1, 0);
-        assert!(matches!(db.install_font("big.ttf", &big), Err(UserFontError::TooLarge { .. })));
+        // A file past the memory budget: tests/user_font_budget.rs (its own process, the budget is global).
     }
 
     #[test]

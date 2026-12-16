@@ -13,7 +13,7 @@ use skrifa::string::StringId;
 use skrifa::{GlyphId, MetadataProvider};
 
 mod user;
-pub use user::{FONT_FILE_EXTS, FontFormat, Installed, MAX_FONT_FILE_BYTES, UserFont, UserFontError, decode_font_file, is_font_file_name, sniff};
+pub use user::{FONT_FILE_EXTS, FontFormat, Installed, UserFont, UserFontError, decode_font_file, is_font_file_name, max_font_file_bytes, sniff};
 
 /// The family used when a requested family is unknown (the UI sans).
 pub const FALLBACK_FAMILY: &str = "Source Sans 3";
@@ -367,9 +367,30 @@ struct SysFallback {
 #[cfg(not(target_arch = "wasm32"))]
 const SYS_MISSES_MAX: usize = 65_536;
 
-/// Installed font files larger than this are not searched for fallback characters.
-#[cfg(not(target_arch = "wasm32"))]
-const SYS_FALLBACK_MAX_FILE: u64 = 40 << 20;
+// AGREED LIMIT (owner, 2026-11-28): 256 faces read from one font file (a collection, or a variable font's named instances) — past it the rest are not read and the answer says so; an added font is refused — why: item 26 rule 5 (classified in item 76), a damaged collection lists any number of faces, each one read and held — necessary because no real font file comes near it (the largest CJK collections hold tens).
+pub(crate) const MAX_FACES_PER_FILE: u32 = 256;
+
+/// How many faces `data` lists (1 for a single font, 0 when it is not a font file).
+fn listed_faces(data: &[u8]) -> u32 {
+    match FileRef::new(data) {
+        Ok(FileRef::Font(_)) => 1,
+        Ok(FileRef::Collection(c)) => c.len(),
+        Err(_) => 0,
+    }
+}
+
+/// The faces of `data` to read: all of them up to [`MAX_FACES_PER_FILE`]; past it the first
+/// that many, and the answer says so (`what` names the file).
+fn faces_to_read(data: &[u8], what: &dyn Fn() -> String) -> u32 {
+    let n = listed_faces(data);
+    if n > MAX_FACES_PER_FILE {
+        wordcraft_doc::notes::note(format!(
+            "{} lists {n} faces; the first {MAX_FACES_PER_FILE} were read (WordCraft reads at most {MAX_FACES_PER_FILE} faces from one font file; a damaged collection)",
+            what()
+        ));
+    }
+    n.min(MAX_FACES_PER_FILE)
+}
 
 /// Which characters each cataloged font file maps (#605). Before it, every distinct character no
 /// loaded font covered read and parsed every installed font file again: 500 distinct Tangut
@@ -404,13 +425,12 @@ fn ranges_hold(ranges: &[(u32, u32)], cp: u32) -> bool {
 }
 
 /// The code points mapped by the faces of `data` (a font file or collection), as sorted,
-/// disjoint, inclusive ranges. Bounded however damaged the file: at most 256 faces, a budget of
-/// mappings read across them, and a cap on the ranges kept.
+/// disjoint, inclusive ranges. Bounded however damaged the file: at most [`MAX_FACES_PER_FILE`]
+/// faces, and a face's mappings past Unicode's 0x110000 code points are repeats.
 #[cfg(not(target_arch = "wasm32"))]
-fn coverage_ranges(data: &[u8]) -> Box<[(u32, u32)]> {
-    const MAX_FACES: u32 = 256;
-    const MAX_MAPPINGS: usize = 4 * 0x11_0000;
-    const MAX_RANGES: usize = 1 << 17;
+fn coverage_ranges(data: &[u8], path: &std::path::Path) -> Box<[(u32, u32)]> {
+    // AGREED LIMIT (owner, 2026-11-28): 0x110000 mappings read from one face's character map — past it the rest are not read and the answer says so — why: item 26 rule 6 (classified in item 76), Unicode's own number of code points: a face maps each at most once, so more are a damaged map's repeats (one format-13 group can repeat the whole range) — necessary because a damaged map could otherwise run without end.
+    const MAX_MAPPINGS: usize = 0x11_0000;
     fn compact(r: &mut Vec<(u32, u32)>) {
         r.sort_unstable();
         let mut out: Vec<(u32, u32)> = Vec::with_capacity(r.len());
@@ -422,29 +442,27 @@ fn coverage_ranges(data: &[u8]) -> Box<[(u32, u32)]> {
         }
         *r = out;
     }
-    let count = match FileRef::new(data) {
-        Ok(FileRef::Font(_)) => 1,
-        Ok(FileRef::Collection(c)) => c.len().min(MAX_FACES),
-        Err(_) => 0,
-    };
+    let count = faces_to_read(data, &|| format!("the installed font file {}", path.display()));
     let mut ranges: Vec<(u32, u32)> = Vec::new();
-    let mut budget = MAX_MAPPINGS;
-    'faces: for i in 0..count {
+    // Ranges are merged when the list doubles (memory only: the result is the same).
+    let mut merge_at = 1usize << 17;
+    for i in 0..count {
         let Ok(f) = skrifa::FontRef::from_index(data, i) else { continue };
-        for (cp, _) in f.charmap().mappings() {
-            budget = match budget.checked_sub(1) {
-                Some(b) => b,
-                None => break 'faces,
-            };
+        for (n, (cp, _)) in f.charmap().mappings().enumerate() {
+            if n == MAX_MAPPINGS {
+                wordcraft_doc::notes::note(format!(
+                    "the installed font file {} (face {i}) maps more than {MAX_MAPPINGS} characters, more than Unicode has (a damaged character map); the rest were not read",
+                    path.display()
+                ));
+                break;
+            }
             match ranges.last_mut() {
                 Some(last) if last.1.checked_add(1) == Some(cp) => last.1 = cp,
                 Some(last) if last.0 <= cp && cp <= last.1 => {}
                 _ => {
-                    if ranges.len() >= MAX_RANGES {
+                    if ranges.len() >= merge_at {
                         compact(&mut ranges);
-                        if ranges.len() >= MAX_RANGES {
-                            break 'faces;
-                        }
+                        merge_at = merge_at.max(ranges.len() * 2);
                     }
                     ranges.push((cp, cp));
                 }
@@ -455,18 +473,34 @@ fn coverage_ranges(data: &[u8]) -> Box<[(u32, u32)]> {
     ranges.into_boxed_slice()
 }
 
-/// An installed font file's bytes, `None` when it can't be read or is larger than
-/// [`SYS_FALLBACK_MAX_FILE`] (also when it grew past that since it was cataloged).
+/// An installed font file's bytes, `None` when it can't be read or is larger than this process's
+/// memory budget (it is held in memory whole; the answer says so). Item 76: a fixed 40 MiB left
+/// large CJK collections unused without a word.
 #[cfg(not(target_arch = "wasm32"))]
 fn read_fallback_file(path: &std::path::Path) -> Option<Vec<u8>> {
     use std::io::Read;
+    let most = wordcraft_doc::memory::budget();
+    let too_big = |len: u64| {
+        wordcraft_doc::notes::note(format!(
+            "the installed font file {} ({} MB) is larger than this process's memory budget of {} MB (server_status gives it); it was not loaded, and text in its fonts uses a fallback font",
+            path.display(),
+            len.div_ceil(1 << 20),
+            most >> 20
+        ));
+    };
     let file = std::fs::File::open(path).ok()?;
-    if file.metadata().ok()?.len() > SYS_FALLBACK_MAX_FILE {
+    let len = file.metadata().ok()?.len();
+    if len > most {
+        too_big(len);
         return None;
     }
     let mut data = Vec::new();
-    file.take(SYS_FALLBACK_MAX_FILE + 1).read_to_end(&mut data).ok()?;
-    (data.len() as u64 <= SYS_FALLBACK_MAX_FILE).then_some(data)
+    file.take(most + 1).read_to_end(&mut data).ok()?;
+    if data.len() as u64 > most {
+        too_big(data.len() as u64);
+        return None;
+    }
+    Some(data)
 }
 
 /// Families preferred for right-to-left scripts (Persian, Arabic, Urdu, Hebrew) when the
@@ -594,10 +628,9 @@ fn name(font: &skrifa::FontRef<'_>, ids: &[StringId]) -> Option<String> {
 
 /// The family's names in other languages: localized typographic family names (name ID 16) stand
 /// for `family`, localized legacy family names (name ID 1) for `id1` (or for `family` when the
-/// font has no typographic names). Bounded: a damaged font can list any number of records.
+/// font has no typographic names). Every one is read: the name table is in memory and its format
+/// bounds it (item 76: a cap of 64 names of 128 characters was removed).
 fn local_names(f: &skrifa::FontRef<'_>, family: &str, id1: Option<&str>) -> Vec<LocalName> {
-    const MAX_NAMES: usize = 64;
-    const MAX_CHARS: usize = 128;
     let typographic = f.localized_strings(StringId::TYPOGRAPHIC_FAMILY_NAME).next().is_some();
     let legacy = if typographic { id1 } else { Some(family) };
     let mut out: Vec<LocalName> = Vec::new();
@@ -608,12 +641,9 @@ fn local_names(f: &skrifa::FontRef<'_>, family: &str, id1: Option<&str>) -> Vec<
             if lang == "en" || lang.starts_with("en-") {
                 continue;
             }
-            let name: String = s.chars().take(MAX_CHARS).collect::<String>().trim().to_string();
+            let name: String = s.chars().collect::<String>().trim().to_string();
             if name.is_empty() || name.eq_ignore_ascii_case(english) || out.iter().any(|n| n.lang == lang && n.name == name) {
                 continue;
-            }
-            if out.len() >= MAX_NAMES {
-                return out;
             }
             out.push(LocalName { lang, name, english: english.to_string() });
         }
@@ -646,8 +676,7 @@ pub(crate) fn legacy_family(family: &str, style: &str) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 fn file_face_names(path: &std::path::Path) -> Vec<Found> {
     use std::io::{Read, Seek, SeekFrom};
-    /// Caps on what a (possibly damaged) file can make the scan read.
-    const MAX_FACES: u32 = 256;
+    // AGREED LIMIT (owner, 2026-11-28): 1 MiB a name, OS/2 or fvar table read by the font scan — a file whose table is larger is not listed and the answer says so — why: item 26 rule 5 (classified in item 76), the scan opens every installed font file, and a damaged directory can claim any length — necessary because a name table's own format keeps it near 1 MB at the very most, and real ones are kilobytes.
     const MAX_TABLE: u32 = 1 << 20;
     let Ok(mut file) = std::fs::File::open(path) else { return vec![] };
     let mut read_at = |offset: u64, len: usize| -> Option<Vec<u8>> {
@@ -660,7 +689,14 @@ fn file_face_names(path: &std::path::Path) -> Vec<Found> {
     let Some(head) = read_at(0, 12) else { return vec![] };
     // A collection lists where each face's table directory starts.
     let starts: Vec<u32> = if head.starts_with(b"ttcf") {
-        let n = be32(&head, 8).unwrap_or(0).min(MAX_FACES) as usize;
+        let listed = be32(&head, 8).unwrap_or(0);
+        if listed > MAX_FACES_PER_FILE {
+            wordcraft_doc::notes::note(format!(
+                "the installed font file {} lists {listed} faces; the first {MAX_FACES_PER_FILE} were read (WordCraft reads at most {MAX_FACES_PER_FILE} faces from one font file; a damaged collection)",
+                path.display()
+            ));
+        }
+        let n = listed.min(MAX_FACES_PER_FILE) as usize;
         read_at(12, n * 4).map(|b| b.as_chunks::<4>().0.iter().map(|c| u32::from_be_bytes(*c)).collect()).unwrap_or_default()
     } else {
         vec![0]
@@ -675,6 +711,12 @@ fn file_face_names(path: &std::path::Path) -> Vec<Found> {
                 let rec = records.as_chunks::<16>().0.iter().find(|r| r.starts_with(tag))?;
                 let (offset, len) = (be32(rec, 8)?, be32(rec, 12)?);
                 if len > MAX_TABLE {
+                    wordcraft_doc::notes::note(format!(
+                        "the installed font file {} was not listed: its {} table claims {} bytes, past the {MAX_TABLE} the font scan reads (a damaged file)",
+                        path.display(),
+                        String::from_utf8_lossy(tag),
+                        len
+                    ));
                     return None;
                 }
                 read_at(offset.into(), len as usize)
@@ -807,11 +849,7 @@ fn font_faces(f: &skrifa::FontRef<'_>, index: u32) -> Vec<Found> {
 /// Parse every face in `data` (a font file or collection); a variable font yields one face per
 /// named instance.
 fn enumerate_faces(data: &[u8]) -> Vec<Found> {
-    let count = match FileRef::new(data) {
-        Ok(FileRef::Font(_)) => 1,
-        Ok(FileRef::Collection(c)) => c.len(),
-        Err(_) => 0,
-    };
+    let count = faces_to_read(data, &|| "a font file (one the document embeds, or an installed one)".to_string());
     (0..count).filter_map(|i| skrifa::FontRef::from_index(data, i).ok().map(|f| font_faces(&f, i))).flatten().collect()
 }
 
@@ -1715,7 +1753,7 @@ impl FontDb {
                 None => {
                     *reads += 1;
                     data = read_fallback_file(&file.path);
-                    let ranges = data.as_deref().map(coverage_ranges).unwrap_or_default();
+                    let ranges = data.as_deref().map(|d| coverage_ranges(d, &file.path)).unwrap_or_default();
                     let hit = ranges_hold(&ranges, cp);
                     file.ranges = Some(ranges);
                     if !hit {

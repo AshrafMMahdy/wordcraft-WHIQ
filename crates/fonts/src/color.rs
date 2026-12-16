@@ -16,9 +16,9 @@ pub use skrifa::color::{CompositeMode, Extend};
 
 use crate::FontFace;
 
-/// Upper bound on the ops one colour glyph may expand to.
+// AGREED LIMIT (owner, 2026-11-28): 20,000 drawing steps one colour glyph may expand to — past it the glyph is drawn as its plain outline and the answer says so — why: item 26 rule 5 (classified in item 76), a COLR paint graph can reuse layers so a small damaged font expands without end — necessary because real colour emoji take hundreds of steps.
 pub const MAX_OPS: usize = 20_000;
-/// Upper bound on a bitmap glyph's width and height in pixels.
+// AGREED LIMIT (owner, 2026-11-28): 2,048 px a side of a bitmap colour glyph — past it the glyph is drawn as its plain outline and the answer says so — why: item 26 rule 5 (classified in item 76), the bitmap is decoded for every glyph drawn, and a damaged font can claim any size — necessary because real emoji strikes are 160 px at most.
 pub const MAX_BITMAP_SIDE: u32 = 2048;
 
 /// A colour from the font's palette, or the text colour (palette index 0xFFFF).
@@ -129,15 +129,28 @@ impl FontFace {
                 p.apply_affine(Affine::FLIP_Y);
                 p
             });
-            if cg.paint(self.location(), &mut rec).is_ok()
-                && let Some(ops) = rec.finish()
-            {
-                return Some(ColorGlyph::Layers(ops));
+            if cg.paint(self.location(), &mut rec).is_ok() {
+                let overflow = rec.overflow;
+                if let Some(ops) = rec.finish() {
+                    return Some(ColorGlyph::Layers(ops));
+                }
+                if overflow {
+                    wordcraft_doc::notes::note(format!(
+                        "a colour glyph of the font {} expands to more than {MAX_OPS} drawing steps (a damaged font); it was drawn as its plain outline",
+                        self.family
+                    ));
+                }
             }
         }
         let upem = self.units_per_em();
         let ppem = if ppem.is_finite() && ppem > 0.0 { ppem.min(4096.0) } else { 64.0 };
         let bg = skrifa::bitmap::BitmapStrikes::new(&f).glyph_for_size(skrifa::instance::Size::new(ppem), glyph)?;
+        if bg.width > MAX_BITMAP_SIDE || bg.height > MAX_BITMAP_SIDE {
+            wordcraft_doc::notes::note(format!(
+                "a colour glyph of the font {} is a {}×{} px bitmap, past the {MAX_BITMAP_SIDE} px a side WordCraft decodes (a damaged font); it was drawn as its plain outline",
+                self.family, bg.width, bg.height
+            ));
+        }
         bitmap_placement(&bg, upem).map(ColorGlyph::Bitmap)
     }
 }
