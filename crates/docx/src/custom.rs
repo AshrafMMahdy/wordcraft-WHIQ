@@ -8,8 +8,6 @@ use crate::xml::{El, MAX_DEPTH, Node, W, esc};
 
 /// The format identifier every custom property carries (§22.3.2.2).
 const FMTID: &str = "{D5CDD505-2E9C-101B-9397-08002B2CF9AE}";
-/// Most properties we keep from one file.
-const MAX_PROPS: usize = 10_000;
 
 /// Simple variant types kept as text.
 const SIMPLE: &[&str] = &[
@@ -20,7 +18,8 @@ const SIMPLE: &[&str] = &[
 /// Properties of a parsed `docProps/custom.xml` root.
 pub fn read(root: &El) -> Vec<CustomProp> {
     let mut out = Vec::new();
-    for p in root.els().filter(|e| e.local() == "property").take(MAX_PROPS) {
+    // (every property: item 76, past 10,000 they were dropped without a word)
+    for p in root.els().filter(|e| e.local() == "property") {
         let Some(name) = p.attr("name").filter(|n| !n.is_empty()) else { continue };
         let Some(v) = p.els().next() else { continue };
         let kind = v.local();

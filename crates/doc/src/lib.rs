@@ -127,6 +127,9 @@ impl Block {
 pub type Blocks = Vec<Arc<Block>>;
 
 /// Text boxes inside text boxes count (and show) this many levels deep.
+// AGREED LIMIT (owner, 2026-11-28): text boxes 4 deep inside text boxes, and 64 inside one outermost box — deeper or further ones are not
+// shown (their text is kept) and the answer says so — why: item 26 rule 5 (classified in item 76), a box whose shapes show that same box,
+// or chains of boxes each showing the next, grow without end — necessary because Word itself puts no text box inside another.
 pub const MAX_TEXT_BOX_DEPTH: usize = 4;
 
 /// Bounds the work of expanding text boxes inside text boxes (layout, walks, saving), whatever a
@@ -148,12 +151,23 @@ impl BoxBudget {
 
     /// Start expanding text box story `id`; false if it mustn't be (pair a true with `leave`).
     pub fn enter(&mut self, id: u32) -> bool {
-        if self.open.contains(&id) || self.open.len() >= MAX_TEXT_BOX_DEPTH {
+        if self.open.contains(&id) {
+            crate::notes::note("a text box that shows itself inside itself (a damaged file) is shown once: its text is kept");
+            return false;
+        }
+        if self.open.len() >= MAX_TEXT_BOX_DEPTH {
+            crate::notes::note(format!(
+                "text boxes nest more than {MAX_TEXT_BOX_DEPTH} deep inside text boxes: the deeper ones are not shown, their text is kept"
+            ));
             return false;
         }
         if self.open.is_empty() {
             self.nested = 0;
         } else if self.nested >= Self::MAX_NESTED {
+            crate::notes::note(format!(
+                "a text box holds more than {} text boxes inside it: the rest are not shown, their text is kept",
+                Self::MAX_NESTED
+            ));
             return false;
         } else {
             self.nested += 1;
@@ -337,6 +351,9 @@ impl TextBody {
 }
 
 /// Most boxes one chain of linked text boxes runs through (hostile files).
+// AGREED LIMIT (owner, 2026-11-28): 256 boxes in one chain of linked text boxes — the boxes past it show their own text, apart, and the
+// answer says so — why: item 26 rule 5 (classified in item 76), the text flows through the chain box by box on every layout — necessary
+// because a damaged file can link any number; real chains link a handful.
 pub const MAX_LINKED_BOXES: usize = 256;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -1088,7 +1105,13 @@ impl Document {
             let mut chain = vec![*id];
             let mut at = *id;
             while let Some(n) = next(at) {
-                if chain.len() >= MAX_LINKED_BOXES || chain.contains(&n) {
+                if chain.contains(&n) {
+                    break;
+                }
+                if chain.len() >= MAX_LINKED_BOXES {
+                    crate::notes::note(format!(
+                        "a chain of linked text boxes runs through more than {MAX_LINKED_BOXES} boxes: the boxes past them show their own text, apart"
+                    ));
                     break;
                 }
                 chain.push(n);

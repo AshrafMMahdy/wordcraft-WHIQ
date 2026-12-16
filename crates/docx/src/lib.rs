@@ -36,15 +36,19 @@ pub use smart_art::smart_art_items;
 pub use wordml2003_write::write as write_wordml2003;
 pub use write::{write, write_as, write_to};
 
-/// Largest `.xml` file read as a Word XML document.
-pub const MAX_XML_FILE: usize = 1 << 30;
 
 /// Read a Word XML file (`.xml`): a Word XML Document (Flat OPC, the whole package in one XML
 /// file) or a Word 2003 XML Document (WordprocessingML 2003), told apart by the root element.
 /// Any other XML gives [`DocxError::NotWordXml`].
 pub fn read_xml(bytes: &[u8]) -> Result<wordcraft_doc::Document, DocxError> {
-    if bytes.len() > MAX_XML_FILE {
-        return Err(DocxError::Limit(format!("XML file of {} bytes", bytes.len())));
+    // (item 76: bounded by this process's memory budget, not 1 GiB, and the refusal names it — it named only the file's size)
+    let most = wordcraft_doc::memory::budget();
+    if bytes.len() as u64 > most {
+        return Err(DocxError::Limit(format!(
+            "the XML file is {} MB, more than this process's memory budget of {} MB (server_status gives it): it is read whole into memory",
+            (bytes.len() as u64).div_ceil(1 << 20),
+            most >> 20
+        )));
     }
     match sniff_xml(bytes) {
         XmlKind::FlatOpc => flat::read(bytes),

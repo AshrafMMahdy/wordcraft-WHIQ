@@ -966,7 +966,7 @@ fn alt_text(s: &mut Session, v: &Value) -> CmdResult {
         }
         if let Some(f) = o.float_mut() {
             if let Some(t) = title {
-                f.alt.title = wordcraft_doc::para::cap_alt(t);
+                f.alt.title = t.to_string();
             }
             if let Some(d) = decorative {
                 f.alt.decorative = d;
@@ -2366,9 +2366,9 @@ mod tests {
         assert!(!o.is_decorative() && o.alt_text() == "A green circle");
         s.run("edit.undo", &json!({})).unwrap();
         assert_eq!(selected(&s).unwrap().1.alt_text(), "");
-        // Hostile input is capped, and nothing to set is an error.
+        // A long description is kept whole (it was cut at 10,000 characters without a word), and nothing to set is an error.
         s.run("object.altText", &json!({"text": "x".repeat(50_000)})).unwrap();
-        assert_eq!(selected(&s).unwrap().1.alt_text().len(), wordcraft_doc::para::MAX_ALT_TEXT);
+        assert_eq!(selected(&s).unwrap().1.alt_text().len(), 50_000);
         assert!(s.run("object.altText", &json!({})).is_err());
         // A picture-only alias stays a picture-only alias.
         assert!(s.run("picture.altText", &json!({"text": "no"})).is_err());

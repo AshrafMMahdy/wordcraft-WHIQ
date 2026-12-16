@@ -279,8 +279,6 @@ impl DrawingKeep {
     }
 }
 
-/// Longest alternative text kept (characters): hostile files and commands are capped.
-pub const MAX_ALT_TEXT: usize = 10_000;
 
 /// A drawing's alternative text (Picture/Shape Format › Accessibility › Alt Text).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -305,10 +303,6 @@ impl AltText {
     }
 }
 
-/// `s` cut to [`MAX_ALT_TEXT`] characters.
-pub fn cap_alt(s: &str) -> String {
-    s.chars().take(MAX_ALT_TEXT).collect()
-}
 
 fn is_zero(v: &f32) -> bool {
     *v == 0.0
@@ -778,9 +772,9 @@ impl InlineObject {
             _ => "",
         }
     }
-    /// Set a drawing's description (capped at [`MAX_ALT_TEXT`] characters); `false` if this is no drawing.
+    /// Set a drawing's description, whole (item 76: it was cut at 10,000 characters without a word); `false` if this is no drawing.
     pub fn set_alt_text(&mut self, text: &str) -> bool {
-        let text = cap_alt(text);
+        let text = text.to_string();
         match self {
             InlineObject::Image { alt, .. } | InlineObject::Graphic { alt, .. } => *alt = text,
             InlineObject::Shape { float, .. } | InlineObject::Group { float, .. } => float.alt.text = text,

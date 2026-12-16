@@ -58,9 +58,13 @@ fn order(a: &Pos, b: &Pos) -> (Pos, Pos) {
     if a <= b { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) }
 }
 
-/// Nesting limit when following text boxes inside text boxes.
-const MAX_BOX_DEPTH: usize = 8;
+/// Nesting limit when following text boxes inside text boxes: as deep as they are shown (one fact, item 76: a paste followed 8 deep
+/// boxes that show 4 deep).
+const MAX_BOX_DEPTH: usize = crate::MAX_TEXT_BOX_DEPTH;
 /// Most text box stories one paste may create (hostile documents can fan out).
+// AGREED LIMIT (owner, 2026-11-28): 4,096 text boxes made by one paste — the boxes past it are pasted empty and the answer says so — why:
+// item 26 rule 5 (classified in item 76), a box showing several boxes, each showing several more, fans out — necessary because a
+// damaged copy can multiply without end; a real paste brings a handful.
 const MAX_PASTED_BOXES: usize = 4096;
 
 /// Call `f` on every paragraph of a block, in document order, however deep its tables nest. The
@@ -589,7 +593,13 @@ impl Document {
 
     /// A new text box story copied from `old`; its own boxes get new stories too.
     fn adopt_text_box(&mut self, old: u32, parts: &BTreeMap<u32, Part>, depth: usize, budget: &mut usize) -> Option<u32> {
-        if depth >= MAX_BOX_DEPTH || *budget == 0 {
+        if depth >= MAX_BOX_DEPTH {
+            return None;
+        }
+        if *budget == 0 {
+            crate::notes::note(format!(
+                "the paste holds more than {MAX_PASTED_BOXES} text boxes (boxes showing boxes): the boxes past them were pasted without their text"
+            ));
             return None;
         }
         let src = parts.get(&old).or_else(|| self.parts.get(&old).filter(|p| p.kind == PartKind::TextBox))?;

@@ -34,6 +34,9 @@ pub const MAX_PASSWORD_CHARS: usize = 255;
 /// `EncryptedPackage` is encrypted in segments of this many bytes (§2.3.4.15).
 const SEGMENT: usize = 4096;
 /// Largest `EncryptionInfo` stream read (the XML is a few kilobytes).
+// AGREED LIMIT (owner, 2026-11-28): 1 MiB — an encrypted file's EncryptionInfo stream past it is refused in words — why: item 26 rule 5
+// (classified in item 76), the stream is read whole before its XML is parsed — necessary because a damaged file can claim any size; the
+// stream Office writes is a few kilobytes.
 const MAX_INFO: u64 = 1 << 20;
 /// AES's block size.
 const BLOCK: usize = 16;
@@ -402,7 +405,11 @@ fn stream<F: Read + std::io::Seek>(comp: &mut cfb::CompoundFile<F>, path: &str, 
     let mut v = Vec::new();
     s.take(cap.saturating_add(1)).read_to_end(&mut v).map_err(|e| bad(format!("can't read {} ({e})", path.trim_start_matches('/'))))?;
     if v.len() as u64 > cap {
-        return Err(DocxError::Limit(format!("{} is too large", path.trim_start_matches('/'))));
+        return Err(DocxError::Limit(format!(
+            "the encrypted file's {} stream is larger than the {} KiB WordCraft reads (a damaged file: Office writes a few kilobytes)",
+            path.trim_start_matches('/'),
+            cap >> 10
+        )));
     }
     Ok(v)
 }

@@ -24,8 +24,6 @@ pub struct Overstrike {
     pub args: Vec<String>,
 }
 
-/// Most arguments read from one field (the rest are ignored).
-const MAX_ARGS: usize = 16;
 
 /// Parse an `EQ \o` field code; `None` for any other field (or EQ switch).
 pub fn parse_overstrike(instr: &str) -> Option<Overstrike> {
@@ -85,10 +83,9 @@ pub fn parse_overstrike(instr: &str) -> Option<Overstrike> {
                 depth -= 1;
                 cur.push(c);
             }
+            // (every argument: past 16 they were ignored without a word; the field's text is in memory already)
             ',' | ';' if depth == 0 => {
-                if args.len() < MAX_ARGS {
-                    args.push(arg_text(&cur));
-                }
+                args.push(arg_text(&cur));
                 cur.clear();
             }
             c => cur.push(c),
@@ -97,9 +94,7 @@ pub fn parse_overstrike(instr: &str) -> Option<Overstrike> {
     if !closed {
         return None;
     }
-    if args.len() < MAX_ARGS {
-        args.push(arg_text(&cur));
-    }
+    args.push(arg_text(&cur));
     Some(Overstrike { align, args })
 }
 

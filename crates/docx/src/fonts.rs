@@ -8,8 +8,6 @@ use wordcraft_doc::Document;
 
 use crate::package::{EMBEDDED_PARTS, EmbeddedManifest, FONT_TABLE_PART};
 
-/// Most font files taken from one document.
-const MAX_FONTS: usize = 64;
 
 /// The font table's references to embedded font files, one per style.
 const EMBEDS: [&str; 4] = ["w:embedRegular", "w:embedBold", "w:embedItalic", "w:embedBoldItalic"];
@@ -27,10 +25,8 @@ pub fn embedded_fonts(doc: &Document) -> Vec<Vec<u8>> {
     };
     let mut out = Vec::new();
     for embed in table.children("w:font").flat_map(|f| f.els().filter(|e| EMBEDS.contains(&e.name.as_str()))) {
-        if out.len() >= MAX_FONTS {
-            log::warn!("docx: more than {MAX_FONTS} embedded fonts; the rest are not loaded");
-            break;
-        }
+        // (every embedded font: item 76, past 64 they were not loaded, said only to stderr; each is bounded by the memory budget
+        // where it is added)
         let Some(rel) = embed.attr("r:id").and_then(|id| part.rels.iter().find(|r| r.id == id && !r.external)) else {
             continue;
         };

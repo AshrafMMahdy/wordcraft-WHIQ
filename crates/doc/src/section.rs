@@ -553,8 +553,10 @@ impl NoteRestart {
     }
 }
 
-/// The highest note number "start at" takes (Word's own limit is lower; this keeps hostile files
-/// from overflowing the counters).
+/// The highest note number "start at" a file's value is read up to (Word's own is 16,383, which the commands refuse past).
+// AGREED LIMIT (owner, 2026-11-28): 32,767 — a file's footnote or endnote "start at" past it is read as 32,767 and the answer says so —
+// why: item 26 rule 5 (classified in item 76), the note counters add to it — necessary because a damaged file can claim any number;
+// Word's own numbering starts at most at 16,383.
 pub const MAX_NOTE_START: u32 = 32_767;
 
 /// Footnote or endnote options as a document or a section states them (ECMA-376 §17.11.11 and

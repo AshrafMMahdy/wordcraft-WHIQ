@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 
-use wordcraft_doc::para::cap_alt;
 use wordcraft_doc::props::{
     Align, Border, BorderStyle, Borders, CellProps, CharProps, HeightRule, Highlight, LineSpacing, NumRef, ParaProps, Rgb, RowProps, TabAlign,
     TabLeader, TabStop, TableFloat, TableLook, TableProps, TextColor, TextDirection, Underline, VAlign, VMerge, VertAlign,
@@ -182,10 +181,11 @@ impl PropCtx {
                         );
                     // The complex-script font (Persian, Arabic, Hebrew text). A `w:cstheme` font is
                     // left to inherit: the theme's per-script fonts aren't read.
-                    c.font_cs = k.attr("w:cs").filter(|f| !f.is_empty() && f.len() < 256).map(str::to_string);
+                    // (any length: item 76, a name of 256 bytes or more was dropped without a word)
+                    c.font_cs = k.attr("w:cs").filter(|f| !f.is_empty()).map(str::to_string);
                     // The East Asian font (Chinese, Japanese, Korean text). A `w:eastAsiaTheme` font
                     // is left to inherit, like `w:cstheme`.
-                    c.font_ea = k.attr("w:eastAsia").filter(|f| !f.is_empty() && f.len() < 256).map(str::to_string);
+                    c.font_ea = k.attr("w:eastAsia").filter(|f| !f.is_empty()).map(str::to_string);
                 }
                 "w:b" => c.bold = Some(on_off(k)),
                 "w:bCs" => c.bold_cs = Some(on_off(k)),
@@ -237,8 +237,8 @@ impl PropCtx {
                     })
                 }
                 "w:lang" => {
-                    c.lang = k.attr("w:val").filter(|v| !v.is_empty() && v.len() < 64).map(str::to_string);
-                    c.lang_bidi = k.attr("w:bidi").filter(|v| !v.is_empty() && v.len() < 64).map(str::to_string);
+                    c.lang = k.attr("w:val").filter(|v| !v.is_empty()).map(str::to_string);
+                    c.lang_bidi = k.attr("w:bidi").filter(|v| !v.is_empty()).map(str::to_string);
                 }
                 n if n.starts_with("w14:") => {
                     let fx = c.text_effects.get_or_insert_with(Default::default);
@@ -488,8 +488,8 @@ impl PropCtx {
                         f.overlap = k.attr("w:val") != Some("never");
                     }
                 }
-                "w:tblCaption" => t.caption = k.attr("w:val").map(cap_alt),
-                "w:tblDescription" => t.description = k.attr("w:val").map(cap_alt),
+                "w:tblCaption" => t.caption = k.attr("w:val").map(|v| v.to_string()),
+                "w:tblDescription" => t.description = k.attr("w:val").map(|v| v.to_string()),
                 _ => {}
             }
         }
@@ -755,7 +755,13 @@ pub fn note_pr(e: &El, fmt: bool) -> NoteProps {
     NoteProps {
         pos: e.child_val("w:pos").and_then(NotePos::from_ooxml),
         num_fmt: if fmt { e.child_val("w:numFmt").map(NumFormat::from_ooxml) } else { None },
-        num_start: e.child_val("w:numStart").and_then(int).map(|v| v.clamp(1, wordcraft_doc::section::MAX_NOTE_START as i64) as u32),
+        num_start: e.child_val("w:numStart").and_then(int).map(|v| {
+            let most = wordcraft_doc::section::MAX_NOTE_START as i64;
+            if !(1..=most).contains(&v) {
+                wordcraft_doc::notes::note(format!("a footnote or endnote numbering \"start at\" of {v} was read as {}: it runs from 1 to {most}", v.clamp(1, most)));
+            }
+            v.clamp(1, most) as u32
+        }),
         num_restart: e.child_val("w:numRestart").and_then(NoteRestart::from_ooxml),
     }
 }

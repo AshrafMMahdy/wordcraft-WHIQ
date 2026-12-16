@@ -4,7 +4,7 @@
 //! parts it needs. The first object to use a part writes it under its original name (unless that
 //! name is one this writer uses for something else: then it's renamed). An object written again
 //! (copied and pasted in WordCraft) gets its own renamed copies of every part, so the copies stay
-//! independent in Word; past [`MAX_COPY_BYTES`] of such copies, later ones share the first's parts.
+//! independent in Word; past this process's memory budget of such copies, later ones share the first's parts (and the answer says so).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -14,17 +14,15 @@ use wordcraft_doc::para::Float;
 
 use super::PartRels;
 use crate::package::{
-    CUSTOM_XML_ROOTS, EMBEDDED_PARTS, EmbeddedManifest, FONT_TABLE_PART, MAX_EMBEDDED_PARTS, MAX_EMBEDDED_RELS, VBA_PROJECT_PART, VBA_RELATED,
+    CUSTOM_XML_ROOTS, EMBEDDED_PARTS, EmbeddedManifest, FONT_TABLE_PART, VBA_PROJECT_PART, VBA_RELATED,
     rel_is, relative, rt,
 };
 use crate::units::{MAX_LEN_PT, emu, int};
 use crate::xml::{self, El, MAX_DEPTH};
 
-/// Most bytes written for copies of parts (objects pasted more than once).
-const MAX_COPY_BYTES: u64 = 256 * 1024 * 1024;
-/// Most bytes of kept markup written for all objects (objects can share one kept markup).
-const MAX_MARKUP_BYTES: u64 = 128 * 1024 * 1024;
-/// What one part copy costs at least against [`MAX_COPY_BYTES`] (its relationships, entry…).
+/// What one part copy costs at least against the copies' share of memory (its relationships, entry…). The copies of parts (objects
+/// pasted more than once) and the kept markup written for all objects are each bounded by this process's memory budget (item 76: by
+/// 256 MiB and 128 MiB, past which objects were left out or shared without a word); past it the answer says so.
 const PART_COST: u64 = 4096;
 
 /// Where the stories' parts live: every story this writer makes is a part in `word/`.
@@ -87,8 +85,8 @@ impl<'d> EmbedWriter<'d> {
             taken,
             next: HashMap::new(),
             first: HashMap::new(),
-            copy_bytes: MAX_COPY_BYTES,
-            markup_bytes: MAX_MARKUP_BYTES,
+            copy_bytes: wordcraft_doc::memory::budget(),
+            markup_bytes: wordcraft_doc::memory::budget(),
             parts: Vec::new(),
         }
     }
@@ -182,7 +180,7 @@ impl<'d> EmbedWriter<'d> {
         let Some(roots) = self.passthrough.get(CUSTOM_XML_ROOTS).cloned() else { return };
         let mut memo = std::mem::take(&mut self.first);
         let mut written = Vec::new();
-        for line in String::from_utf8_lossy(&roots).lines().take(MAX_EMBEDDED_RELS * 2) {
+        for line in String::from_utf8_lossy(&roots).lines() {
             let fields: Vec<&str> = line.split('\t').collect();
             let [source, kind, target] = fields.as_slice() else { continue };
             if *source != owner || !rel_is(kind, rt::CUSTOM_XML) {
@@ -202,7 +200,7 @@ impl<'d> EmbedWriter<'d> {
         let Some(roots) = self.passthrough.get(crate::package::UNMODELLED_ROOTS).cloned() else { return };
         let mut memo = std::mem::take(&mut self.first);
         let mut written = Vec::new();
-        for line in String::from_utf8_lossy(&roots).lines().take(MAX_EMBEDDED_RELS * 2) {
+        for line in String::from_utf8_lossy(&roots).lines() {
             let fields: Vec<&str> = line.split('\t').collect();
             let [source, kind, target] = fields.as_slice() else { continue };
             if *source != owner {
@@ -222,7 +220,7 @@ impl<'d> EmbedWriter<'d> {
         let mut todo: Vec<&str> = roots.to_vec();
         let mut cost = 0u64;
         while let Some(p) = todo.pop() {
-            if !seen.insert(p) || seen.len() > MAX_EMBEDDED_PARTS {
+            if !seen.insert(p) {
                 continue;
             }
             cost = cost.saturating_add(self.passthrough.get(p).map_or(0, |b| b.len() as u64)).saturating_add(PART_COST);
@@ -289,7 +287,10 @@ impl super::Writer<'_> {
     /// must rebuild an ink AlternateContent drawing frame without reparsing unbound prefixes.
     pub(super) fn embedded_tree(&mut self, src: &Embedded, rels: &mut PartRels, resize: Option<(f32, f32, &Float, &str)>) -> Option<El> {
         let Some(left) = self.embeds.markup_bytes.checked_sub(src.xml.len() as u64) else {
-            log::warn!("docx: too much embedded-object markup; the rest is left out");
+            wordcraft_doc::notes::note(format!(
+                "the saved file's embedded objects (charts, diagrams, OLE objects) take more markup than this process's memory budget of {} MB: the later ones were left out of the file",
+                wordcraft_doc::memory::budget() >> 20
+            ));
             return None;
         };
         self.embeds.markup_bytes = left;
@@ -309,6 +310,11 @@ impl super::Writer<'_> {
         let fresh = again && cost <= self.embeds.copy_bytes;
         if fresh {
             self.embeds.copy_bytes -= cost;
+        } else if again {
+            wordcraft_doc::notes::note(format!(
+                "copies of an embedded object pasted several times take more than this process's memory budget of {} MB: the later copies share the first one's data in the saved file (editing one in Word changes them all)",
+                wordcraft_doc::memory::budget() >> 20
+            ));
         }
         let mut memo = if fresh { HashMap::new() } else { std::mem::take(&mut self.embeds.first) };
         let mut written = Vec::new();

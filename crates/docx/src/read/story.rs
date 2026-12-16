@@ -6,7 +6,7 @@ use wordcraft_doc::connector::{ConnEnd, ShapeExtra};
 use wordcraft_doc::control::{ContentControl, ControlKind, ControlWrap};
 use wordcraft_doc::effects::{Glow, Shadow, ShapeEffects};
 use wordcraft_doc::graphic::{Embedded, Graphic, GraphicItem, GraphicKind};
-use wordcraft_doc::para::{AltText, Anchor, Float, FloatAlign, NoteKind, ShapeKind, Wrap, WrapText, cap_alt};
+use wordcraft_doc::para::{AltText, Anchor, Float, FloatAlign, NoteKind, ShapeKind, Wrap, WrapText};
 use wordcraft_doc::props::{CharProps, NumChange, PropChange, Rgb, TextColor};
 use wordcraft_doc::table::{Cell, MAX_COLS, MAX_ROWS, OpaqueWrap, Row, Table, WrapTag};
 use wordcraft_doc::{Block, Blocks, InlineObject, Paragraph, PartKind, RevisionKind, Run, para_block};
@@ -27,13 +27,12 @@ const CHARTEX_URI: &str = "http://schemas.microsoft.com/office/drawing/2014/char
 /// Deepest table nesting we build (deeper tables become plain paragraphs, said): the document's own.
 const MAX_TABLE_DEPTH: usize = wordcraft_doc::MAX_TABLE_DEPTH;
 /// Deepest field nesting we track.
+// AGREED LIMIT (owner, 2026-11-28): 32 fields nested in fields — a deeper field's content flows into the field around it, and the answer
+// says so — why: item 26 rule 5 (classified in item 76), the reader keeps a state per open field — necessary because a damaged file can
+// open fields without end; Word's own nest a few deep (an IF holding a PAGE).
 const MAX_FIELD_DEPTH: usize = 32;
-/// Deepest text-box-in-text-box nesting.
-const MAX_STORY_DEPTH: usize = 4;
-/// Longest field code we keep (Zotero's citation codes embed item data as JSON).
-const MAX_INSTR: usize = 2 * 1024 * 1024;
-/// Longest legacy form field definition (`w:ffData`) we keep.
-const MAX_FORM: usize = 64 * 1024;
+/// Deepest text-box-in-text-box nesting: as deep as the document shows them (one fact).
+const MAX_STORY_DEPTH: usize = wordcraft_doc::MAX_TEXT_BOX_DEPTH;
 
 /// Inherited run context (from `w:hyperlink`, `w:ins`, `w:del` wrappers).
 #[derive(Clone, Default)]
@@ -433,13 +432,11 @@ impl Reader<'_> {
             "w:bookmarkEnd" => self.bookmarks.get(&id).map(|n| InlineObject::BookmarkEnd { name: n.clone() }),
             "w:commentRangeStart" => self.comment_id(&id).map(|id| InlineObject::CommentStart { id }),
             "w:permStart" => {
-                // Bounded: a hostile file can't grow the map without end.
-                if self.perms.len() >= 100_000 {
-                    return None;
-                }
+                // (every range, its names whole: item 76, past 100,000 ranges or 256-byte names they were dropped without a word —
+                // the map grows with the file, which is in memory already)
                 let n = self.perms.len() as u32;
                 let id = *self.perms.entry(id).or_insert(n);
-                let text = |a: &str| e.attr(a).filter(|v| v.len() <= 256).unwrap_or("").to_string();
+                let text = |a: &str| e.attr(a).unwrap_or("").to_string();
                 let (group, editor) = (text("w:edGrp"), text("w:ed"));
                 if group.is_empty() && editor.is_empty() {
                     return None;
@@ -505,7 +502,7 @@ impl Reader<'_> {
             if para.props.numbering.is_some()
                 && let Some(ch) = ppr.child("w:numPr").and_then(|n| n.child("w:numberingChange"))
             {
-                let original = ch.attr("w:original").unwrap_or("").chars().take(256).collect();
+                let original = ch.attr("w:original").unwrap_or("").to_string();
                 para.props.num_change = Some(Box::new(NumChange { rev: self.revision(RevisionKind::Format, ch), original }));
             }
             if let Some(s) = ppr.child("w:sectPr") {
@@ -777,11 +774,9 @@ impl Reader<'_> {
                 if let Some(f) = sc.fields.last_mut()
                     && f.phase == Phase::Instr
                     && !f.spilled
-                    && f.instr.len() < MAX_INSTR
                 {
-                    if f.sizes.len() < 64 {
-                        f.sizes.push((f.instr.len(), props.size));
-                    }
+                    // (every piece of the code, whole: item 76, a code was cut at 2 MiB and its sizes at 64 pieces without a word)
+                    f.sizes.push((f.instr.len(), props.size));
                     // WHIQ: the nesting markers (`fields::NEST_BEGIN`…) are the reader's alone.
                     f.instr.push_str(&wordcraft_doc::fields::strip_nest_markers(&k.text()));
                 }
@@ -817,7 +812,7 @@ impl Reader<'_> {
             }
             "w:fldChar" => match k.attr("w:fldCharType") {
                 Some("begin") => {
-                    let form = k.child("w:ffData").map(|f| f.to_xml()).filter(|x| x.len() <= MAX_FORM).unwrap_or_default();
+                    let form = k.child("w:ffData").map(|f| f.to_xml()).unwrap_or_default();
                     self.begin_field(sc, props.clone(), String::new(), on_off_attr(k, "w:fldLock"), on_off_attr(k, "w:dirty"), form)
                 }
                 Some("separate") => self.separate_field(sc, pb),
@@ -956,7 +951,6 @@ impl Reader<'_> {
     /// `w:ruby` (ECMA-376 §17.3.3.25): ruby text (`w:rt`) over base text (`w:rubyBase`), kept as
     /// one [`InlineObject::Ruby`] in the base text's formatting (the first base run's).
     fn read_ruby(&mut self, sc: &mut StoryCtx, pb: &mut PB, k: &El, props: &CharProps) {
-        const MAX: usize = 4096;
         // The text of a part's runs and the formatting of its first run.
         let part = |name: &str| -> (String, Option<CharProps>) {
             let mut text = String::new();
@@ -966,12 +960,10 @@ impl Reader<'_> {
                     first = Some(r.child("w:rPr").map(|p| self.pc.rpr(p)).unwrap_or_default());
                 }
                 for t in r.els().filter(|t| matches!(t.name.as_str(), "w:t" | "w:delText")) {
-                    if text.len() < MAX {
-                        text.push_str(&clean_text(&t.text()).replace('\t', " "));
-                    }
+                    text.push_str(&clean_text(&t.text()).replace('\t', " "));
                 }
             }
-            (text.chars().take(MAX).collect(), first)
+            (text, first)
         };
         let (base, base_props) = part("w:rubyBase");
         let (ruby, ruby_props) = part("w:rt");
@@ -1002,7 +994,7 @@ impl Reader<'_> {
             size,
             raise,
             base_size,
-            lang: val("w:lid").map(|l| l.chars().take(32).collect()).unwrap_or_default(),
+            lang: val("w:lid").map(str::to_string).unwrap_or_default(),
             props: Box::new(rp),
         };
         self.emit_obj(sc, pb, obj, &bp);
@@ -1012,6 +1004,11 @@ impl Reader<'_> {
 
     fn begin_field(&mut self, sc: &mut StoryCtx, props: CharProps, instr: String, locked: bool, dirty: bool, form: String) {
         if sc.fields.len() >= MAX_FIELD_DEPTH || sc.ignored_begins > 0 {
+            if sc.ignored_begins == 0 {
+                wordcraft_doc::notes::note(format!(
+                    "the file nests fields more than {MAX_FIELD_DEPTH} deep (a damaged file): the deeper fields' content was read as part of the field around them"
+                ));
+            }
             sc.ignored_begins += 1;
             return;
         }
@@ -1107,9 +1104,7 @@ impl Reader<'_> {
             // WHIQ (corpus gate W1): a field in another's code stays a field — its code and cached
             // result, between markers the writer turns back into a field — instead of its result
             // frozen into the outer code (`IF { PAGE } = { NUMPAGES }` was read as `IF 1 = 1`).
-            if parent.instr.len() < MAX_INSTR {
-                parent.instr.push_str(&wordcraft_doc::fields::nest(&f.instr, &result, f.locked, f.dirty));
-            }
+            parent.instr.push_str(&wordcraft_doc::fields::nest(&f.instr, &result, f.locked, f.dirty));
             return;
         }
         let (instr, result) = match enclosure(&f) {
@@ -1146,7 +1141,8 @@ impl Reader<'_> {
     fn emit_text(&mut self, sc: &mut StoryCtx, pb: &mut PB, s: &str, props: &CharProps) {
         match sink(sc) {
             Some(f) => {
-                if f.phase == Phase::Result && f.buf.len() < 100_000 {
+                // (every piece of a field's shown result: a long TOC or index was cut at 100,000 pieces without a word)
+                if f.phase == Phase::Result {
                     f.buf.push((Item::Text(s.to_string()), props.clone()));
                 }
             }
@@ -1157,7 +1153,7 @@ impl Reader<'_> {
     fn emit_obj(&mut self, sc: &mut StoryCtx, pb: &mut PB, o: InlineObject, props: &CharProps) {
         match sink(sc) {
             Some(f) => {
-                if f.phase == Phase::Result && f.buf.len() < 100_000 {
+                if f.phase == Phase::Result {
                     f.buf.push((Item::Obj(Box::new(o)), props.clone()));
                 }
             }
@@ -1349,7 +1345,14 @@ impl Reader<'_> {
         if let Some(g) = self.graphics.get(&key) {
             return g.clone();
         }
-        let items = if self.graphic_budget == 0 { Vec::new() } else { self.graphic_items(kind, &key.1, w, h) };
+        let items = if self.graphic_budget == 0 {
+            wordcraft_doc::notes::note(
+                "the file's charts and diagrams take more drawing work than WordCraft does for one file (2,000,000 steps): the later ones are shown blank, and kept as they were for saving",
+            );
+            Vec::new()
+        } else {
+            self.graphic_items(kind, &key.1, w, h)
+        };
         self.graphic_budget = self.graphic_budget.saturating_sub(graphic_work(&items));
         // A chart or SmartArt that is exactly what WordCraft writes for its model can be edited
         // (and is written from the model); any other stays as it was read.
@@ -1527,6 +1530,12 @@ impl Reader<'_> {
         let effects = sppr.and_then(|s| s.child("a:effectLst")).map(effect_list).unwrap_or_default();
         let story = match txbx {
             Some(t) if sc.story_depth < MAX_STORY_DEPTH => Some(self.read_textbox(sc, t, rels)),
+            Some(_) => {
+                wordcraft_doc::notes::note(format!(
+                    "the file puts text boxes inside text boxes more than {MAX_STORY_DEPTH} deep: the deeper boxes' text was not read"
+                ));
+                None
+            }
             _ => None,
         };
         // A box continuing another's text (Create Link): its own, empty story, linked up once the
@@ -1825,6 +1834,11 @@ impl Reader<'_> {
             }
             _ => None,
         };
+        if sc.story_depth >= MAX_STORY_DEPTH && vml_textbox(shape, 0).is_some() {
+            wordcraft_doc::notes::note(format!(
+                "the file puts text boxes inside text boxes more than {MAX_STORY_DEPTH} deep: the deeper boxes' text was not read"
+            ));
+        }
         if let Some((tb, t)) = vml_textbox(shape, 0)
             && sc.story_depth < MAX_STORY_DEPTH
         {
@@ -2177,9 +2191,7 @@ fn collect<'a>(
     }
     for k in e.els() {
         if is_move_mark(&k.name) {
-            if marks.len() < 64 {
-                marks.push(k);
-            }
+            marks.push(k);
         } else if k.name == name {
             let open = std::mem::take(pending);
             // A pending wrapper's `inner` holds how many controls were open before it: the rest
@@ -2254,8 +2266,9 @@ fn on_off_attr(e: &El, name: &str) -> bool {
 /// the title and decorative mark (the `adec:decorative` extension of [MS-ODRAWXML]).
 fn nv_alt(p: Option<&El>) -> (String, AltText) {
     let Some(p) = p else { return Default::default() };
-    let title = cap_alt(p.attr("title").unwrap_or(""));
-    let descr = p.attr("descr").filter(|s| !s.is_empty()).map(cap_alt).unwrap_or_else(|| title.clone());
+    // (whole: item 76, they were cut at 10,000 characters without a word)
+    let title = p.attr("title").unwrap_or("").to_string();
+    let descr = p.attr("descr").filter(|s| !s.is_empty()).map(|s| s.to_string()).unwrap_or_else(|| title.clone());
     let decorative = p
         .child("a:extLst")
         .into_iter()
@@ -2483,7 +2496,7 @@ fn vml_watermark(shape: &El) -> Option<wordcraft_doc::Watermark> {
     if !word && !placed {
         return None;
     }
-    let text: String = tp.attr("string")?.chars().take(200).collect();
+    let text: String = tp.attr("string")?.to_string();
     if text.trim().is_empty() {
         return None;
     }
@@ -2491,7 +2504,7 @@ fn vml_watermark(shape: &El) -> Option<wordcraft_doc::Watermark> {
     let font = tp
         .attr("style")
         .and_then(|s| vml_style(s, "font-family"))
-        .map(|f| f.trim_matches(|c: char| c == '"' || c == '\'' || c.is_whitespace()).chars().take(100).collect::<String>())
+        .map(|f| f.trim_matches(|c: char| c == '"' || c == '\'' || c.is_whitespace()).to_string())
         .filter(|f| !f.is_empty())
         .unwrap_or(default.font);
     let color = shape.attr("fillcolor").and_then(vml_color).unwrap_or(default.color);

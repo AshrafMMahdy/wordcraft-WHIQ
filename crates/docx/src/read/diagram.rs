@@ -13,6 +13,9 @@ use crate::units::{MAX_LEN_PT, int};
 use crate::xml::El;
 
 /// Most shapes read from one drawing.
+// AGREED LIMIT (owner, 2026-11-28): 10,000 shapes and 50,000 drawn items (shapes, lines of text) of one SmartArt drawing — past them the
+// rest is not drawn and the answer says so; the SmartArt itself is kept whole for saving — why: item 26 rule 5 (classified in item 76), a
+// damaged drawing can repeat shapes and text without end — necessary because a real SmartArt draws tens of shapes.
 const MAX_SHAPES: usize = 10_000;
 /// Most items emitted for one diagram.
 const MAX_ITEMS: usize = 50_000;
@@ -87,6 +90,9 @@ fn collect<'a>(tree: &'a El, xf: Xf, depth: usize, out: &mut Vec<(Xf, &'a El)>) 
     for e in tree.els() {
         match e.name.as_str() {
             "dsp:sp" if out.len() < MAX_SHAPES => out.push((xf, e)),
+            "dsp:sp" => wordcraft_doc::notes::note(format!(
+                "a SmartArt drawing of the file holds more than {MAX_SHAPES} shapes: the rest are not drawn; the SmartArt is kept whole"
+            )),
             "dsp:grpSp" => collect(e, xf.then(group_xf(e)), depth + 1, out),
             _ => {}
         }
@@ -119,6 +125,9 @@ pub(crate) fn diagram_items(drawing: &El, theme: &[Rgb], w: f32, h: f32, image: 
     let mut out = Vec::new();
     for (xf, sp, b) in placed {
         if out.len() >= MAX_ITEMS {
+            wordcraft_doc::notes::note(format!(
+                "a SmartArt drawing of the file takes more than {MAX_ITEMS} drawn items: the rest are not drawn; the SmartArt is kept whole"
+            ));
             break;
         }
         shape(sp, root.then(xf), b, theme, fit as f32, image, &mut out);

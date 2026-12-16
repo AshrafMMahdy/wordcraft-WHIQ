@@ -34,10 +34,8 @@ const VML_NS: &str = "urn:schemas-microsoft-com:vml";
 const OFFICE_NS: &str = "urn:schemas-microsoft-com:office:office";
 const W10_NS: &str = "urn:schemas-microsoft-com:office:word";
 
-/// Most pictures written (the reader takes as many).
-const MAX_MEDIA: usize = 4096;
-/// Most header, footer, footnote, endnote and comment stories written.
-const MAX_STORIES: usize = 50_000;
+// (Every picture and every story the document holds is written: item 76, past 4,096 pictures or 50,000 stories they were left out of
+// the file without a word.)
 /// A picture's longest side, points (a corrupt extent must not give a huge frame).
 const MAX_PICT_PT: f64 = 31_680.0;
 
@@ -282,7 +280,7 @@ impl<'a> Conv<'a> {
             return Some(n.clone());
         }
         let ext = target.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
-        if !matches!(ext.as_str(), "png" | "jpeg" | "jpg" | "gif" | "bmp" | "emf" | "wmf" | "tif" | "tiff") || self.media.len() >= MAX_MEDIA {
+        if !matches!(ext.as_str(), "png" | "jpeg" | "jpg" | "gif" | "bmp" | "emf" | "wmf" | "tif" | "tiff") {
             return None;
         }
         let bytes = self.pkg.get(target)?;
@@ -378,7 +376,7 @@ impl<'a> Conv<'a> {
     fn note(&mut self, e: &El, depth: usize) -> Vec<Node> {
         let foot = e.name == "w:footnoteReference";
         let Some(id) = e.attr("w:id") else { return Vec::new() };
-        if self.in_note || self.stories >= MAX_STORIES {
+        if self.in_note {
             return Vec::new();
         }
         let Some(note) = (if foot { self.footnotes.get(id) } else { self.endnotes.get(id) }).cloned() else { return Vec::new() };
@@ -400,7 +398,7 @@ impl<'a> Conv<'a> {
 
     fn comment(&mut self, e: &El, depth: usize) -> Vec<Node> {
         let Some(id) = e.attr("w:id") else { return Vec::new() };
-        if self.in_note || self.stories >= MAX_STORIES {
+        if self.in_note {
             return Vec::new();
         }
         let Some(c) = self.comments.get(id).cloned() else { return Vec::new() };
@@ -458,9 +456,6 @@ impl<'a> Conv<'a> {
         for k in e.els() {
             if k.name == "w:headerReference" || k.name == "w:footerReference" {
                 let footer = k.name == "w:footerReference";
-                if self.stories >= MAX_STORIES {
-                    continue;
-                }
                 let Some(path) = k.attr("r:id").and_then(|id| rels.by_id(id)).filter(|r| !r.external).map(|r| r.target.clone()) else { continue };
                 let Some(root) = self.pkg.xml(&path).ok().flatten() else { continue };
                 self.stories += 1;

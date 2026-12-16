@@ -5,8 +5,7 @@ use wordcraft_doc::control::{CHECKED, ContentControl, ControlKind, ControlLock, 
 
 use crate::xml::El;
 
-/// Most bytes of `w:sdtPr` children kept verbatim per control.
-const MAX_EXTRA: usize = 64 * 1024;
+// (`w:sdtPr` children kept verbatim per control: all of them — item 76: past 64 KiB they were dropped without a word.)
 
 fn text(v: Option<&str>) -> String {
     let v = v.unwrap_or("");
@@ -39,7 +38,6 @@ fn items(e: &El) -> Vec<ListItem> {
 pub fn sdt_pr(pr: Option<&El>, block: bool) -> ContentControl {
     let mut c = ContentControl { block, ..Default::default() };
     let Some(pr) = pr else { return c };
-    let mut extra_len = 0;
     for k in pr.els() {
         match k.name.as_str() {
             "w:rPr" => c.rpr_xml = k.to_xml(),
@@ -88,8 +86,7 @@ pub fn sdt_pr(pr: Option<&El>, block: bool) -> ContentControl {
             "w15:repeatingSectionItem" => c.kind = ControlKind::RepeatingSectionItem,
             _ => {
                 let x = k.to_xml();
-                if !x.is_empty() && extra_len + x.len() <= MAX_EXTRA {
-                    extra_len += x.len();
+                if !x.is_empty() {
                     c.extra.push(x);
                 }
             }
@@ -100,5 +97,5 @@ pub fn sdt_pr(pr: Option<&El>, block: bool) -> ContentControl {
 
 /// `w:sdtEndPr`, kept verbatim.
 pub fn sdt_end_pr(e: Option<&El>) -> String {
-    e.map(|e| e.to_xml()).filter(|x| x.len() <= MAX_EXTRA).unwrap_or_default()
+    e.map(|e| e.to_xml()).unwrap_or_default()
 }

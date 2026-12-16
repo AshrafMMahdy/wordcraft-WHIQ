@@ -15,7 +15,7 @@ use wordcraft_doc::graphic::{Embedded, EmbeddedRef};
 
 use super::Reader;
 use crate::package::{
-    CUSTOM_XML_ROOTS, ContentTypes, MAX_EMBEDDED_PARTS, MAX_EMBEDDED_RELS, MAX_EMBEDDED_XML, Rel, Rels, manifest_field_ok, rel_is, rt,
+    CUSTOM_XML_ROOTS, ContentTypes, Rel, Rels, manifest_field_ok, rel_is, rt,
 };
 use crate::xml::{El, MAX_DEPTH, NAMESPACES, esc};
 
@@ -61,8 +61,6 @@ pub const HANDLED_RELS: &[&str] = &[
     "ink",
 ];
 
-/// Most relationship ids one object's markup may use.
-const MAX_IDS: usize = 64;
 
 impl Reader<'_> {
     /// Keep custom XML stores reached from the main document or package, without evaluating
@@ -70,7 +68,7 @@ impl Reader<'_> {
     pub(super) fn keep_custom_xml(&mut self, package: &Rels, document: &Rels) {
         let mut roots = String::new();
         for (owner, rels) in [("P", package), ("D", document)] {
-            for rel in rels.list.iter().filter(|r| !r.external && rel_is(&r.kind, rt::CUSTOM_XML)).take(MAX_EMBEDDED_RELS) {
+            for rel in rels.list.iter().filter(|r| !r.external && rel_is(&r.kind, rt::CUSTOM_XML)) {
                 if ![&rel.kind, &rel.target].iter().all(|s| manifest_field_ok(s)) {
                     continue;
                 }
@@ -101,7 +99,7 @@ impl Reader<'_> {
         };
         let mut roots = String::new();
         for (owner, rels) in [("P", package), ("D", document)] {
-            for rel in rels.list.iter().filter(|r| !r.external).take(MAX_EMBEDDED_RELS) {
+            for rel in rels.list.iter().filter(|r| !r.external) {
                 let tail = rel.kind.rsplit('/').next().unwrap_or("");
                 if HANDLED_RELS.contains(&tail)
                     || (owner == "D" && referenced(&rel.id))
@@ -159,10 +157,6 @@ impl Reader<'_> {
         while let Some(part) = todo.pop() {
             let mut kept: Vec<Rel> = Vec::new();
             for r in self.pkg.rels(&part).list {
-                if kept.len() >= MAX_EMBEDDED_RELS {
-                    log::warn!("docx: part {part} has more than {MAX_EMBEDDED_RELS} relationships; the rest are dropped");
-                    break;
-                }
                 if ![&r.id, &r.kind, &r.target].iter().all(|f| manifest_field_ok(f)) || kept.iter().any(|k| k.id == r.id) {
                     continue;
                 }
@@ -188,10 +182,6 @@ impl Reader<'_> {
             log::warn!("docx: not carrying part {part:?} for an embedded object");
             return false;
         }
-        if self.embedded.parts.len() >= MAX_EMBEDDED_PARTS {
-            log::warn!("docx: more than {MAX_EMBEDDED_PARTS} parts for embedded objects; the rest are dropped");
-            return false;
-        }
         let Some(bytes) = self.pkg.get(part) else {
             log::warn!("docx: part {part} of an embedded object is missing");
             return false;
@@ -213,9 +203,7 @@ pub(super) fn rel_ids(e: &El, out: &mut Vec<String>, depth: usize) -> Option<()>
     }
     for (k, v) in &e.attrs {
         if (k.starts_with("r:") || k == "o:relid") && !out.contains(v) {
-            if out.len() >= MAX_IDS {
-                return None;
-            }
+            // (every id: item 76, past 64 the object was not kept, without a word)
             out.push(v.clone());
         }
     }
@@ -235,5 +223,5 @@ fn standalone_xml(e: &El) -> Option<String> {
         s.push_str(&format!(" xmlns:{p}=\"{}\"", esc(u)));
     }
     s.push_str(rest);
-    (s.len() <= MAX_EMBEDDED_XML).then_some(s)
+    Some(s)
 }

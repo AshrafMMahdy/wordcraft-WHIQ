@@ -26,10 +26,16 @@ const AUX_NS: &str = "http://schemas.microsoft.com/office/word/2003/auxHint";
 /// Annotation markup (`aml:`): bookmarks, comments, tracked changes.
 const AML_NS: &str = "http://schemas.microsoft.com/aml/2001/core";
 
-/// Most pictures (`w:binData`) taken from one file.
-const MAX_MEDIA: usize = 4096;
-/// Most header, footer, footnote, endnote and comment stories.
+/// Most header, footer, footnote, endnote and comment stories: the Word reader's own (marked there, agreed), said when hit. Every
+/// picture is taken (item 76: past 4,096 they were dropped without a word).
 const MAX_STORIES: usize = 50_000;
+
+/// Past [`MAX_STORIES`]: said.
+fn stories_note() {
+    wordcraft_doc::notes::note(format!(
+        "the file holds more than {MAX_STORIES} stories (headers, footers, notes, comments): the ones past them were not read"
+    ));
+}
 
 /// Read a Word 2003 XML Document.
 pub fn read(bytes: &[u8]) -> Result<Document, DocxError> {
@@ -179,9 +185,6 @@ impl Conv {
         for k in e.els() {
             if k.name == "w:binData" {
                 let Some(name) = k.attr("w:name").filter(|n| !self.media.contains_key(*n)) else { continue };
-                if self.media.len() >= MAX_MEDIA {
-                    continue;
-                }
                 let text = k.text();
                 let b64: String = text.chars().filter(|c| !c.is_ascii_whitespace()).collect();
                 if (b64.len() / 4 * 3) as u64 > max_part() {
@@ -278,7 +281,11 @@ impl Conv {
     /// A footnote or endnote written inline in its run → a reference, the note in its part.
     fn note(&mut self, e: &El, depth: usize) -> Option<El> {
         // Separator definitions (`w:type`) live in document settings, not in the text.
-        if e.attr("w:type").is_some() || self.story_count >= MAX_STORIES {
+        if e.attr("w:type").is_some() {
+            return None;
+        }
+        if self.story_count >= MAX_STORIES {
+            stories_note();
             return None;
         }
         self.story_count += 1;
@@ -321,6 +328,7 @@ impl Conv {
             "Word.Comment.End" => el("w:commentRangeEnd", vec![("w:id".into(), id)]),
             "Word.Comment" => {
                 if self.story_count >= MAX_STORIES {
+                    stories_note();
                     return Vec::new();
                 }
                 self.story_count += 1;

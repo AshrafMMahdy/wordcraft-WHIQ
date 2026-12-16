@@ -110,9 +110,10 @@ fn unknown_namespaces() -> &'static std::sync::Mutex<std::collections::HashMap<S
 /// so markup in it can be written back (see [`El::to_xml_ext`]). Past the bound, on a hash
 /// collision or for an unusable URI it stays `?` (dropped on write, as before).
 fn unknown_prefix(uri: &[u8]) -> String {
-    const MAX_KNOWN: usize = 4096;
+    // (any number of namespaces, any URI length: item 76, past 4,096 namespaces or 1,024-byte URIs their markup was dropped on
+    // saving without a word; a hash collision or an unusable URI still is, as before)
     let Ok(uri) = std::str::from_utf8(uri) else { return "?".into() };
-    if uri.is_empty() || uri.len() > 1024 || uri.contains(['"', '<', '&']) {
+    if uri.is_empty() || uri.contains(['"', '<', '&']) {
         return "?".into();
     }
     let h = format!("{:08x}", fnv1a(uri.as_bytes()));
@@ -120,11 +121,10 @@ fn unknown_prefix(uri: &[u8]) -> String {
     match seen.get(&h) {
         Some(u) if u == uri => format!("?{h}"),
         Some(_) => "?".into(),
-        None if seen.len() < MAX_KNOWN => {
+        None => {
             seen.insert(h.clone(), uri.to_string());
             format!("?{h}")
         }
-        None => "?".into(),
     }
 }
 

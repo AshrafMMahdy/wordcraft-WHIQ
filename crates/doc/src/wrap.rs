@@ -13,6 +13,9 @@ use crate::para::ShapeKind;
 /// The wrap polygon coordinate space: 21600 units span the object's extent on each axis.
 pub const WRAP_SPACE: i32 = 21_600;
 /// Most points a wrap polygon keeps (hostile files).
+// AGREED LIMIT (owner, 2026-11-28): 1,024 points of a wrap polygon — the points past it are left out and the answer says so — why: item 26
+// rule 5 (classified in item 76), every line laid out beside the object walks every point — necessary because a damaged file can list any
+// number; Word's own edited wrap points run to a few hundred.
 pub const MAX_WRAP_POINTS: usize = 1024;
 /// Most points a derived outline has.
 pub const MAX_DERIVED_POINTS: usize = 64;
@@ -33,11 +36,13 @@ impl WrapPolygon {
     /// A polygon from raw coordinates: clamped, capped at [`MAX_WRAP_POINTS`]. `None` with fewer
     /// than three points (no area).
     pub fn new(edited: bool, points: impl IntoIterator<Item = (i64, i64)>) -> Option<WrapPolygon> {
-        let points: Vec<[i32; 2]> = points
-            .into_iter()
-            .take(MAX_WRAP_POINTS)
-            .map(|(x, y)| [x.clamp(-MAX_COORD, MAX_COORD) as i32, y.clamp(-MAX_COORD, MAX_COORD) as i32])
-            .collect();
+        let mut all = points.into_iter();
+        let points: Vec<[i32; 2]> =
+            all.by_ref().take(MAX_WRAP_POINTS).map(|(x, y)| [x.clamp(-MAX_COORD, MAX_COORD) as i32, y.clamp(-MAX_COORD, MAX_COORD) as i32]).collect();
+        let left = all.count();
+        if left > 0 {
+            crate::notes::note(format!("a wrap polygon lists {} points: the {left} past the first {MAX_WRAP_POINTS} were left out", MAX_WRAP_POINTS + left));
+        }
         (points.len() >= 3).then_some(WrapPolygon { edited, points })
     }
 

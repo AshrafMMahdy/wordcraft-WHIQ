@@ -17,11 +17,10 @@ use wordcraft_doc::InlineObject;
 use wordcraft_doc::graphic::EmbeddedRef;
 
 use super::Reader;
-use crate::package::{MAX_EMBEDDED_XML, Rels};
+use crate::package::Rels;
 use crate::xml::{El, MAX_DEPTH, NAMESPACES, Node, esc};
 
-/// Most opaque markup kept for one document (beyond it, unknown markup is dropped, as before).
-pub const MAX_OPAQUE_TOTAL: usize = 64 * 1024 * 1024;
+
 
 /// Block-level children of story containers that are read elsewhere or carry nothing to keep.
 const BLOCK_SKIP: &[&str] = &["w:sectPr", "w:tcPr", "w:customXmlPr", "w:sdtPr", "w:sdtEndPr", "w:proofErr", "w:tblPr", "w:tblGrid", "w:trPr"];
@@ -175,8 +174,7 @@ const TCPR_KNOWN: &[&str] = &[
     "w:tcPrChange",
 ];
 
-/// Longest kept property markup on one run or paragraph.
-const MAX_EXT: usize = 64 * 1024;
+// (Kept property markup on one run or paragraph: all of it — item 76: past 64 KiB it was dropped without a word, and lost on saving.)
 
 pub fn skip_block(name: &str) -> bool {
     BLOCK_SKIP.contains(&name) || name == "?"
@@ -204,7 +202,7 @@ pub fn rpr_ext(rpr: &El) -> Option<String> {
             s.push_str(&k.to_xml_ext());
         }
     }
-    (!s.is_empty() && s.len() <= MAX_EXT).then_some(s)
+    (!s.is_empty()).then_some(s)
 }
 
 /// The unknown paragraph properties of `ppr`, as markup (`None` when there are none).
@@ -215,7 +213,7 @@ pub fn ppr_ext(ppr: &El) -> Option<String> {
             s.push_str(&k.to_xml_ext());
         }
     }
-    (!s.is_empty() && s.len() <= MAX_EXT).then_some(s)
+    (!s.is_empty()).then_some(s)
 }
 
 /// The unknown children of `pr` (`w:tblPr`, `w:trPr`, `w:tcPr`: `which` = `tbl`, `tr`, `tc`), as
@@ -232,7 +230,7 @@ pub fn table_ext(pr: &El, which: &str) -> Option<String> {
             s.push_str(&k.to_xml_ext());
         }
     }
-    (!s.is_empty() && s.len() <= MAX_EXT).then_some(s)
+    (!s.is_empty()).then_some(s)
 }
 
 /// The canonical prefixes `e` uses (element and attribute names), for its declarations.
@@ -265,7 +263,7 @@ pub fn standalone(e: &El) -> Option<String> {
         return None;
     }
     let xml = e.to_xml_ext();
-    if xml.is_empty() || xml.len() > MAX_EMBEDDED_XML {
+    if xml.is_empty() {
         return None;
     }
     let mut used = Vec::new();
@@ -322,10 +320,7 @@ impl Reader<'_> {
             refs.push(EmbeddedRef { id: id.clone(), kind: rel.kind.clone(), target: rel.target.clone(), external: rel.external });
         }
         let xml = standalone(el)?;
-        if self.opaque_bytes.saturating_add(xml.len()) > MAX_OPAQUE_TOTAL {
-            log::warn!("docx: too much unknown markup; the rest is dropped");
-            return None;
-        }
+        // (all of it: item 76, past 64 MiB the unknown markup was dropped without a word, and lost on saving)
         self.opaque_bytes += xml.len();
         Some(InlineObject::Opaque { format: format.into(), xml, text: String::new(), refs })
     }
@@ -355,7 +350,6 @@ impl Reader<'_> {
     /// drawing back the attributes and elements the writer has no field for (`wp14:anchorId`,
     /// `a:graphicFrameLocks`, extension lists…; see `write/passthrough.rs` `merge_kept_drawing`).
     pub(super) fn keep_drawing(&mut self, d: &El, rels: &Rels, obj: &InlineObject) {
-        const MAX_KEPT_DRAWING: usize = 256 * 1024;
         let Some(key) = crate::write::passthrough::fingerprint(&self.doc, obj) else { return };
         let key = key.replacen(crate::write::passthrough::ALT_PREFIX, crate::write::passthrough::DRAWING_PREFIX, 1);
         let mut copy = d.clone();
@@ -364,10 +358,8 @@ impl Reader<'_> {
         // writer's (its parts are written from the model), so markup using them isn't added back.
         let mut refs = Vec::new();
         mark_relationships(&mut copy, rels, &mut refs, 0);
-        let Some(xml) = standalone(&copy).filter(|x| x.len() <= MAX_KEPT_DRAWING) else { return };
-        if self.opaque_bytes.saturating_add(xml.len()) > MAX_OPAQUE_TOTAL {
-            return;
-        }
+        // (whole: item 76, past 256 KiB a drawing's markup, or 64 MiB for the file, was not kept, without a word)
+        let Some(xml) = standalone(&copy) else { return };
         self.opaque_bytes += xml.len();
         let bytes = crate::write::passthrough::encode_kept(&xml, &refs);
         self.doc.passthrough.insert(key, std::sync::Arc::new(bytes));

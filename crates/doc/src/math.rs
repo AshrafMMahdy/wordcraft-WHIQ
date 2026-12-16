@@ -13,7 +13,10 @@ use crate::props::Rgb;
 /// A sequence of math nodes (OMML's `m:e`, `m:num`, `m:sub`…).
 pub type Arg = Vec<MNode>;
 
-/// Deepest structure nesting kept (parsers stop here; layout draws nothing deeper).
+/// Deepest structure nesting kept (parsers stop here, and say so; layout draws nothing deeper).
+// AGREED LIMIT (owner, 2026-11-28): 64 levels of structures inside an equation — a deeper part is kept as plain text (linear format) or
+// left out (LaTeX), and the answer says so — why: item 26 rule 5 (classified in item 76), the readers and the layout recurse once a
+// level — necessary because a hostile equation nests without end; Word's own equations nest a handful deep.
 pub const MAX_DEPTH: usize = 64;
 
 /// An equation's structure, plus what's needed to write it back.

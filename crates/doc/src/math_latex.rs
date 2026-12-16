@@ -27,7 +27,8 @@ enum Tok {
 const TEXT_COMMANDS: &[&str] = &["text", "textrm", "mbox", "textnormal", "textbf", "textit"];
 
 fn tokenize(s: &str) -> Vec<Tok> {
-    let cs: Vec<char> = s.chars().take(20_000).collect();
+    // (every character: the first 20,000 were read and the rest dropped without a word; the reader is one pass over them)
+    let cs: Vec<char> = s.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
     // A text command was just read: its `{` starts text, where spaces count (#448).
@@ -128,6 +129,17 @@ struct Lp {
 }
 
 impl Lp {
+    /// Past [`MAX_DEPTH`]: the rest is left out, and said.
+    fn too_deep(&mut self) {
+        if self.i < self.t.len() {
+            crate::notes::note(format!(
+                "an equation in LaTeX nests deeper than {MAX_DEPTH} levels: the {} tokens after that point were left out",
+                self.t.len() - self.i
+            ));
+        }
+        self.i = self.t.len();
+    }
+
     fn peek(&self) -> Option<&Tok> {
         self.t.get(self.i)
     }
@@ -137,7 +149,7 @@ impl Lp {
         self.depth += 1;
         let mut out: Arg = Vec::new();
         if self.depth > MAX_DEPTH {
-            self.i = self.t.len();
+            self.too_deep();
             self.depth -= 1;
             return out;
         }
@@ -289,7 +301,7 @@ impl Lp {
 
     fn atom(&mut self) -> Arg {
         if self.depth > MAX_DEPTH {
-            self.i = self.t.len();
+            self.too_deep();
             return Vec::new();
         }
         self.depth += 1;

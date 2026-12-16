@@ -26,7 +26,8 @@ pub const PLACEHOLDER: char = '⬚';
 
 /// Parse linear-format text. Never fails: what isn't understood stays as text.
 pub fn parse(s: &str) -> Arg {
-    let mut p = P { c: s.chars().take(20_000).collect(), i: 0, depth: 0, no_limits: 0, steps: 0 };
+    // (every character: the first 20,000 were read and the rest dropped without a word; the steps below bound the work)
+    let mut p = P { c: s.chars().collect(), i: 0, depth: 0, no_limits: 0, steps: 0 };
     let mut out = Vec::new();
     // Stray closers at the top level are text.
     while p.i < p.c.len() {
@@ -95,6 +96,9 @@ struct P {
     steps: usize,
 }
 
+// AGREED LIMIT (owner, 2026-11-28): 400,000 steps reading one equation in linear format — past them the rest is kept as plain text and
+// the answer says so — why: item 26 rule 5 (classified in item 76), a hostile input can make the reader backtrack without end —
+// necessary because real equations take a few thousand.
 const MAX_STEPS: usize = 400_000;
 
 impl P {
@@ -108,8 +112,14 @@ impl P {
         self.steps += 1;
         self.steps > MAX_STEPS || self.depth > MAX_DEPTH
     }
-    /// The rest of the input as text (when too deep or too long).
+    /// The rest of the input as text (when too deep or too long), and said.
     fn rest(&mut self) -> Arg {
+        if self.i < self.c.len() {
+            crate::notes::note(format!(
+                "an equation in linear format nests deeper than {MAX_DEPTH} levels or takes more than {MAX_STEPS} steps to read: from \"{}\" on it was kept as plain text",
+                self.c[self.i..].iter().take(40).collect::<String>()
+            ));
+        }
         let t: String = self.c.get(self.i..).unwrap_or(&[]).iter().collect();
         self.i = self.c.len();
         if t.is_empty() { Vec::new() } else { vec![MNode::Run(MRun::new(t))] }

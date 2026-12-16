@@ -212,15 +212,23 @@ fn node(k: &El, depth: usize, out: &mut Arg) {
                         Some("right") => ColJc::Right,
                         _ => ColJc::Center,
                     };
-                    let count = val(pr, "m:count").and_then(|c| c.trim().parse::<usize>().ok()).unwrap_or(1).clamp(1, 64);
+                    let most = wordcraft_doc::math_edit::MAX_MATRIX_COLS;
+                    let count = val(pr, "m:count").and_then(|c| c.trim().parse::<usize>().ok()).unwrap_or(1).clamp(1, most);
                     for _ in 0..count {
-                        if col_jc.len() < 64 {
+                        if col_jc.len() < most {
                             col_jc.push(jc);
                         }
                     }
                 }
             }
-            let rows = k.children("m:mr").take(1000).map(|r| r.children("m:e").take(64).map(|e| arg(e, d)).collect()).collect();
+            // every row (item 76: past 1,000 they were dropped without a word); Word's own 64 columns a row, said past it
+            let most = wordcraft_doc::math_edit::MAX_MATRIX_COLS;
+            if k.children("m:mr").any(|r| r.children("m:e").count() > most) {
+                wordcraft_doc::notes::note(format!(
+                    "an equation's matrix in the file has a row of more than {most} columns: the first {most} were read (Word's own most)"
+                ));
+            }
+            let rows = k.children("m:mr").map(|r| r.children("m:e").take(most).map(|e| arg(e, d)).collect()).collect();
             out.push(MNode::Matrix { rows, col_jc });
         }
         "m:phant" => {

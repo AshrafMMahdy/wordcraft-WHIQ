@@ -20,7 +20,7 @@ use wordcraft_doc::props::VAlign;
 use wordcraft_doc::styles::{Style, StyleKind, TablePart};
 use wordcraft_doc::{Blocks, Document, PartKind};
 
-use crate::package::{MAX_VBA_RELATED, VBA_PROJECT_PART, VBA_RELATED, rt, zip_entries};
+use crate::package::{VBA_PROJECT_PART, VBA_RELATED, rt, zip_entries};
 use crate::xml::{self, W};
 use crate::{DocxError, Flavor};
 
@@ -506,7 +506,7 @@ fn write_parts_ex(doc: &Document, flavor: Flavor, mut deferred: Option<&mut BTre
             let mut vba_rels = PartRels::default();
             let manifest = doc.passthrough.get(VBA_RELATED).map(|m| String::from_utf8_lossy(m).into_owned()).unwrap_or_default();
             let mut written: Vec<String> = Vec::new();
-            for line in manifest.lines().take(MAX_VBA_RELATED) {
+            for line in manifest.lines() {
                 let mut f = line.split('\t');
                 let (Some(kind), Some(path), Some(ct), None) = (f.next(), f.next(), f.next(), f.next()) else { continue };
                 let Some(target) = path.strip_prefix("word/").filter(|t| !t.is_empty()) else { continue };

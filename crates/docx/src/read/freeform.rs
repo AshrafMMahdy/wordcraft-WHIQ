@@ -44,6 +44,9 @@ pub fn cust_geom(sppr: &El, w: f32, h: f32) -> Option<Freeform> {
         let fill_none = p.attr("fill") == Some("none");
         for seg in p.els() {
             if cur.len() >= MAX_POINTS || done.len() >= MAX_PATHS {
+                wordcraft_doc::notes::note(format!(
+                    "a drawn shape of the file holds more than {MAX_POINTS} points or {MAX_PATHS} paths: the first are drawn (WordCraft's most for a drawn shape)"
+                ));
                 break;
             }
             let pts: Vec<[f64; 2]> = seg.children("a:pt").filter_map(pt).take(MAX_SEG_POINTS).collect();
@@ -85,8 +88,6 @@ pub fn cust_geom(sppr: &El, w: f32, h: f32) -> Option<Freeform> {
 
 /// Largest VML path coordinate kept (coordinate-space units).
 const MAX_VML: f64 = 1.0e12;
-/// Characters of a VML `path` attribute read; the rest is ignored.
-const MAX_VML_PATH: usize = 1 << 20;
 /// Parameters of a VML path kept, all commands together.
 const MAX_VML_PARAMS: usize = MAX_POINTS * 8;
 
@@ -242,7 +243,8 @@ impl Draw {
 /// [`vml_path`]); fractions are dropped. Anything else is skipped.
 fn vml_commands(path: &str) -> Vec<(String, Vec<f64>)> {
     let mut out: Vec<(String, Vec<f64>)> = Vec::new();
-    let mut chars = path.chars().take(MAX_VML_PATH).peekable();
+    // (every character: item 76, past 1 Mi characters the path was ignored without a word; its points are bounded below)
+    let mut chars = path.chars().peekable();
     // Whether a number was read since the command or the last comma.
     let mut has_num = true;
     let mut kept = 0usize;
@@ -251,6 +253,11 @@ fn vml_commands(path: &str) -> Vec<(String, Vec<f64>)> {
             && let Some((_, p)) = out.last_mut()
         {
             p.push(v);
+            kept += 1;
+        } else if kept == MAX_VML_PARAMS {
+            wordcraft_doc::notes::note(format!(
+                "a drawn path of the file holds more than {MAX_POINTS} points: the first are drawn (WordCraft's most for a drawn line)"
+            ));
             kept += 1;
         }
     };

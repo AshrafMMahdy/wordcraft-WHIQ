@@ -96,8 +96,6 @@ pub const VBA_PROJECT_PART: &str = "word/vbaProject.bin";
 /// one `relationship type \t part name \t content type` line each; each part's bytes are kept
 /// under its part name. Not a package part: WordCraft's own bookkeeping.
 pub const VBA_RELATED: &str = "wordcraft:vbaProject.related";
-/// Most parts we carry along with a macro project.
-pub const MAX_VBA_RELATED: usize = 64;
 
 /// `Document::passthrough` key listing the parts that objects read from a file refer to (charts,
 /// SmartArt diagrams, OLE objects: see `wordcraft_doc::graphic::Embedded`), with their content
@@ -124,12 +122,9 @@ pub const APP_KEPT_PROPS: &[&str] =
 /// the package, `D` for the main document), with their bytes and relationships in the
 /// [`EmbeddedManifest`]. Not a package part: WordCraft's own bookkeeping.
 pub const UNMODELLED_ROOTS: &str = "wordcraft:unmodelled.roots";
-/// Most parts we carry along for a file's embedded objects.
-pub const MAX_EMBEDDED_PARTS: usize = 4096;
-/// Most relationships we keep for one such part.
-pub const MAX_EMBEDDED_RELS: usize = 1024;
-/// Longest markup we keep for one embedded object.
-pub const MAX_EMBEDDED_XML: usize = 1024 * 1024;
+// (Parts carried along for a file's embedded objects and its macro project, the relationships kept for one, and the markup kept for
+// one object: all of them — item 76: past 4,096 parts, 64 macro parts, 1,024 relationships or 1 MiB of markup they were dropped
+// without a word; the file is in memory already, and what is kept is what a save writes back.)
 
 /// One part an embedded object needs: its content type and its own relationships (internal
 /// targets are part names).
@@ -158,12 +153,11 @@ impl EmbeddedManifest {
         for line in String::from_utf8_lossy(bytes).lines() {
             let f: Vec<&str> = line.split('\t').collect();
             match f.as_slice() {
-                ["P", part, ct] if m.parts.len() < MAX_EMBEDDED_PARTS => {
+                ["P", part, ct] => {
                     m.parts.entry((*part).to_string()).or_insert_with(|| EmbeddedPart { content_type: (*ct).to_string(), rels: Vec::new() });
                 }
                 ["R", part, id, kind, target, mode] => {
                     if let Some(p) = m.parts.get_mut(*part)
-                        && p.rels.len() < MAX_EMBEDDED_RELS
                         && !p.rels.iter().any(|r| r.id == *id)
                     {
                         p.rels.push(Rel { id: (*id).to_string(), kind: (*kind).to_string(), target: (*target).to_string(), external: *mode == "E" });

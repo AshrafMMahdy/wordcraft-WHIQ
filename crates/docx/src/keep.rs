@@ -39,11 +39,11 @@ const NOISE: &[&str] = &[
     "xml:space",
 ];
 
-/// Longest kept text on one set of properties.
-const MAX_KEEP: usize = 16 * 1024;
+// (Kept text on one set of properties: all of it — item 76: past 16 KiB it was dropped without a word, and lost on saving.)
 
-/// Deepest path kept below the properties element.
-const MAX_PATH_DEPTH: usize = 4;
+/// Deepest path kept below the properties element: as deep as the XML reader reads (item 76: 4 lost Word 2010 text effects, which
+/// nest six deep, on saving).
+const MAX_PATH_DEPTH: usize = crate::xml::MAX_DEPTH;
 
 /// One attribute as written: ` name="value"`, plus the declaration an unknown namespace needs.
 fn render(name: &str, value: &str) -> Option<String> {
@@ -411,16 +411,14 @@ pub fn add(slot: &mut Option<String>, extra: &str) {
         return;
     }
     let mut s = slot.take().unwrap_or_default();
-    if s.len() + extra.len() <= MAX_KEEP {
-        s.push_str(extra);
-    }
+    s.push_str(extra);
     *slot = (!s.is_empty()).then_some(s);
 }
 
 /// Join kept entries (`None` when there are none or too many).
 pub fn join(parts: &[&str]) -> Option<String> {
     let s: String = parts.concat();
-    (!s.is_empty() && s.len() <= MAX_KEEP).then_some(s)
+    (!s.is_empty()).then_some(s)
 }
 
 /// The attributes kept for holding element `key`.
@@ -506,7 +504,8 @@ pub fn note_revision(doc: &mut wordcraft_doc::Document, author: &str, date: &str
         return;
     }
     let mut s = doc.passthrough.get(REVISION_ATTRS).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
-    if s.lines().any(|l| l.split('\t').take(2).eq([author, date])) || s.len() > 1024 * 1024 {
+    // (any size: item 76, past 1 MiB the revisions' attributes were not kept, and lost on saving, without a word)
+    if s.lines().any(|l| l.split('\t').take(2).eq([author, date])) {
         return;
     }
     s.push_str(&format!("{author}\t{date}\t{attrs}\n"));
@@ -646,7 +645,7 @@ pub fn note_root_compat(doc: &mut wordcraft_doc::Document, bytes: Option<&[u8]>)
             }
         }
     }
-    if !out.is_empty() && out.len() <= MAX_KEEP {
+    if !out.is_empty() {
         doc.passthrough.insert(ROOT_COMPAT.into(), std::sync::Arc::new(out.into_bytes()));
     }
 }
@@ -687,7 +686,7 @@ pub fn extra_attrs(e: &El, known: &[&str]) -> Option<String> {
             s.push_str(&r);
         }
     }
-    (!s.is_empty() && s.len() <= MAX_KEEP && !s.contains(['\t', '\n'])).then_some(s)
+    (!s.is_empty() && !s.contains(['\t', '\n'])).then_some(s)
 }
 
 #[cfg(test)]

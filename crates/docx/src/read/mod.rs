@@ -28,7 +28,7 @@ use wordcraft_doc::{
 };
 
 use crate::DocxError;
-use crate::package::{ContentTypes, EMBEDDED_PARTS, EmbeddedManifest, MAX_VBA_RELATED, Package, Rels, VBA_PROJECT_PART, VBA_RELATED, rel_is, rt};
+use crate::package::{ContentTypes, EMBEDDED_PARTS, EmbeddedManifest, Package, Rels, VBA_PROJECT_PART, VBA_RELATED, rel_is, rt};
 use crate::units::{flag, int, on_off, tw, u32_of};
 use crate::xml::El;
 pub(crate) use props::PropCtx;
@@ -42,9 +42,13 @@ const MAX_FONT_NAME: usize = 256;
 // AGREED LIMIT (owner, 2026-11-28): 50,000 stories (headers, footers, notes, comments, text boxes) and the other reader caps below (10,000 sources, 64 bibliography parts, 64 / 100,000 moves, 2,000 table fonts, 256 / 64-character names) — why: item 26 rule 6, "Necessary limits - agreed" — necessary because a hostile file repeats them without end (no document of Word holds as many).
 const MAX_PARTS: usize = 50_000;
 /// Deepest chain of headers/footers whose own sections reference further headers/footers.
+// AGREED LIMIT (owner, 2026-11-28): 4 headers/footers deep reached through headers' own sections, and 2,000,000 drawing steps for one
+// file's charts and diagrams — past them the deeper headers are not read and the later drawings are left blank, and the answer says so
+// — why: item 26 rule 5 (classified in item 76), a damaged file can loop headers through sections, or repeat drawings, without end —
+// necessary because Word's own headers hold no sections, and a real file's drawings take a small part of it.
 const MAX_HF_DEPTH: usize = 4;
 /// Most graphic work (items plus path segments, see `story::graphic_work`) built for one file's
-/// charts and diagrams; later ones are left empty.
+/// charts and diagrams; later ones are left empty, and said.
 const MAX_GRAPHIC_WORK: usize = 2_000_000;
 /// Bibliography sources kept from a file (Word's own source manager holds far fewer).
 const MAX_SOURCES: usize = 10_000;
@@ -287,8 +291,9 @@ pub(crate) fn read_opened(pkg: &Package) -> Result<Document, DocxError> {
         if let Some(media) = rid.and_then(|id| r.media_for(&rels, id)) {
             r.doc.settings.page_picture = Some(PagePicture {
                 media,
-                fill_type: fill.attr("type").unwrap_or("").chars().take(32).collect(),
-                title: fill.attr("o:title").unwrap_or("").chars().take(255).collect(),
+                // (whole: item 76, they were cut at 32 / 255 characters without a word)
+                fill_type: fill.attr("type").unwrap_or("").to_string(),
+                title: fill.attr("o:title").unwrap_or("").to_string(),
             });
         }
     }
@@ -425,6 +430,14 @@ fn link_text_boxes(doc: &mut Document, mut links: Vec<(u32, u32, u32)>) {
     for group in links.chunk_by(|a, b| a.0 == b.0) {
         if group.first().is_none_or(|l| l.1 != 0) {
             continue;
+        }
+        if group.len() > wordcraft_doc::MAX_LINKED_BOXES {
+            wordcraft_doc::notes::note(format!(
+                "a chain of linked text boxes runs through {} boxes: the {} past the first {} show their own text, apart",
+                group.len(),
+                group.len() - wordcraft_doc::MAX_LINKED_BOXES,
+                wordcraft_doc::MAX_LINKED_BOXES
+            ));
         }
         let chain: Vec<u32> = group.iter().take(wordcraft_doc::MAX_LINKED_BOXES).map(|l| l.2).collect();
         for pair in chain.windows(2) {
@@ -590,12 +603,11 @@ pub(crate) fn ui_style_name(n: &str) -> String {
 impl Reader<'_> {
     /// Keep the parts the VBA project at `project` relates to, with their relationship types and
     /// content types (see [`VBA_RELATED`]). Parts outside `word/`, relationship parts, the project
-    /// itself and missing targets are skipped (logged); at most [`MAX_VBA_RELATED`] are kept.
+    /// itself and missing targets are skipped (logged); every other one is kept.
     fn read_vba_related(&mut self, project: &str) {
         let pkg = self.pkg;
         let types = self.content_types.get_or_insert_with(|| ContentTypes::read(pkg));
         let mut manifest = String::new();
-        let mut kept = 0usize;
         for rel in self.pkg.rels(project).list.iter().filter(|r| !r.external) {
             // Part names compare case-insensitively (OPC): `/WORD/x` names the part the writer
             // stores as `word/x`.
@@ -619,11 +631,6 @@ impl Reader<'_> {
                 log::warn!("docx: VBA-related part {path} is missing; keeping the project without it");
                 continue;
             };
-            if kept >= MAX_VBA_RELATED {
-                log::warn!("docx: more than {MAX_VBA_RELATED} VBA-related parts; the rest are dropped");
-                break;
-            }
-            kept += 1;
             manifest.push_str(&format!("{}\t{path}\t{ct}\n", rel.kind));
             self.doc.passthrough.entry(path.to_string()).or_insert_with(|| Arc::new(bytes.to_vec()));
         }
@@ -654,8 +661,9 @@ impl Reader<'_> {
     }
 
     fn revision_named(&mut self, kind: RevisionKind, e: &El, move_name: Option<String>) -> u32 {
-        let author = e.attr("w:author").unwrap_or("").chars().take(256).collect::<String>();
-        let date = e.attr("w:date").unwrap_or("").chars().take(64).collect::<String>();
+        // (whole: item 76, they were cut at 256 / 64 characters without a word)
+        let author = e.attr("w:author").unwrap_or("").to_string();
+        let date = e.attr("w:date").unwrap_or("").to_string();
         let k = match kind {
             RevisionKind::Insert => 0,
             RevisionKind::Delete => 1,
@@ -721,6 +729,10 @@ impl Reader<'_> {
             if self.doc.parts.len() >= MAX_PARTS {
                 wordcraft_doc::notes::note(format!(
                     "the file holds more than {MAX_PARTS} stories (headers, footers, notes, comments, text boxes): the ones past them were not read"
+                ));
+            } else {
+                wordcraft_doc::notes::note(format!(
+                    "the file's headers or footers reach further ones through their own sections more than {MAX_HF_DEPTH} deep (a damaged file): those were not read"
                 ));
             }
             return None;
@@ -833,8 +845,6 @@ impl Reader<'_> {
     }
 
     fn read_styles(&mut self, path: &str) -> Result<(), DocxError> {
-        /// Largest `w:latentStyles` kept (Word's has ~380 exceptions, ~40 KB).
-        const MAX_LATENT_STYLES_XML: usize = 1 << 20;
         let Some(root) = self.xml(path)? else { return Ok(()) };
         // The default paragraph style must be called `Normal` in our model.
         let has_normal = root.children("w:style").any(|s| s.attr("w:styleId") == Some("Normal"));
@@ -860,8 +870,10 @@ impl Reader<'_> {
             sheet.default_chr.size = Some(10.0);
         }
         // Built-in styles' behaviour (gallery, priority, visibility), written back as is.
-        sheet.latent_styles = root.child("w:latentStyles").map(|l| l.to_xml()).filter(|x| x.len() <= MAX_LATENT_STYLES_XML);
-        for s in root.children("w:style").take(10_000) {
+        // (every style, and the latent styles whole: item 76, past 10,000 styles or 1 MiB they were dropped without a word — the
+        // file's own markup is in memory already)
+        sheet.latent_styles = root.child("w:latentStyles").map(|l| l.to_xml());
+        for s in root.children("w:style") {
             let Some(raw_id) = s.attr("w:styleId").filter(|i| !i.is_empty()) else { continue };
             let id = self.pc.style_id(raw_id);
             if sheet.get(&id).is_some() {
@@ -975,7 +987,7 @@ impl Reader<'_> {
             t.cell_margins = tp.child("w:tblCellMar").map(props::margins);
             t.band_size = tp.child_val("w:tblStyleRowBandSize").and_then(u32_of).filter(|n| *n > 0).map(|n| n.min(1000));
         }
-        for c in s.children("w:tblStylePr").take(64) {
+        for c in s.children("w:tblStylePr") {
             let Some(part) = c.attr("w:type").and_then(TablePart::from_ooxml) else { continue };
             let tc = c.child("w:tcPr");
             let ppr = c.child("w:pPr").map(|p| self.pc.ppr(p).0);
@@ -1017,7 +1029,7 @@ impl Reader<'_> {
         let Some(root) = self.xml(path)? else { return Ok(()) };
         let mut abstracts = Vec::new();
         let mut links: Vec<(u32, String)> = Vec::new();
-        for a in root.children("w:abstractNum").take(10_000) {
+        for a in root.children("w:abstractNum") {
             let Some(id) = a.attr("w:abstractNumId").and_then(u32_of) else { continue };
             let mut levels: Vec<Level> = (0..9).map(default_level).collect();
             for l in a.children("w:lvl") {
@@ -1044,7 +1056,7 @@ impl Reader<'_> {
             });
         }
         let mut nums = Vec::new();
-        for n in root.children("w:num").take(10_000) {
+        for n in root.children("w:num") {
             let (Some(id), Some(abs)) = (n.attr("w:numId").and_then(u32_of), n.child_val("w:abstractNumId").and_then(u32_of)) else { continue };
             let (mut start_overrides, mut level_overrides) = (Vec::new(), Vec::new());
             for o in n.children("w:lvlOverride").take(9) {
@@ -1083,7 +1095,7 @@ impl Reader<'_> {
         if let Some(f) = l.child_val("w:numFmt") {
             lv.format = NumFormat::from_ooxml(f);
         }
-        lv.text = l.child_val("w:lvlText").map(|t| t.chars().take(64).collect()).unwrap_or_default();
+        lv.text = l.child_val("w:lvlText").map(str::to_string).unwrap_or_default();
         if let Some(j) = l.child_val("w:lvlJc") {
             lv.align = props::align(j);
         }
@@ -1293,7 +1305,8 @@ impl Reader<'_> {
         for e in root.els() {
             let name = e.local();
             let value = e.text();
-            if crate::package::APP_KEPT_PROPS.contains(&name) && value.len() <= 2048 && !value.contains(['\t', '\n']) {
+            // (any length: item 76, past 2,048 characters the property was dropped without a word)
+            if crate::package::APP_KEPT_PROPS.contains(&name) && !value.contains(['\t', '\n']) {
                 kept.push_str(&format!("{name}\t{value}\n"));
             }
         }
@@ -1588,6 +1601,7 @@ fn read_protection(k: &El, s: &mut wordcraft_doc::Settings) {
     s.protect_formatting = formatting;
     s.protect_hash = PROTECTION_HASH_ATTRS
         .iter()
-        .filter_map(|n| k.attr(n).filter(|v| !v.is_empty() && v.len() <= 1024).map(|v| (n.to_string(), v.to_string())))
+        // (any length: item 76, past 1,024 bytes the attribute was dropped on saving without a word)
+        .filter_map(|n| k.attr(n).filter(|v| !v.is_empty()).map(|v| (n.to_string(), v.to_string())))
         .collect();
 }

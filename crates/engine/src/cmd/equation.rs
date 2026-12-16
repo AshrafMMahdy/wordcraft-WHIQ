@@ -625,7 +625,13 @@ fn structure(s: &mut Session, v: &Value) -> CmdResult {
     };
     let mut pos = None;
     with_eq(s, &m.at, |math, _| pos = me::apply_structure(&mut math.nodes, &m.pos, level, &action))?;
-    let pos = pos.ok_or_else(|| CmdError::Params(format!("{action} doesn't apply here")))?;
+    let pos = pos.ok_or_else(|| {
+        CmdError::Params(if action.starts_with("matrix.col") {
+            format!("{action}: a matrix holds at most {} columns in Word, and this one is full (or level {level} is not a matrix)", me::MAX_MATRIX_COLS)
+        } else {
+            format!("{action} doesn't apply here")
+        })
+    })?;
     if let Some(m) = s.math.as_mut() {
         m.pos = pos;
     }

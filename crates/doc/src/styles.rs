@@ -788,7 +788,8 @@ impl StyleSheet {
         let mut out = Vec::new();
         let mut cur = self.get(id);
         while let Some(s) = cur {
-            if out.len() >= 32 || out.iter().any(|o: &&Style| o.id == s.id) {
+            // (a loop stops it; the chain is otherwise as long as the styles make it — item 76: it stopped at 32 without a word)
+            if out.iter().any(|o: &&Style| o.id == s.id) {
                 break;
             }
             out.push(s);

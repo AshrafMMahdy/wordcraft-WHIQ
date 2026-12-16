@@ -37,9 +37,6 @@ pub enum XmlKind {
     Other,
 }
 
-/// Elements and declarations looked at before the root element (comments, processing
-/// instructions) before giving up.
-const MAX_PROLOG_EVENTS: usize = 10_000;
 
 /// The text of `bytes` as UTF-8: UTF-16 with a byte-order mark is transcoded, a UTF-8 one dropped.
 fn utf8_text(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
@@ -54,7 +51,8 @@ fn utf8_text(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
 pub fn sniff_xml(bytes: &[u8]) -> XmlKind {
     let text = utf8_text(bytes);
     let mut r = NsReader::from_reader(text.as_ref());
-    for _ in 0..MAX_PROLOG_EVENTS {
+    // (to the root element however many comments come first: item 76, past 10,000 the file was read as "not Word XML")
+    loop {
         match r.read_resolved_event() {
             Ok((res, Event::Start(e) | Event::Empty(e))) => {
                 let ns = match res {
@@ -71,7 +69,6 @@ pub fn sniff_xml(bytes: &[u8]) -> XmlKind {
             Ok(_) => {}
         }
     }
-    XmlKind::Other
 }
 
 /// Read a Flat OPC file.
@@ -329,7 +326,6 @@ fn ns_decls(e: &BytesStart) -> Vec<(String, String)> {
         .filter(|a| a.key.as_ref() == b"xmlns" || a.key.as_ref().starts_with(b"xmlns:"))
         .filter(|a| !a.value.contains(&b'"'))
         .map(|a| (String::from_utf8_lossy(a.key.as_ref()).into_owned(), String::from_utf8_lossy(&a.value).into_owned()))
-        .take(256)
         .collect()
 }
 

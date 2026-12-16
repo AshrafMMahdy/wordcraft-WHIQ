@@ -707,7 +707,8 @@ pub fn home_end(root: &Arg, pos: &MathPos, end: bool) -> MathPos {
 
 /// All argument paths in reading order (for Tab between placeholders).
 fn arg_paths(a: &[MNode], prefix: &mut Vec<(usize, usize)>, out: &mut Vec<Vec<(usize, usize)>>, depth: usize) {
-    if depth > MAX_DEPTH || out.len() > 10_000 {
+    // (every placeholder: Tab reached only the first 10,000; the depth is the equation model's own)
+    if depth > MAX_DEPTH {
         return;
     }
     out.push(prefix.clone());
@@ -964,6 +965,10 @@ pub fn structure_actions(root: &Arg, pos: &MathPos) -> Vec<(usize, &'static str,
 }
 
 /// Apply a structure action (from [`structure_actions`]) at `level`. Returns the new caret.
+// AGREED LIMIT (owner, 2026-11-28): 64 columns in an equation's matrix — adding a 65th is refused in words — why: item 26 rule 6, Word's
+// own (MS-OI29500 §22.1.2.67: "Word allows at most 64 columns in a matrix") (classified in item 76) — necessary (Word's own limit).
+pub const MAX_MATRIX_COLS: usize = 64;
+
 pub fn apply_structure(root: &mut Arg, pos: &MathPos, level: usize, action: &str) -> Option<MathPos> {
     let pos = clamp(root, pos);
     let &(j, c) = pos.path.get(level)?;
@@ -1076,12 +1081,14 @@ pub fn apply_structure(root: &mut Arg, pos: &MathPos, level: usize, action: &str
             let (r, col) = rc;
             let (mut tr, mut tc) = (r, col);
             match a {
-                "matrix.rowAbove" | "matrix.rowBelow" if rows.len() < 1000 => {
+                "matrix.rowAbove" | "matrix.rowBelow" => {
                     let at = if a == "matrix.rowAbove" { r } else { r + 1 };
                     rows.insert(at.min(rows.len()), vec![Vec::new(); ncols]);
                     tr = at;
                 }
-                "matrix.colBefore" | "matrix.colAfter" if ncols < 64 => {
+                // (Word's own: at most 64 columns; past it the command is refused in words, not left undone without one)
+                "matrix.colBefore" | "matrix.colAfter" if ncols >= MAX_MATRIX_COLS => return None,
+                "matrix.colBefore" | "matrix.colAfter" => {
                     let at = if a == "matrix.colBefore" { col } else { col + 1 };
                     for row in rows.iter_mut() {
                         row.insert(at.min(row.len()), Vec::new());
@@ -1106,7 +1113,7 @@ pub fn apply_structure(root: &mut Arg, pos: &MathPos, level: usize, action: &str
             here(flat)
         }
         (MNode::EqArr { rows }, a) if a.starts_with("eqarr.") => match a {
-            "eqarr.rowAbove" | "eqarr.rowBelow" if rows.len() < 1000 => {
+            "eqarr.rowAbove" | "eqarr.rowBelow" => {
                 let at = if a == "eqarr.rowAbove" { c } else { c + 1 }.min(rows.len());
                 rows.insert(at, Vec::new());
                 here(at)

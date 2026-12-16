@@ -15,14 +15,16 @@ use super::drawing_color::{fill_colour, slot};
 use crate::units::{int, measure};
 use crate::xml::El;
 
-/// Most series read from one chart.
-const MAX_SERIES: usize = 256;
+/// Most series read from one chart: Excel's own.
+// AGREED LIMIT (owner, 2026-11-28): 255 series a chart (Excel's own), 10,000 points a series and 100,000 points a chart drawn — a chart
+// of the file past them is drawn with the first ones and the answer says so; the chart itself is kept whole for saving — why: item 26
+// rule 6 (Excel's 255) and rule 5 (classified in item 76): the points are drawn from the file's cache, whose declared count and indexes a
+// damaged file can make any size — necessary because the drawing allocates a slot per index.
+const MAX_SERIES: usize = 255;
 /// Most points read from one series.
 const MAX_POINTS: usize = 10_000;
 /// Most points read from one chart, all series together.
 const MAX_CELLS: usize = 100_000;
-/// Longest series name or category label kept.
-const MAX_LABEL: usize = 200;
 /// Most axis ticks drawn.
 const MAX_TICKS: usize = 20;
 /// Default text size, points.
@@ -258,8 +260,15 @@ impl Chart {
         } else {
             series.iter().map(|s| s.values.len()).max().unwrap_or(0).max(cats.len())
         };
-        // Every series is padded to `n` points, so keep only as many as the cell budget holds.
+        // Every series is padded to `n` points, so keep only as many as the cell budget holds, and say so.
         if let Some(keep) = MAX_CELLS.checked_div(n) {
+            if series.len() > keep.max(1) {
+                wordcraft_doc::notes::note(format!(
+                    "a chart of the file has {} series of {n} points: the first {} are drawn (WordCraft draws at most {MAX_CELLS} points of a chart); the chart is kept whole",
+                    series.len(),
+                    keep.max(1)
+                ));
+            }
             series.truncate(keep.max(1));
         }
         let grouping = match ty.child("c:grouping").and_then(|g| g.attr("val")) {
@@ -354,6 +363,12 @@ impl Chart {
 fn read_series(ty: &El, scatter: bool, theme: &[Rgb]) -> Vec<Series> {
     let mut budget = MAX_CELLS;
     let mut series = Vec::new();
+    let all = ty.children("c:ser").count();
+    if all > MAX_SERIES {
+        wordcraft_doc::notes::note(format!(
+            "a chart of the file has {all} series: the first {MAX_SERIES} are drawn (Excel's own most); the chart is kept whole"
+        ));
+    }
     for ser in ty.children("c:ser").take(MAX_SERIES) {
         let s = Series::parse(ser, scatter, theme, budget.min(MAX_POINTS));
         budget = budget.saturating_sub(s.values.len().max(s.xs.len()));
@@ -493,7 +508,13 @@ fn numbers(el: Option<&El>, cap: usize) -> (Vec<Option<f64>>, Option<String>) {
 
 /// The `c:pt` texts of a cache by index. Indexes and counts from the file are capped.
 fn pts(cache: &El, cap: usize) -> Vec<Option<String>> {
-    let declared = cache.child("c:ptCount").and_then(|c| c.attr("val")).and_then(int).unwrap_or(0).clamp(0, cap as i64) as usize;
+    let asked = cache.child("c:ptCount").and_then(|c| c.attr("val")).and_then(int).unwrap_or(0);
+    if asked > cap as i64 {
+        wordcraft_doc::notes::note(format!(
+            "a chart of the file has a series of {asked} points: the first {cap} are drawn (WordCraft draws at most {MAX_POINTS} a series, {MAX_CELLS} a chart); the chart is kept whole"
+        ));
+    }
+    let declared = asked.clamp(0, cap as i64) as usize;
     let mut out: Vec<Option<String>> = vec![None; declared];
     for p in cache.children("c:pt") {
         let Some(i) = p.attr("idx").and_then(int).and_then(|i| usize::try_from(i).ok()) else { continue };
@@ -555,8 +576,9 @@ fn truthy(v: &str) -> bool {
     matches!(v.trim(), "1" | "true")
 }
 
+/// A label, whole (item 76: it was cut at 200 characters without a word; the drawing clips what does not fit).
 fn label(s: &str) -> String {
-    s.chars().take(MAX_LABEL).collect()
+    s.to_string()
 }
 
 /// Chart area: the chart space's fill and border (white and borderless by default).
