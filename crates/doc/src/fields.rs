@@ -10,8 +10,8 @@
 use crate::para::OBJ;
 use crate::{Block, Blocks, Document, InlineObject, Path, Pos, StoryRef};
 
-/// Deepest table nesting scanned (matches `walk` in the crate root).
-const MAX_DEPTH: usize = 16;
+/// Deepest table nesting scanned (the document's own, [`crate::MAX_TABLE_DEPTH`]).
+const MAX_DEPTH: usize = crate::MAX_TABLE_DEPTH;
 
 /// A whole range field.
 #[derive(Clone, Debug, PartialEq)]

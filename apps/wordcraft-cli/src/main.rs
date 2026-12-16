@@ -640,10 +640,13 @@ fn run<S: AsRef<OsStr>>(args: &[S]) -> Result<(), Failure> {
                 }
             };
             let mut options = wordcraft_mcp::runtime::Options::default();
+            // AGREED LIMIT (owner, 2026-11-28): --job-after-ms is 10 ms or more — refused below — why: item 26 rule 5, "Timers, memory,
+            // and safety - agreed" (classified in item 76) — arbitrary by agreement (a call is answered before it is made a job).
             if let Some(ms) = within("--job-after-ms", 10, u64::MAX)? {
                 options.job_after = std::time::Duration::from_millis(ms);
             }
-            if let Some(ms) = within("--busy-after-ms", 0, 600_000)? {
+            // WHIQ (item 76): any wait (600,000 ms was the most, a number of no one's)
+            if let Some(ms) = within("--busy-after-ms", 0, u64::MAX)? {
                 options.busy_after = std::time::Duration::from_millis(ms);
             }
             if let Some(v) = arg_value(&rest, "--open-job-mb") {

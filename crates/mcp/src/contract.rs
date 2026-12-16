@@ -114,6 +114,8 @@ pub fn norm(s: &str) -> String {
 }
 
 /// Levenshtein distance (bounded inputs: names), on characters.
+// AGREED LIMIT (owner, 2026-11-28): the first 128 characters of each side are compared — for the `closest` suggestions only — why: item 26
+// rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — arbitrary by agreement (the work of comparing many names).
 pub fn distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().take(128).collect();
     let b: Vec<char> = b.chars().take(128).collect();
@@ -129,6 +131,12 @@ pub fn distance(a: &str, b: &str) -> usize {
     }
     prev[b.len()]
 }
+
+/// The names a `closest` list offers.
+// AGREED LIMIT (owner, 2026-12-15): 5 names or phrases — the closest to one that is not known, ranked; the list of all is named beside it
+// (tools/list, the tool's schema, the folder, the document) — why: item 84 F2, "a ranked suggestion keeps its default and says the rest"
+// (classified in item 76; it was 3 or 5 by the call) — arbitrary by agreement.
+pub const CLOSEST: usize = 5;
 
 /// Up to `n` candidates closest to `want` (by normalised edit distance, substrings first).
 pub fn closest<'a>(want: &str, candidates: impl IntoIterator<Item = &'a str>, n: usize) -> Vec<String> {
@@ -151,6 +159,9 @@ pub fn closest<'a>(want: &str, candidates: impl IntoIterator<Item = &'a str>, n:
 /// first, for a `not_found` answer: (phrase, edit distance).
 pub fn closest_phrases(haystack: &str, needle: &str, n: usize) -> Vec<(String, usize)> {
     let want: Vec<&str> = needle.split_whitespace().collect();
+    // AGREED LIMIT (owner, 2026-11-28): phrases of up to 32 words, looked for in the document's first 200,000 words — for the `closest`
+    // suggestions of a text not found only — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) —
+    // arbitrary by agreement (the work of scoring every run of words).
     let k = want.len().clamp(1, 32);
     let words: Vec<&str> = haystack.split_whitespace().take(200_000).collect();
     let target = want.join(" ").to_lowercase();
@@ -216,7 +227,7 @@ pub fn normalise_args(args: &Value, schema: &Value) -> Result<(Value, Vec<String
                 // WHIQ (item 64, rule A): an argument by its exact name; another spelling, an alias or a name the tool does not take is
                 // refused with the closest names (it was read as another argument, or dropped with a note)
                 if !names.iter().any(|n| n == k) {
-                    let near = closest(k, names.iter().map(String::as_str), 3);
+                    let near = closest(k, names.iter().map(String::as_str), CLOSEST);
                     return Err(ToolError::new(
                         "invalid_argument",
                         format!("`{k}` is not an argument of this tool; nothing was done"),
@@ -336,6 +347,8 @@ fn type_error(key: &str, v: &Value, ty: &Value) -> ToolError {
         t.parse::<f64>().is_ok() || matches!(t.to_ascii_lowercase().as_str(), "true" | "false")
     });
     let shown = v.to_string();
+    // AGREED LIMIT (owner, 2026-11-28): a wrong value is quoted to its first 80 characters, "…" after — the caller has it whole — why:
+    // item 26 rule 2, "Answer Size" (classified in item 76) — arbitrary by agreement.
     let shown = if shown.chars().count() > 80 { format!("{}…", shown.chars().take(80).collect::<String>()) } else { shown };
     ToolError::new(
         code::INVALID_ARGUMENT,
@@ -358,7 +371,7 @@ pub fn classify(msg: &str, tool: &str, args: &Value, commands: &[String]) -> Too
     }
     let path = args.get("path").and_then(Value::as_str).unwrap_or("");
     if let Some(id) = msg.strip_prefix("unknown command `").and_then(|r| r.split('`').next()) {
-        let near = closest(id, commands.iter().map(String::as_str), 5);
+        let near = closest(id, commands.iter().map(String::as_str), CLOSEST);
         return ToolError::new(
             code::NOT_FOUND,
             format!("no command `{id}`"),
@@ -478,8 +491,10 @@ fn nearby_files(path: &str) -> Vec<String> {
     let dir = p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
     let want = p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    // AGREED LIMIT (owner, 2026-11-28): 2,000 names of the folder are looked at for the `closest` suggestions — the suggestions only —
+    // why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76; as CadCraft's) — arbitrary by agreement.
     let names: Vec<String> = entries.filter_map(Result::ok).take(2000).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-    closest(&want, names.iter().map(String::as_str), 5).into_iter().map(|n| dir.join(n).to_string_lossy().into_owned()).collect()
+    closest(&want, names.iter().map(String::as_str), CLOSEST).into_iter().map(|n| dir.join(n).to_string_lossy().into_owned()).collect()
 }
 
 /// Trim `v` to at most `max` bytes of JSON, starting at `from`: the largest list in it (the value

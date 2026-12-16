@@ -203,12 +203,13 @@ fn paste_merge(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 /// Most items the Clipboard pane keeps.
+// AGREED LIMIT (owner, 2026-11-28): 24 items, the oldest go first — why: item 26 rule 6, "Necessary limits - agreed" (classified in item
+// 76) — Word's own Office Clipboard. (item 76: any size of copy is kept — a copy over 4 MiB was left out of the pane without a word, and
+// the items were held under 24 MiB in all; pictures are references into the document, so an item is its text.)
 pub const CLIP_MAX_ITEMS: usize = 24;
-/// A copy bigger than this (estimated) is not collected (it still reaches the clipboard).
-const CLIP_ITEM_BYTES: usize = 4 << 20;
-/// All collected items together stay under this; the oldest go first.
-const CLIP_TOTAL_BYTES: usize = 24 << 20;
 /// Characters of preview per item.
+// AGREED LIMIT (owner, 2026-11-28): 120 characters of each item's first line shown in the list; the item pastes whole — why: item 26
+// rule 3, the list rule (classified in item 76) — arbitrary by agreement.
 const CLIP_PREVIEW_CHARS: usize = 120;
 
 /// One item collected by Copy or Cut.
@@ -217,8 +218,6 @@ pub struct ClipItem {
     pub fragment: Fragment,
     /// Its plain text.
     pub text: String,
-    /// Rough memory use.
-    bytes: usize,
 }
 
 impl ClipItem {
@@ -264,21 +263,15 @@ impl ClipHistory {
     }
 
     fn push(&mut self, f: &Fragment, text: &str) {
-        // Text plus per-paragraph overhead; pictures are references into the document.
-        let paras = text.matches('\n').count().saturating_add(f.blocks.len()).saturating_add(f.parts.len()).saturating_add(1);
-        let bytes = text.len().saturating_mul(2).saturating_add(paras.saturating_mul(256));
-        if bytes > CLIP_ITEM_BYTES || f.blocks.is_empty() {
+        if f.blocks.is_empty() {
             return;
         }
         // Copying the same thing again doesn't add a second item.
         if self.items.first().is_some_and(|i| i.text == text && i.fragment == *f) {
             return;
         }
-        self.items.insert(0, ClipItem { fragment: f.clone(), text: text.to_string(), bytes });
+        self.items.insert(0, ClipItem { fragment: f.clone(), text: text.to_string() });
         self.items.truncate(CLIP_MAX_ITEMS);
-        while self.items.len() > 1 && self.items.iter().map(|i| i.bytes).sum::<usize>() > CLIP_TOTAL_BYTES {
-            self.items.pop();
-        }
     }
 
     /// The items for agents and the pane, newest first.
@@ -494,10 +487,8 @@ pub(crate) fn search_full(s: &Session, story: StoryRef, with_rep: bool) -> Resul
                     let group = |n: usize| caps.get_group(n).and_then(|g| hay.get(g.range())).map(str::to_string);
                     find_pattern::expand(pc, hay.get(m.range()).unwrap_or(""), &group, &s.clipboard_text)
                 });
+                // WHIQ (item 76): every match (it stopped at 100,000, and Replace All said "All done" with the rest left as they were)
                 out.push(Found { a, b, rep });
-                if out.len() >= 100_000 {
-                    return Ok(out);
-                }
             }
         }
     }

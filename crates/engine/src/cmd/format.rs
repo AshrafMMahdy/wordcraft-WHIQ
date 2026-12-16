@@ -246,9 +246,7 @@ fn resolved(s: &Session) -> Vec<ResolvedChar> {
                     out.push(s.doc.styles.resolve_char(p.props.style.as_deref(), c));
                 }
             }
-            if out.len() > 10_000 {
-                break;
-            }
+            // WHIQ (item 76): every run of the selection (the first 10,000 decided a toggle)
         }
         if !out.is_empty() {
             return out;
@@ -269,9 +267,7 @@ fn resolved(s: &Session) -> Vec<ResolvedChar> {
                 out.push(s.doc.styles.resolve_char(p.props.style.as_deref(), c));
             }
         }
-        if out.len() > 10_000 {
-            break;
-        }
+        // WHIQ (item 76): every run of the selection (the first 10,000 decided a toggle)
     }
     if out.is_empty() {
         let style = s.doc.para_at(&a).and_then(|p| p.props.style.clone());
@@ -305,8 +301,9 @@ fn font(s: &mut Session, v: &Value) -> CmdResult {
     let arg = |k: &str| -> Result<Option<String>, CmdError> {
         let Some(n) = v.get(k) else { return Ok(None) };
         let n = n.as_str().map(str::trim).unwrap_or("");
-        if n.is_empty() || n.len() > 128 {
-            return Err(CmdError::Params(format!("bad font name `{k}`")));
+        // WHIQ (item 76): any non-empty name (one over 128 bytes was "bad font name"; Word's box takes any)
+        if n.is_empty() {
+            return Err(CmdError::Params(format!("`{k}` is a font's name, and it was empty")));
         }
         Ok(Some(n.to_string()))
     };

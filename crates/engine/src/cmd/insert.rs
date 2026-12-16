@@ -200,6 +200,14 @@ fn table(s: &mut Session, v: &Value) -> CmdResult {
         }
     }
     let story = s.sel.focus.story;
+    // WHIQ (item 76): a table nests at most the document's 24 deep, refused in words past it
+    let level = wordcraft_doc::table_depth(&s.sel.focus.path) + 1;
+    if level > wordcraft_doc::MAX_TABLE_DEPTH {
+        return Err(CmdError::Params(format!(
+            "this table would be {level} tables deep, and a document holds tables at most {} deep: insert it in an outer cell",
+            wordcraft_doc::MAX_TABLE_DEPTH
+        )));
+    }
     let path = insert_block_at_caret(s, Block::Table(t))?;
     let mut first = path.0.clone();
     first.extend([0, 0, 0]);

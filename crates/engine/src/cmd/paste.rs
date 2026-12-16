@@ -28,8 +28,8 @@ pub fn max_paste_bytes() -> usize {
 fn too_large(what: &str) -> String {
     format!("the clipboard's {what} is larger than this process's {} MB memory budget (--max-memory-mb)", max_paste_bytes() >> 20)
 }
-/// Nesting depth we follow when adjusting pasted tables.
-const MAX_DEPTH: usize = 64;
+/// Nesting depth we follow when adjusting pasted tables: the document's own.
+const MAX_DEPTH: usize = wordcraft_doc::MAX_TABLE_DEPTH;
 
 /// The formats, in the order the dialog lists them: (id, label).
 pub const FORMATS: [(&str, &str); 5] = [

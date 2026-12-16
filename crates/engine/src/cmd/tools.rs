@@ -141,28 +141,21 @@ impl Default for AutoCorrectPrefs {
     }
 }
 
-/// Longest AutoCorrect "replace" text, in characters.
-const MAX_FROM: usize = 255;
-/// Longest "with" text, in characters.
-const MAX_TO: usize = 2000;
-/// Most entries (and exceptions) kept.
-const MAX_ENTRIES: usize = 10_000;
+// WHIQ (item 76): AutoCorrect takes entries and exceptions of any length and number (255 / 2,000 characters and 10,000 entries were
+// numbers of no one's: entries over them were refused, exceptions past them not added and a saved list cut, without a word).
 
 /// Built-in fractions: AutoFormat's (Fractions), not the replacement list's.
 const FRACTIONS: [&str; 3] = ["1/2", "1/4", "3/4"];
 
 impl AutoCorrectPrefs {
-    /// Drop what a damaged or hostile saved value could hold: empty or overlong entries,
-    /// duplicates, too many of them.
+    /// Drop what a damaged saved value could hold: empty or multi-line entries, duplicates.
     pub fn cleaned(mut self) -> Self {
-        let ok = |t: &str, max: usize| !t.trim().is_empty() && t.chars().count() <= max && !t.contains(['\n', '\r']);
+        let ok = |t: &str| !t.trim().is_empty() && !t.contains(['\n', '\r']);
         let mut seen = std::collections::HashSet::new();
-        self.entries.retain(|(a, b)| ok(a, MAX_FROM) && b.chars().count() <= MAX_TO && !b.contains(['\n', '\r']) && seen.insert(a.clone()));
-        self.entries.truncate(MAX_ENTRIES);
+        self.entries.retain(|(a, b)| ok(a) && !b.contains(['\n', '\r']) && seen.insert(a.clone()));
         for list in [&mut self.removed, &mut self.exceptions, &mut self.exceptions_removed, &mut self.initial_caps_exceptions] {
             let mut seen = std::collections::HashSet::new();
-            list.retain(|a| ok(a, MAX_FROM) && seen.insert(a.clone()));
-            list.truncate(MAX_ENTRIES);
+            list.retain(|a| ok(a) && seen.insert(a.clone()));
         }
         self
     }
@@ -257,18 +250,15 @@ fn autocorrect_options(s: &mut Session, v: &Value) -> CmdResult {
             *f = b;
         }
     }
-    let bad = |t: &str, max: usize| t.trim().is_empty() || t.chars().count() > max || t.contains(['\n', '\r']);
+    let bad = |t: &str| t.trim().is_empty() || t.contains(['\n', '\r']);
     if let Some(add) = v.get("add") {
         let (Some(f), Some(t)) = (add.get("from").and_then(Value::as_str), add.get("to").and_then(Value::as_str)) else {
             return Err(CmdError::Params("`add` is {\"from\": string, \"to\": string}".into()));
         };
-        if bad(f, MAX_FROM) || t.chars().count() > MAX_TO || t.contains(['\n', '\r']) {
-            return Err(CmdError::Params(format!("an entry replaces 1–{MAX_FROM} characters (one line) with at most {MAX_TO}")));
+        if bad(f) || t.contains(['\n', '\r']) {
+            return Err(CmdError::Params("an entry replaces some text of one line with one line".into()));
         }
         ac.entries.retain(|(a, _)| a != f);
-        if ac.entries.len() >= MAX_ENTRIES {
-            return Err(CmdError::Params("too many AutoCorrect entries".into()));
-        }
         ac.entries.push((f.to_string(), t.to_string()));
         ac.removed.retain(|r| r != f);
     }
@@ -283,11 +273,11 @@ fn autocorrect_options(s: &mut Session, v: &Value) -> CmdResult {
     }
     if let Some(e) = p::str(v, "addException") {
         let e = e.trim().to_lowercase();
-        if bad(&e, MAX_FROM) || e.contains(char::is_whitespace) {
+        if bad(&e) || e.contains(char::is_whitespace) {
             return Err(CmdError::Params("an exception is one abbreviation, like \"approx.\"".into()));
         }
         ac.exceptions_removed.retain(|r| *r != e);
-        if !NOT_SENTENCE_END.contains(&e.as_str()) && !ac.exceptions.contains(&e) && ac.exceptions.len() < MAX_ENTRIES {
+        if !NOT_SENTENCE_END.contains(&e.as_str()) && !ac.exceptions.contains(&e) {
             ac.exceptions.push(e);
         }
     }
@@ -300,12 +290,11 @@ fn autocorrect_options(s: &mut Session, v: &Value) -> CmdResult {
     }
     if let Some(w) = p::str(v, "addInitialCapsException") {
         let w = w.trim();
-        if bad(w, MAX_FROM) || w.contains(char::is_whitespace) {
+        if bad(w) || w.contains(char::is_whitespace) {
             return Err(CmdError::Params("an INitial CAps exception is one word, like \"IDs\"".into()));
         }
         if !INITIAL_CAPS_EXCEPTIONS.contains(&w)
             && !ac.initial_caps_exceptions.iter().any(|e| e == w)
-            && ac.initial_caps_exceptions.len() < MAX_ENTRIES
         {
             ac.initial_caps_exceptions.push(w.to_string());
         }
@@ -395,20 +384,34 @@ pub fn specs() -> Vec<CommandSpec> {
         })
         .params(r#"{"mode": "none|readOnly|comments|trackedChanges"}"#),
         CommandSpec::new("file.versions", "Version History", "File › Info", |s, v| {
+            // AGREED LIMIT (owner, 2026-11-28): 50 versions kept, the oldest let go and said in the answer (`dropped`); an index stays the
+            // version it named — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — necessary because
+            // each version holds a whole copy of the document. (It let the oldest go without a word, and every index moved down by one.)
+            let mut dropped = None;
             if let Some(label) = p::str(v, "save") {
                 s.versions.push((label.to_string(), super::now_iso(), s.doc.clone()));
                 if s.versions.len() > 50 {
-                    s.versions.remove(0);
+                    let (l, d, _) = s.versions.remove(0);
+                    dropped = Some(json!({"index": s.versions_dropped, "label": l, "date": d}));
+                    s.versions_dropped += 1;
                 }
             }
             if let Some(i) = p::u64(v, "restore") {
-                let (_, _, d) = s.versions.get(i as usize).cloned().ok_or_else(|| CmdError::Params("no such version".into()))?;
+                let i = i as usize;
+                if i < s.versions_dropped {
+                    return Err(CmdError::Params(format!("version {i} was let go: 50 versions are kept, and the oldest kept is {}", s.versions_dropped)));
+                }
+                let (_, _, d) = s.versions.get(i - s.versions_dropped).cloned().ok_or_else(|| CmdError::Params(format!("no version {i}: file.versions lists them")))?;
                 s.checkpoint("Restore Version");
                 s.doc = d;
                 s.touch();
                 s.clamp_selection();
             }
-            Ok(Value::Array(s.versions.iter().enumerate().map(|(i, (l, d, _))| json!({"index": i, "label": l, "date": d})).collect()))
+            let list: Vec<Value> = s.versions.iter().enumerate().map(|(i, (l, d, _))| json!({"index": i + s.versions_dropped, "label": l, "date": d})).collect();
+            Ok(match dropped {
+                Some(gone) => json!({"versions": list, "dropped": gone, "note": "50 versions are kept: the oldest was let go"}),
+                None => Value::Array(list),
+            })
         })
         .params(r#"{"save"?: label, "restore"?: index}"#)
         .pure(),

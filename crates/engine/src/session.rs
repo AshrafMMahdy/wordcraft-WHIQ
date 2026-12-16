@@ -419,6 +419,8 @@ pub struct Session {
     pub macros: std::collections::BTreeMap<String, Vec<(String, Value)>>,
     /// Saved versions: (label, date, document).
     pub versions: Vec<(String, String, Document)>,
+    /// WHIQ (item 76): versions let go so far, so an index stays the version it named.
+    pub versions_dropped: usize,
     /// Quick Parts / AutoText entries.
     pub building_blocks: std::collections::BTreeMap<String, Fragment>,
     pub autosave: bool,
@@ -636,6 +638,7 @@ impl Session {
             recording: None,
             macros: Default::default(),
             versions: Vec::new(),
+            versions_dropped: 0,
             building_blocks: Default::default(),
             autosave: true,
             bib_style,
@@ -1143,6 +1146,7 @@ impl Session {
             recording: _,
             macros: _,
             versions: _,
+            versions_dropped: _,
             building_blocks: _,
             autosave: _,
             bib_style: _,

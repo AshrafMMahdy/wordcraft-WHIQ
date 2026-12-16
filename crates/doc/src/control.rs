@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use crate::para::OBJ;
 use crate::{Block, Blocks, Document, InlineObject, Path, Pos, StoryRef};
 
-/// Deepest table nesting scanned (matches `walk` in the crate root).
-const MAX_DEPTH: usize = 16;
+/// Deepest table nesting scanned (the document's own, [`crate::MAX_TABLE_DEPTH`]).
+const MAX_DEPTH: usize = crate::MAX_TABLE_DEPTH;
 // AGREED LIMIT (owner, 2026-11-28): 1024 characters a tag, title or list text and 1000 entries a list — what the .docx reader keeps
 // of a content control from a file (the commands take them whole) — why: item 26 rule 5 — necessary because a hostile file's
 // control would otherwise be read without bound.

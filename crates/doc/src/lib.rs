@@ -1401,8 +1401,28 @@ pub fn count_words(s: &str) -> usize {
     s.split(|c: char| c.is_whitespace() || c == para::OBJ).filter(|w| w.chars().any(char::is_alphanumeric)).count()
 }
 
+/// The deepest nesting of tables inside tables a document holds. WHIQ (item 76): one number for the .docx reader and writer, every
+/// walk of the document (find, spelling, review, the text, the word count, fields, content controls), the merge and the paste — the
+/// walks stopped at 16 while the reader kept 24, so a table 17 to 24 deep was saved but never found, checked or counted.
+// AGREED LIMIT (owner, 2026-11-28): 24 levels of tables inside tables — a deeper table read from a file becomes its text, and one saved
+// deeper is written as its text, both said (notes); insert.table refuses to nest deeper — why: item 26 rule 6, "Necessary limits -
+// agreed" (classified in item 76) — necessary because each level is a recursion frame in every walk of the document.
+pub const MAX_TABLE_DEPTH: usize = 24;
+
+/// The text of a list of blocks, tracked deletions left out (what a too-deep table is written as).
+pub fn blocks_text(bl: &Blocks) -> String {
+    let mut out = String::new();
+    text_of(bl, &mut out, 0, TextMode::Final);
+    out
+}
+
+/// How many tables deep a block at `path` sits (0 in a story's own blocks): each table adds its row and cell to the path.
+pub fn table_depth(path: &Path) -> usize {
+    path.0.len().saturating_sub(1) / 3
+}
+
 fn walk(bl: &Blocks, prefix: &mut Vec<u32>, out: &mut Vec<Path>, depth: usize) {
-    if depth > 16 {
+    if depth > MAX_TABLE_DEPTH {
         return;
     }
     for (i, b) in bl.iter().enumerate() {
@@ -1437,7 +1457,7 @@ enum TextMode {
 }
 
 fn text_of(bl: &Blocks, out: &mut String, depth: usize, mode: TextMode) {
-    if depth > 16 {
+    if depth > MAX_TABLE_DEPTH {
         return;
     }
     for b in bl {
@@ -1467,7 +1487,7 @@ fn text_of(bl: &Blocks, out: &mut String, depth: usize, mode: TextMode) {
 }
 
 fn story_word_count_of(bl: &Blocks, numbering: &Numbering, styles: &styles::StyleSheet, counters: &mut numbering::Counters, depth: usize) -> usize {
-    if depth > 16 {
+    if depth > MAX_TABLE_DEPTH {
         return 0;
     }
     let mut total = 0usize;

@@ -15,6 +15,9 @@ pub const PARA_MARK: char = '\r';
 /// The mark of a paragraph that ends a section (`^b`), in the searched text only.
 pub const SECT_MARK: char = '\u{1D}';
 /// Longest Find what text, in characters.
+// AGREED LIMIT (owner, 2026-11-28): 1,024 characters of Find what (Word's own box takes 255) and counts `{n,m}` up to 1,000 — more is
+// refused, naming the most — why: item 26 rule 5, "Timers, memory, and safety - agreed" (classified in item 76) — necessary because the
+// text becomes a pattern compiled in memory, whose size grows with its length and its counts.
 pub const MAX_PATTERN: usize = 1024;
 /// Largest count in `{n,m}`.
 const MAX_COUNT: u32 = 1000;
@@ -275,7 +278,7 @@ fn count(body: &str) -> Result<String, String> {
         }
         let n: u32 = s.parse().map_err(|_| bad())?;
         if n > MAX_COUNT {
-            return Err(format!("counts go up to {MAX_COUNT}"));
+            return Err(format!("a count {{n,m}} goes up to {MAX_COUNT} (got {n})"));
         }
         Ok(Some(n))
     };

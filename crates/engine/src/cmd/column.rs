@@ -16,8 +16,8 @@ use wordcraft_doc::{Block, Paragraph, Pos};
 use super::pos_json;
 use crate::{CmdError, CmdResult, ColumnBlock, CommandSpec, Selection, Session, p};
 
-/// Most lines a block covers (hostile params: a block over a huge document).
-const MAX_LINES: usize = 100_000;
+/// Lines a block covers: every line between its two corners (item 76: it stopped at 100,000 without a word; a line is one span).
+const MAX_LINES: usize = usize::MAX;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![

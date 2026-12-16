@@ -13,7 +13,7 @@ use crate::package::rt;
 use crate::units::{emu, n, twips};
 use crate::xml::W;
 
-const MAX_DEPTH: usize = 24;
+const MAX_DEPTH: usize = wordcraft_doc::MAX_TABLE_DEPTH;
 
 enum Piece<'a> {
     Text(String),
@@ -29,7 +29,9 @@ impl Writer<'_> {
     /// Write a block list. `top` = body level (sections allowed).
     pub fn blocks(&mut self, w: &mut W, bl: &Blocks, rels: &mut PartRels, top: bool, depth: usize) {
         if depth > MAX_DEPTH {
-            w.raw("<w:p/>");
+            // WHIQ (item 76): written as its text, and said (it was written as one empty paragraph without a word)
+            wordcraft_doc::notes::note(format!("a table nested more than {MAX_DEPTH} tables deep was saved as its text (the deepest a document holds)"));
+            w.raw(&format!("<w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", crate::xml::esc(&wordcraft_doc::blocks_text(bl).replace(['\n', '\r'], " "))));
             return;
         }
         let plan = super::sdt::plan(bl);

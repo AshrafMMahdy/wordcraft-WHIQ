@@ -857,8 +857,9 @@ pub fn serve(
                         {
                             r["instructions"] = json!(format!(
                                 "{s} Recovered files are waiting: {}{} (open on one to continue that work).",
+                                // AGREED LIMIT (owner, 2026-11-28): 5 recovered files named, the rest counted, server_status lists
+                                // them all — why: item 26 rule 3, the list rule (classified in item 76) — arbitrary by agreement.
                                 found.iter().take(5).cloned().collect::<Vec<_>>().join(", "),
-                                // (item 26: the rest are counted, and server_status lists them all)
                                 if found.len() > 5 { format!(" and {} more (server_status lists them all)", found.len() - 5) } else { String::new() }
                             ));
                         }
@@ -944,7 +945,8 @@ pub fn serve(
                     continue;
                 }
                 if inflight.is_some() {
-                    let e = ToolError::busy(1000, "another call", inflight.as_ref().and_then(|f| f.job.as_deref()));
+                    // WHIQ (item 76): the agreed hint, a quarter of the time the running call has run (it was a fixed 1,000 ms)
+                    let e = ToolError::busy(retry_after(inflight.as_ref().map_or(0, |f| f.started.elapsed().as_millis() as u64)), "another call", inflight.as_ref().and_then(|f| f.job.as_deref()));
                     write_line(&mut output, &rpc_error(id, -32000, &e))?;
                     continue;
                 }
@@ -1075,7 +1077,7 @@ fn no_such_job(key: &str, jobs: &BTreeMap<String, Job>) -> Value {
             "use a job_id a call returned; job_status with no job_id lists them (a finished job is forgotten once 64 newer ones are kept: call the tool again)".to_string()
         },
     )
-    .with("closest", json!(crate::contract::closest(key, known.iter().copied(), 5)));
+    .with("closest", json!(crate::contract::closest(key, known.iter().copied(), crate::contract::CLOSEST)));
     crate::whiq::error_result(&e, &[])
 }
 
@@ -1114,7 +1116,7 @@ fn cancel(args: &Value, inflight: &mut Option<Inflight>, jobs: &BTreeMap<String,
         None => "the call answers with code cancelled when it stops (a call that finishes first keeps its result)".to_string(),
     };
     crate::whiq::json_result(
-        json!({"cancelled": true, "status": "cancelling", "tool": f.tool, "job_id": f.job, "elapsed_ms": f.started.elapsed().as_millis() as u64, "next_step": next, "retry_after_ms": 500}),
+        json!({"cancelled": true, "status": "cancelling", "tool": f.tool, "job_id": f.job, "elapsed_ms": f.started.elapsed().as_millis() as u64, "next_step": next, "retry_after_ms": retry_after(f.started.elapsed().as_millis() as u64)}),
         &[],
     )
 }
@@ -1126,7 +1128,8 @@ fn job_started(jid: &str, tool: &str) -> Value {
             "status": "running",
             "tool": tool,
             "next_step": format!("call job_status {{\"job_id\": \"{jid}\"}} until status is not \"running\"; the result is kept for you"),
-            "retry_after_ms": 1000,
+            // the agreed hint for a call that has run its --job-after-ms (a quarter of it, 250 ms to 5 s); it was a fixed 1,000 ms
+            "retry_after_ms": retry_after(1000),
         }),
         &[],
     )

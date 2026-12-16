@@ -131,9 +131,8 @@ pub struct SortKey {
     pub descending: bool,
 }
 
-/// Most filter rows and sort keys a list keeps.
-const MAX_RULES: usize = 64;
-const MAX_SORT_KEYS: usize = 8;
+// WHIQ (item 76): any number of filter rows and sort keys (64 and 8 were refused; Word's dialog shows 6 and 3, its data source takes
+// any).
 
 /// Two cell values compared: as numbers when both are numbers, else as text ignoring case.
 /// Orders two cells: numbers (compared numerically) before text (compared
@@ -244,9 +243,6 @@ fn parse_rules(headers: &[String], v: Option<&Value>) -> Result<Vec<FilterRule>,
         Some(Value::Array(a)) => a,
         Some(_) => return Err(CmdError::Params("`rules` must be an array of {field, op, value, join}".into())),
     };
-    if arr.len() > MAX_RULES {
-        return Err(CmdError::Params(format!("at most {MAX_RULES} filter rules")));
-    }
     let mut out = Vec::new();
     for r in arr {
         let field = p::str(r, "field").ok_or_else(|| CmdError::Params("each rule needs a `field`".into()))?;
@@ -273,9 +269,6 @@ fn parse_sort(headers: &[String], v: Option<&Value>) -> Result<Vec<SortKey>, Cmd
         Some(o @ (Value::Object(_) | Value::String(_))) => vec![o.clone()],
         Some(_) => return Err(CmdError::Params("`sort` must be an array of {field, descending}".into())),
     };
-    if arr.len() > MAX_SORT_KEYS {
-        return Err(CmdError::Params(format!("at most {MAX_SORT_KEYS} sort keys")));
-    }
     arr.iter()
         .map(|k| {
             let (field, descending) = match k {
@@ -531,9 +524,6 @@ pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
         } else {
             cell.push(c);
         }
-        if rows.len() > 100_000 {
-            break;
-        }
     }
     row.push(cell);
     if row.iter().any(|x| !x.is_empty()) {
@@ -542,9 +532,8 @@ pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
     rows
 }
 
-/// Most records and fields a recipient list keeps.
-const MAX_RECORDS: usize = 100_000;
-const MAX_FIELDS: usize = 1_000;
+// WHIQ (item 76): a recipient list keeps every record and field (it kept 100,000 records and 1,000 fields, the rest dropped without
+// a word); the data is in memory already.
 
 fn cell(x: &Value) -> String {
     match x {
@@ -558,7 +547,7 @@ fn cell(x: &Value) -> String {
 /// `fields`, the columns are the objects' keys.
 fn table_from_rows(fields: Option<&Vec<Value>>, arr: &[Value]) -> Result<(Vec<String>, Vec<Vec<String>>), CmdError> {
     let headers: Vec<String> = match fields {
-        Some(f) => f.iter().take(MAX_FIELDS).map(|h| cell(h).trim().to_string()).collect(),
+        Some(f) => f.iter().map(|h| cell(h).trim().to_string()).collect(),
         None => {
             if arr.iter().any(Value::is_array) {
                 return Err(CmdError::Params("`fields` is required when `rows` are arrays".into()));
@@ -566,7 +555,7 @@ fn table_from_rows(fields: Option<&Vec<Value>>, arr: &[Value]) -> Result<(Vec<St
             let mut headers: Vec<String> = Vec::new();
             for o in arr.iter().filter_map(Value::as_object) {
                 for k in o.keys() {
-                    if !headers.contains(k) && headers.len() < MAX_FIELDS {
+                    if !headers.contains(k) {
                         headers.push(k.clone());
                     }
                 }
@@ -576,7 +565,6 @@ fn table_from_rows(fields: Option<&Vec<Value>>, arr: &[Value]) -> Result<(Vec<St
     };
     let rows = arr
         .iter()
-        .take(MAX_RECORDS)
         .filter_map(|r| match r {
             Value::Array(cells) => Some((0..headers.len()).map(|i| cells.get(i).map(cell).unwrap_or_default()).collect()),
             Value::Object(o) => Some(headers.iter().map(|h| o.get(h).map(cell).unwrap_or_default()).collect()),
@@ -694,12 +682,11 @@ fn header_split(mut all: Vec<Vec<String>>, headers: bool) -> Result<(Vec<String>
     }
     let fields = if headers {
         let first = all.remove(0);
-        wordcraft_formats::sheet::field_names(&first[..first.len().min(MAX_FIELDS)])
+        wordcraft_formats::sheet::field_names(&first[..])
     } else {
-        let width = all.iter().map(Vec::len).max().unwrap_or(0).min(MAX_FIELDS);
+        let width = all.iter().map(Vec::len).max().unwrap_or(0);
         (1..=width).map(|i| format!("Column {i}")).collect()
     };
-    all.truncate(MAX_RECORDS);
     for r in &mut all {
         r.resize(fields.len(), String::new());
     }
@@ -918,8 +905,13 @@ pub fn refresh(s: &mut Session) {
     s.touch();
 }
 
-/// Most merged documents' worth of body blocks Finish & Merge builds.
-const MAX_MERGED_BLOCKS: usize = 200_000;
+/// WHIQ (item 76): the memory one merged copy of the template is estimated to take: its text twice over (UTF-8 and the layout's
+/// copy) plus 256 bytes a paragraph. A merge whose copies would take more than this process's memory budget is refused before it
+/// starts, naming how many records fit (it stopped at 200,000 blocks, and the answer gave only the records merged).
+fn copy_bytes(doc: &wordcraft_doc::Document) -> u64 {
+    let paras = doc.para_paths(StoryRef::Body).len() as u64;
+    (doc.plain_text(StoryRef::Body).len() as u64).saturating_mul(2).saturating_add(paras.saturating_mul(256)).max(1)
+}
 
 /// Build one merged copy per record: fields become plain text; records separated by page breaks
 /// (letters) or new paragraphs (directory). A true SKIPIF drops the record's copy; NEXT moves the
@@ -928,8 +920,25 @@ const MAX_MERGED_BLOCKS: usize = 200_000;
 /// header/footer copies.
 fn finish(s: &mut Session, v: &Value) -> CmdResult {
     let n = s.merge.rows.len();
-    let from = (p::u64(v, "from").unwrap_or(1).max(1) as usize).saturating_sub(1);
-    let to = (p::u64(v, "to").unwrap_or(n as u64).min(n as u64)) as usize;
+    // WHIQ (item 76): `from` and `to` are records 1 to n, refused in words outside them (they were clamped without a word)
+    let from_1 = p::u64(v, "from").unwrap_or(1);
+    let to_1 = p::u64(v, "to").unwrap_or(n as u64);
+    if n > 0 && (from_1 < 1 || to_1 > n as u64 || from_1 > to_1) {
+        return Err(CmdError::Params(format!("`from` and `to` are records 1 to {n}, `from` first (got {from_1} to {to_1})")));
+    }
+    let from = (from_1 as usize).saturating_sub(1);
+    let to = (to_1 as usize).min(n);
+    let each = copy_bytes(&s.doc);
+    let budget = wordcraft_doc::memory::budget();
+    if (to.saturating_sub(from) as u64).saturating_mul(each) > budget {
+        return Err(CmdError::Failed(format!(
+            "merging records {} to {to} would build a document of about {} MB, more than this process's {} MB memory budget (--max-memory-mb), so nothing was merged: merge at most {} records at a time (from, to), saving each part with `path`",
+            from + 1,
+            (to.saturating_sub(from) as u64).saturating_mul(each) >> 20,
+            budget >> 20,
+            (budget / each).max(1)
+        )));
+    }
     let directory = s.merge.kind == "directory";
     let hf: Vec<u32> =
         header_footer_ids(&s.doc).into_iter().filter(|id| s.doc.story(StoryRef::Part(*id)).is_some_and(|b| has_merge_fields(b, 0))).collect();
@@ -996,9 +1005,6 @@ fn finish(s: &mut Session, v: &Value) -> CmdResult {
         }
         out.body.extend(body);
         count += 1;
-        if out.body.len() > MAX_MERGED_BLOCKS {
-            break;
-        }
     }
     if let Some(last) = prev_section {
         // The template's own header/footer stories are replaced by the letters' copies.
@@ -1045,8 +1051,8 @@ fn remap_headers(sp: &mut SectionProps, map: &[(u32, u32)], first: bool) {
     }
 }
 
-/// Nesting depth of tables the merge descends into.
-const MAX_DEPTH: usize = 32;
+/// Nesting depth of tables the merge descends into: the document's own (it was 32, past the 24 a document holds).
+const MAX_DEPTH: usize = wordcraft_doc::MAX_TABLE_DEPTH;
 
 fn has_merge_fields(blocks: &Blocks, depth: usize) -> bool {
     depth <= MAX_DEPTH

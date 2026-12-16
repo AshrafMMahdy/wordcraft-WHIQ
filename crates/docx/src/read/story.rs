@@ -24,8 +24,8 @@ const INK_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/rel
 /// The `a:graphicData` URI of an Office 2016 chart (`cx:chart`).
 const CHARTEX_URI: &str = "http://schemas.microsoft.com/office/drawing/2014/chartex";
 
-/// Deepest table nesting we build (deeper tables become plain paragraphs).
-const MAX_TABLE_DEPTH: usize = 24;
+/// Deepest table nesting we build (deeper tables become plain paragraphs, said): the document's own.
+const MAX_TABLE_DEPTH: usize = wordcraft_doc::MAX_TABLE_DEPTH;
 /// Deepest field nesting we track.
 const MAX_FIELD_DEPTH: usize = 32;
 /// Deepest text-box-in-text-box nesting.
@@ -245,6 +245,10 @@ impl Reader<'_> {
                 }
                 "w:tbl" => {
                     if depth / 4 >= MAX_TABLE_DEPTH {
+                        // WHIQ (item 76): said (it was flattened without a word)
+                        wordcraft_doc::notes::note(format!(
+                            "a table nested more than {MAX_TABLE_DEPTH} tables deep was read as its text (the deepest a document holds)"
+                        ));
                         out.push(para_block(Paragraph::with_text(&clean_text(&e.deep_text()), CharProps::default())));
                     } else if let Some(t) = self.read_table(sc, e, rels, depth) {
                         out.push(Arc::new(Block::Table(t)));

@@ -1521,9 +1521,10 @@ pub struct DeletionBalloon {
 }
 
 /// At most this many characters of deleted text show in a balloon (a deleted page shows its start).
+// AGREED LIMIT (owner, 2026-11-28): 200 characters of deleted text in a balloon, "…" after (a deleted page shows its start; the change
+// list has it whole) — why: item 26 rule 4, "Defaults - agreed" (classified in item 76) — arbitrary by agreement. (item 76: every
+// deletion has its balloon; past 500 the rest were left out without a word.)
 pub const DELETION_TEXT_CHARS: usize = 200;
-/// At most this many deletion balloons (a document of many small deletions can't flood the area).
-const MAX_DELETION_BALLOONS: usize = 500;
 
 /// The tracked deletions in the body, for balloons, in document order. Deleted text running on
 /// across runs, revisions and paragraph marks by the same author is one balloon. The source of a
@@ -1556,9 +1557,6 @@ pub fn deletion_balloons(s: &Session) -> Vec<DeletionBalloon> {
 fn push_deletion(out: &mut Vec<(DeletionBalloon, Pos, usize)>, at: Pos, end: Pos, author: String, text: &str) {
     let joins = out.last().is_some_and(|(d, e, _)| *e == at && d.author == author);
     if !joins {
-        if out.len() >= MAX_DELETION_BALLOONS {
-            return;
-        }
         out.push((DeletionBalloon { at, author, text: String::new() }, end.clone(), 0));
     }
     let Some((d, e, chars)) = out.last_mut() else { return };
@@ -1716,6 +1714,8 @@ fn issue_at(s: &Session, at: &Pos) -> Option<(Pos, Pos, wordcraft_proof::Issue)>
 
 fn issue_json(s: &Session, a: &Pos, b: &Pos, i: &wordcraft_proof::Issue) -> Value {
     let word = s.doc.para_at(a).and_then(|p| p.text.get(a.off..b.off)).unwrap_or("").to_string();
+    // AGREED LIMIT (owner, 2026-12-15): the 6 best spelling suggestions, ranked — why: item 84 F2, "a ranked suggestion keeps its default
+    // and says the rest" (classified in item 76) — arbitrary by agreement.
     let sugg = if i.kind == wordcraft_proof::IssueKind::Spelling { wordcraft_proof::suggest_in(&word, 6, i.lang) } else { i.suggestions.clone() };
     json!({
         "start": pos_json(a), "end": pos_json(b), "text": word,
@@ -1749,10 +1749,8 @@ fn all_issues(s: &mut Session, _: &Value) -> CmdResult {
     let mut out = Vec::new();
     for path in s.doc.para_paths(StoryRef::Body) {
         for (a, b, i) in para_issues(s, StoryRef::Body, &path) {
+            // WHIQ (item 76): every issue of the document (it stopped at 500 without a word); the answer's size is the platform's rule
             out.push(issue_json(s, &a, &b, &i));
-            if out.len() >= 500 {
-                return Ok(Value::Array(out));
-            }
         }
     }
     Ok(Value::Array(out))

@@ -182,7 +182,7 @@ fn own_tools() -> Vec<Value> {
             json!({
                 "page": n("1-based page (default 1)"),
                 "pages": s("Page range instead of one page, e.g. \"1-3,5\" or \"4-\""),
-                "dpi": n("Resolution (default 96; 72 = one pixel per point)"),
+                "dpi": n("Resolution, 7 to 576 (default 96; 72 = one pixel per point)"),
                 "scale": n("Pixels per point (overrides dpi)"),
                 "markup": b("true: Print Markup (tracked changes marked up, comments in balloons beside the page); false (default): the printed page"),
             }),
@@ -364,7 +364,7 @@ pub fn resolve_tool(name: &str, defs: &Value) -> Result<(String, Option<String>)
         return Ok((name.to_string(), None));
     }
     // (item 64: exact names only — another spelling or an alias was read as a tool, which made a removed tool's name run another)
-    let near = closest(name, names.iter().copied(), 5);
+    let near = closest(name, names.iter().copied(), contract::CLOSEST);
     Err(ToolError::new(
         "not_found",
         format!("no tool `{name}`"),
@@ -638,7 +638,7 @@ fn select_text(b: &mut dyn Backend, a: &Value) -> Result<Value, ToolError> {
                 exec(b, "document.text", json!({})).ok().and_then(|v| v.get("text").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
             // (review of item 64: the same text in another case was selected here, its match said "exact"; a match ignoring case is
             // the engine's own, asked for with matchCase: false, and its answer says how it matched)
-            let near = contract::closest_phrases(&doc, text, 5);
+            let near = contract::closest_phrases(&doc, text, contract::CLOSEST);
             let list: Vec<String> = near.iter().map(|(p, _)| p.clone()).collect();
             let what = e.strip_prefix("failed: ").unwrap_or(&e).to_string();
             Err(ToolError::new(
@@ -789,6 +789,9 @@ fn run(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits, warnings: &m
                 (None, Some(d)) => d / 72.0,
                 (None, None) => 96.0 / 72.0,
             };
+            // AGREED LIMIT (owner, 2026-11-28): 7 to 576 dpi (scale 0.1 to 8) — said in the argument's description, refused outside it —
+            // why: item 26 rule 6, "Necessary limits - agreed" (classified in item 76) — 576 dpi keeps Word's largest page (22 in) within
+            // the 16,000 pixels a side the renderer draws (render MAX_SIDE); below 7 dpi a page is no longer readable.
             if !scale.is_finite() || !(0.1..=8.0).contains(&scale) {
                 return Err(ToolError::new(
                     "invalid_argument",
@@ -1132,7 +1135,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
                     format!("no open document has the handle `{h}` (closed, evicted or never opened)"),
                     "use a handle from server_status `documents`, or open the file again with open",
                 )
-                .with("closest", json!(closest(h, open.iter().map(String::as_str), 3)))
+                .with("closest", json!(closest(h, open.iter().map(String::as_str), contract::CLOSEST)))
                 .with("open_documents", json!(open));
                 return error_result(&e, &warnings);
             }

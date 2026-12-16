@@ -32,6 +32,8 @@ pub fn default_threads() -> u16 {
 }
 
 /// Largest raster side vello_cpu handles comfortably.
+// AGREED LIMIT (owner, 2026-11-28): 16,000 pixels a side — the largest picture drawn; render's 576 dpi keeps a page within it — why: item
+// 26 rule 6, "Necessary limits - agreed" (classified in item 76) — necessary because the picture is drawn in memory.
 pub const MAX_SIDE: u32 = 16_000;
 
 /// A rendered image (premultiplied RGBA8, row-major).
