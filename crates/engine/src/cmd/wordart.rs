@@ -336,7 +336,8 @@ fn insert(s: &mut Session, v: &Value) -> CmdResult {
     let obj = InlineObject::Shape {
         kind: ShapeKind::TextBox,
         w,
-        h: h.clamp(18.0, 2000.0),
+        // a computed height: one line of 36 pt text at the least, Word's largest shape (22 in) at the most
+        h: h.clamp(18.0, 1584.0),
         fill: None,
         stroke: None,
         stroke_width: 0.0,

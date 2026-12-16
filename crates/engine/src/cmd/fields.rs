@@ -15,7 +15,8 @@ use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
 /// Longest field code accepted.
-const MAX_CODE: usize = 4096;
+// WHIQ (item 76): a field code of any length (one over 4,096 bytes was "bad field code"); the .docx reader keeps any too
+const MAX_CODE: usize = usize::MAX;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![

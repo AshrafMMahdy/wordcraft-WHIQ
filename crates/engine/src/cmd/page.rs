@@ -622,8 +622,8 @@ fn margin_in_range(k: &str, x: f32) -> Result<(), CmdError> {
 /// Why `layout.size` refuses a page its margins don't fit.
 pub const MARGINS_DONT_FIT: &str = "The margins don't fit on a page this size; make the margins smaller first.";
 
-/// Text room the margins must leave on a page, each way, points.
-pub const MIN_TEXT_ROOM: f32 = 36.0;
+/// Text room the margins must leave on a page, each way, points: Word's narrowest column, 718 twips (it was 36, a number of no one's).
+pub const MIN_TEXT_ROOM: f32 = super::word_limits::COLUMN_MIN;
 
 /// Whether margins (top, bottom, left, right) and a gutter leave text room on a page (width,
 /// height), all in points: the rule `layout.margins` and `layout.size` both apply, and Page

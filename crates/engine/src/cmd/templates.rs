@@ -18,11 +18,10 @@ use wordcraft_doc::styles::{Style, StyleKind};
 use super::para::touch_all;
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
 
-/// Longest template path or style name list we take from params.
-const MAX_PATH: usize = 32 * 1024;
-/// Most styles one copy takes (with the styles they are based on).
-const MAX_COPY: usize = 10_000;
+// WHIQ (item 76): any path, and every style named (a path over 32 KiB was refused, and styles past 10,000 were left without a word)
 /// Longest style name (Word's limit).
+// AGREED LIMIT (owner, 2026-11-28): 253 characters a style name — longer is refused, naming it — why: item 26 rule 6, "Necessary limits -
+// agreed" (classified in item 76) — Word's own.
 const MAX_NAME: usize = 253;
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -63,9 +62,6 @@ fn attach(s: &mut Session, v: &Value) -> CmdResult {
     let path = p::req_str(v, "path")?.trim();
     if path.is_empty() {
         return Err(CmdError::Params("`path` is empty".into()));
-    }
-    if path.len() > MAX_PATH {
-        return Err(CmdError::Params("`path` is too long".into()));
     }
     let path = path.to_string();
     s.doc.settings.attached_template = Some(path.clone());
@@ -140,7 +136,7 @@ pub fn style_list(doc: &Document) -> Value {
 fn copy_from(s: &mut Session, v: &Value) -> CmdResult {
     let path = p::req_str(v, "path")?;
     let names: Vec<&str> = match v.get("styles") {
-        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).take(MAX_COPY).collect(),
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
         Some(Value::String(one)) => vec![one.as_str()],
         _ => return Err(CmdError::Params("`styles` (list of style names) is required".into())),
     };
@@ -182,9 +178,6 @@ fn rename(s: &mut Session, v: &Value) -> CmdResult {
 /// Read another document or template: from `data` (base64 bytes, `name` gives the format) or
 /// from the file `name` names (a path or `file:` URL; relative to `base`'s folder).
 fn load_other(name: &str, data: Option<&str>, base: Option<&Path>) -> Result<Document, CmdError> {
-    if name.len() > MAX_PATH {
-        return Err(CmdError::Params("`path` is too long".into()));
-    }
     let local = local_path(name, base).ok_or_else(|| CmdError::Failed(format!("`{name}` is not a local file")))?;
     let ext = local.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     if matches!(ext.as_str(), "" | "txt" | "text") {
@@ -284,9 +277,6 @@ pub fn copy_styles(doc: &mut Document, src: &Document, ids: &[String]) -> Value 
     let mut seen: HashSet<String> = HashSet::new();
     let mut queue: Vec<String> = ids.iter().rev().cloned().collect();
     while let Some(id) = queue.pop() {
-        if want.len() >= MAX_COPY {
-            break;
-        }
         if !seen.insert(id.clone()) {
             continue;
         }

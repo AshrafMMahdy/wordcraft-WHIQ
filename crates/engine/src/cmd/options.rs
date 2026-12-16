@@ -9,12 +9,11 @@ use crate::{CmdError, CmdResult, CommandSpec, Prefs, Session, p};
 /// Options panes, in the order the page lists them (the `pane` param of `file.options`).
 pub const PANES: [&str; 8] = ["general", "display", "proofing", "save", "language", "accessibility", "advanced", "agents"];
 
-/// Longest dictionaries folder path taken, in characters.
-const MAX_FOLDER_CHARS: usize = 4096;
 /// Longest word the custom dictionary takes, in characters.
+// AGREED LIMIT (owner, 2026-11-28): 64 characters a custom dictionary word — longer is refused, naming it — why: item 26 rule 6, "Necessary
+// limits - agreed" (classified in item 76) — Word's own custom dictionary. (item 76: any folder path, and any number of words a call — a
+// path over 4,096 characters and more than 1,000 words were refused.)
 pub const MAX_WORD_CHARS: usize = 64;
-/// Most words one call may add or remove.
-const MAX_WORDS_PER_CALL: usize = 1000;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -62,9 +61,6 @@ fn words_param(v: &Value, k: &str) -> Result<Vec<String>, CmdError> {
     let Some(x) = v.get(k).filter(|x| !x.is_null()) else { return Ok(Vec::new()) };
     let bad = || CmdError::Params(format!("`{k}` must be a list of words"));
     let list = x.as_array().ok_or_else(bad)?;
-    if list.len() > MAX_WORDS_PER_CALL {
-        return Err(CmdError::Params(format!("`{k}` takes at most {MAX_WORDS_PER_CALL} words")));
-    }
     let mut out = Vec::new();
     for w in list {
         let w = w.as_str().ok_or_else(bad)?.trim();
@@ -234,7 +230,7 @@ fn dictionaries_folder(f: &str) -> Result<Option<String>, CmdError> {
     if f.is_empty() || f.eq_ignore_ascii_case("auto") {
         return Ok(None);
     }
-    if f.chars().count() > MAX_FOLDER_CHARS || f.chars().any(char::is_control) {
+    if f.chars().any(char::is_control) {
         return Err(CmdError::Params("`dictionariesFolder` isn't a folder path".into()));
     }
     let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(std::path::PathBuf::from);

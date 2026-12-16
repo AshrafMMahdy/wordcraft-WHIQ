@@ -614,7 +614,8 @@ pub fn selected_all(s: &Session, max: usize) -> Vec<(Pos, InlineObject)> {
 }
 
 /// Most shapes one `shape.effects` changes.
-const MAX_EFFECT_SHAPES: usize = 10_000;
+// WHIQ (item 76): every selected shape (the first 10,000 were changed, the rest left without a word)
+const MAX_EFFECT_SHAPES: usize = usize::MAX;
 
 /// `shape.effects`: set or clear the shadow, glow and soft edges of the selected shapes.
 fn shape_effects(s: &mut Session, v: &Value) -> CmdResult {

@@ -292,8 +292,14 @@ pub(crate) fn image_ext(bytes: &[u8]) -> &'static str {
 /// script's next typing doesn't replace it (#965); Picture Format commands still act on it. The
 /// app selects a picture the person inserts (`WordApp::run`).
 fn place_picture(s: &mut Session, bytes: Vec<u8>, width: Option<f32>, alt: &str) -> CmdResult {
-    if bytes.len() > 200 << 20 {
-        return Err(CmdError::Failed("image is larger than 200 MB".into()));
+    // WHIQ (item 76): a picture is held whole in memory, so it is bounded by this process's memory budget, said in words (200 MB was a
+    // number of no one's)
+    if bytes.len() as u64 > wordcraft_doc::memory::budget() {
+        return Err(CmdError::Failed(format!(
+            "the picture is {} MB and is held whole in memory, past this process's {} MB memory budget (--max-memory-mb): make it smaller (a lower resolution, or JPEG)",
+            bytes.len() >> 20,
+            wordcraft_doc::memory::budget() >> 20
+        )));
     }
     // Natural size: pixels at 96 ppi, or a metafile's own frame (WMF, EMF: #802).
     let (natural_w, natural_h, ext) = if let Some((pw, ph)) = wordcraft_render::image_size(&bytes) {
@@ -508,8 +514,9 @@ fn link(s: &mut Session, v: &Value) -> CmdResult {
             }
         },
     };
-    if url.is_empty() || url.len() > 4096 {
-        return Err(CmdError::Params("bad url".into()));
+    // WHIQ (item 76): any address (one over 4,096 bytes was "bad url")
+    if url.trim().is_empty() {
+        return Err(CmdError::Params("`url` is the link's address, and it was empty".into()));
     }
     let style = Some("Hyperlink".to_string());
     if s.sel.is_collapsed() {
@@ -936,17 +943,15 @@ pub fn format_date_parts(fmt: &str, y: i64, m: usize, d: u32, (hh, mm, ss): (u32
 /// the text keeps the caret's font).
 fn symbol(s: &mut Session, v: &Value) -> CmdResult {
     let c = p::req_str(v, "char")?;
-    if c.is_empty() || c.chars().count() > 64 {
-        return Err(CmdError::Params("char: 1–64 characters".into()));
+    // WHIQ (item 76): any non-empty text (more than 64 characters was refused, a number of no one's)
+    if c.is_empty() {
+        return Err(CmdError::Params("`char` is the symbol to insert, and it was empty".into()));
     }
     let font = p::str(v, "font").map(str::trim).filter(|f| !f.is_empty());
     let Some(font) = font else {
         type_text(s, c)?;
         return sel_result(s);
     };
-    if font.len() > 256 {
-        return Err(CmdError::Params("font: a family name".into()));
-    }
     let base = s.typing_props();
     let mut props = base.clone();
     props.font = Some(font.to_string());
@@ -960,8 +965,9 @@ fn symbol(s: &mut Session, v: &Value) -> CmdResult {
 
 fn field(s: &mut Session, v: &Value) -> CmdResult {
     let instr = p::req_str(v, "instr")?.trim().to_string();
-    if instr.is_empty() || instr.len() > 4096 {
-        return Err(CmdError::Params("bad field code".into()));
+    // WHIQ (item 76): a field code of any length (Zotero's carry their items as JSON); one over 4,096 bytes was "bad field code"
+    if instr.is_empty() {
+        return Err(CmdError::Params("`instr` is the field code, like \"PAGE\", and it was empty".into()));
     }
     let result = p::str(v, "result").unwrap_or("").to_string();
     let props = s.typing_props();

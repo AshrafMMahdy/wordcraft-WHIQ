@@ -14,10 +14,10 @@ use wordcraft_doc::{Cell, Table};
 use crate::CmdError;
 
 /// The deepest nesting of parentheses, function calls, unary signs and `^` chains.
+// AGREED LIMIT (owner, 2026-11-28): 32 levels of nesting in a table formula — deeper is refused, naming it — why: item 26 rule 6, "Necessary
+// limits - agreed" (classified in item 76) — necessary because each level is a recursion frame of the reader. (item 76: a formula reads
+// every cell it names; past 100,000 it was refused as "Formula too complex", a time bound of no one's.)
 const MAX_DEPTH: usize = 32;
-/// The most cells one evaluation reads; past it the formula is too complex to work out, so a
-/// hostile document full of huge ranges can't make Update Field hang.
-pub const MAX_CELL_VISITS: usize = 100_000;
 
 /// Evaluate `formula` (with or without its leading `=`) for the cell in row `r`, cell index `c`.
 pub fn evaluate(t: &Table, r: usize, c: usize, formula: &str) -> Result<f64, CmdError> {
@@ -323,7 +323,7 @@ impl Parser {
 
     fn enter(&mut self) -> Result<(), CmdError> {
         self.depth += 1;
-        if self.depth > MAX_DEPTH { Err(syntax("the formula is nested too deeply".into())) } else { Ok(()) }
+        if self.depth > MAX_DEPTH { Err(syntax(format!("the formula is nested more than {MAX_DEPTH} levels deep"))) } else { Ok(()) }
     }
 
     fn leave(&mut self) {
@@ -482,16 +482,15 @@ struct Here<'a> {
     r: usize,
     c: usize,
     g: usize,
-    /// Cells read so far in this evaluation (see [`MAX_CELL_VISITS`]).
+    /// Cells read so far in this evaluation.
     visits: std::cell::Cell<usize>,
 }
 
 impl Here<'_> {
-    /// Count `n` more cells read, failing once the evaluation has read too many.
+    /// Count `n` more cells read.
     fn visit(&self, n: usize) -> Result<(), CmdError> {
-        let total = self.visits.get().saturating_add(n);
-        self.visits.set(total);
-        if total > MAX_CELL_VISITS { Err(CmdError::Failed("Formula too complex".into())) } else { Ok(()) }
+        self.visits.set(self.visits.get().saturating_add(n));
+        Ok(())
     }
 
     fn cell_lang(&self, c: &Cell) -> Option<String> {
@@ -905,17 +904,13 @@ mod tests {
         assert_eq!(ev(&t, 2, 0, &f).unwrap(), 21.0 * 40.0);
     }
 
+    // WHIQ (item 76): a formula reads every cell it names, however many (past 100,000 it was "Formula too complex")
     #[test]
-    fn an_evaluation_past_the_cell_budget_is_an_error() {
+    fn an_evaluation_reads_every_cell_it_names() {
         let mut t = Table::new(1000, 10, 468.0);
         t.rows[0].cells[0] = Cell::with_text("1");
-        // Each range reads 10,000 cells, so eleven of them go past the 100,000-cell budget.
-        let ok = format!("=SUM({})", ["A1:J1000"; 10].join(","));
-        assert_eq!(ev(&t, 0, 1, &ok).unwrap(), 10.0);
-        let too_much = format!("=SUM({})", ["A1:J1000"; 11].join(","));
-        let err = ev(&t, 0, 1, &too_much).unwrap_err();
-        assert_eq!(err, CmdError::Failed("Formula too complex".into()));
-        assert_eq!(evaluate_field(&t, 0, 1, &too_much).unwrap_err().to_string(), "Formula too complex");
+        let many = format!("=SUM({})", ["A1:J1000"; 11].join(","));
+        assert_eq!(ev(&t, 0, 1, &many).unwrap(), 11.0);
     }
 
     #[test]
