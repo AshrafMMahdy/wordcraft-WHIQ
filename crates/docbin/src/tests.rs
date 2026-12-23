@@ -2469,3 +2469,29 @@ fn tracked_changes_are_read_with_their_authors_and_dates() {
     assert_eq!((cell_mark(0), cell_mark(1)), (tbl.rows[0].props.ins, tbl.rows[0].props.ins), "the cells' marks are the row's change");
     assert_eq!(doc.revisions.len(), 4, "{:?}", doc.revisions);
 }
+
+/// Ledger point 123 (2026-12-21): a .doc saved with Track Changes on opens with it on (and so saves to .docx with it on); off stays off.
+#[test]
+fn track_changes_on_is_read_from_the_dop() {
+    let with_dop = |byte5: u8| {
+        let piece = Piece { compressed: true, text: "Alpha\r".into() };
+        let mut word = vec![0u8; TEXT_FC as usize];
+        word.extend_from_slice(&piece_bytes(&piece));
+        let plc = plcpcd(std::slice::from_ref(&piece), TEXT_FC);
+        let mut clx = vec![0x02u8];
+        clx.extend_from_slice(&(plc.len() as u32).to_le_bytes());
+        clx.extend_from_slice(&plc);
+        let mut table = vec![0u8; CLX_AT as usize];
+        table.extend_from_slice(&clx);
+        let dop_at = table.len() as u32;
+        // the first 8 bytes of a LibreOffice-written Dop, byte 5 as given
+        table.extend_from_slice(&[0x42, 0x00, 0x04, 0x00, 0x01, byte5, 0x8d, 0x18]);
+        table.extend_from_slice(&[0u8; 32]);
+        let spec = FibSpec { ccp_text: 6, pairs: vec![(33, CLX_AT, clx.len() as u32), (31, dop_at, 40)], ..Default::default() };
+        word[..fib_bytes(&spec).len()].copy_from_slice(&fib_bytes(&spec));
+        crate::read(&cfb_file(&[("WordDocument", &word), ("0Table", &table)])).unwrap()
+    };
+    assert!(with_dop(0x88).settings.track_changes, "fRevMarking set: Track Changes on");
+    assert!(!with_dop(0x08).settings.track_changes, "fRevMarking clear: off");
+    assert!(!crate::read(&text_doc(&[Piece { compressed: true, text: "A\r".into() }], &[], 0)).unwrap().settings.track_changes, "no Dop: off");
+}

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 use wordcraft_doc::props::{Align, Rgb, TextColor};
 use wordcraft_doc::{Block, Paragraph, PartKind, Pos, StoryRef, para_block};
+use wordcraft_doc::para::InlineObject;
 
 use crate::{CmdError, CommandSpec, Selection, Session};
 
@@ -24,7 +25,7 @@ pub fn specs() -> Vec<CommandSpec> {
             }
             Ok(out)
         })
-        .params(r#"{"theme": {"fonts"?: {"body"?, "heading"?}, "colors"?: {"text"?, "primary"?, "accent"?, "tableHeader"?, "tableHeaderText"?}, "logo"?: path, "size"?: pt}} → {applied: [what changed], notes?: [what was not]}; the tables already in the document take the header colours"#),
+        .params(r#"{"theme": {"fonts"?: {"body"?, "heading"?}, "colors"?: {"text"?, "primary"?, "accent"?, "tableHeader"?, "tableHeaderText"?}, "logo"?: path, "size"?: pt}} → {applied: [what changed], notes?: [what was not]}; the tables already in the document take the header colours, and the document's own theme (Design › Colors and Fonts) takes the fonts (body, heading) and colours (text → Dark 1, primary → Accent 1, accent → Accent 2)"#),
     ]
 }
 
@@ -173,6 +174,39 @@ pub fn apply_theme(s: &mut Session, t: &Theme) -> Result<(Vec<String>, Vec<Strin
             );
         }
     }
+    // Ledger point 128 (b), the owner's decision 2026-12-21: the document's own theme follows too (Design › Colors and Fonts), so
+    // Word's theme fonts and colours, and whatever takes them from the theme, are the house theme's: body font → the theme's body
+    // (minor) font, heading font → its heading (major) font, text → Text/Background Dark 1, primary → Accent 1, accent → Accent 2.
+    let mut theme_changed = Vec::new();
+    {
+        let set = &mut s.doc.settings;
+        if let Some(f) = &t.body_font {
+            set.minor_font = f.clone();
+            theme_changed.push("body font");
+        }
+        if let Some(f) = &t.heading_font {
+            set.major_font = f.clone();
+            theme_changed.push("heading font");
+        }
+        let before = set.theme_colors.clone();
+        let mut colours: Vec<Rgb> =
+            (0..wordcraft_doc::THEME_COLORS.len()).map(|i| before.get(i).or_else(|| wordcraft_doc::THEME_COLORS.get(i)).copied().unwrap_or_default()).collect();
+        for (slot, c, what) in [(0, t.text, "Dark 1"), (4, t.primary, "Accent 1"), (5, t.accent, "Accent 2")] {
+            if let Some(c) = c {
+                colours[slot] = c;
+                theme_changed.push(what);
+            }
+        }
+        if colours != before && (t.text.is_some() || t.primary.is_some() || t.accent.is_some()) {
+            // shapes that take their colours from the theme through their style follow it, as in Word
+            let (old, new) = (before.clone(), colours.clone());
+            s.doc.objects_mut(&|o| matches!(o, InlineObject::Shape { .. } | InlineObject::Group { .. }), &mut |o| restyle(o, &old, &new));
+            s.doc.settings.theme_colors = colours;
+        }
+    }
+    if !theme_changed.is_empty() {
+        applied.push(format!("the document's theme ({})", theme_changed.join(", ")));
+    }
     s.touch();
     if let Some(logo) = &t.logo {
         // The logo, top right of the header (a header is made when there is none).
@@ -248,6 +282,27 @@ mod tests {
 
     use crate::Session;
 
+    /// Ledger point 128 (b): the document's theme part follows the house theme — Word's Design tab then shows its fonts and colours.
+    #[test]
+    fn a_theme_rewrites_the_documents_own_theme() {
+        let mut s = Session::new(Document::from_text("Body text"));
+        let r = s
+            .run(
+                "styles.applyTheme",
+                &json!({"theme": {"fonts": {"body": "Noto Sans", "heading": "Noto Serif"}, "colors": {"text": "222222", "primary": "#1F3864", "accent": "2E75B6"}}}),
+            )
+            .unwrap();
+        assert!(r["applied"].as_array().unwrap().iter().any(|a| a.as_str().is_some_and(|a| a.starts_with("the document's theme"))), "{r}");
+        assert_eq!((s.doc.settings.minor_font.as_str(), s.doc.settings.major_font.as_str()), ("Noto Sans", "Noto Serif"));
+        assert_eq!(&s.doc.settings.theme_colors[..6], &[Rgb(0x22, 0x22, 0x22), s.doc.settings.theme_colors[1], s.doc.settings.theme_colors[2], s.doc.settings.theme_colors[3], Rgb(0x1F, 0x38, 0x64), Rgb(0x2E, 0x75, 0xB6)]);
+        let bytes = wordcraft_docx::write(&s.doc).unwrap();
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut theme = String::new();
+        std::io::Read::read_to_string(&mut z.by_name("word/theme/theme1.xml").unwrap(), &mut theme).unwrap();
+        assert!(theme.contains(r#"<a:minorFont><a:latin typeface="Noto Sans"/>"#) && theme.contains(r#"<a:majorFont><a:latin typeface="Noto Serif"/>"#), "{theme}");
+        assert!(theme.contains(r#"<a:accent1><a:srgbClr val="1F3864"/>"#) && theme.contains(r#"<a:accent2><a:srgbClr val="2E75B6"/>"#) && theme.contains(r#"<a:dk1><a:srgbClr val="222222"/>"#), "{theme}");
+    }
+
     #[test]
     fn a_theme_sets_the_fonts_and_colours_as_one_style_batch() {
         let mut s = Session::new(Document::from_text("Body text"));
@@ -298,5 +353,30 @@ mod tests {
         let r = s.run("styles.applyTheme", &json!({"theme": {"colors": {"tableHeaderText": "#FF0000"}}})).unwrap();
         assert_eq!(r["applied"], json!(["table header colours (1 table)"]), "{r}");
         assert_eq!(first(&s).rows[0].cells[0].props.shading, Some(Rgb(0x1F, 0x38, 0x64)));
+    }
+}
+
+/// A shape whose fill or outline comes from its kept style (`wps:style`) and is still the one the old theme gave takes the new
+/// theme's; a colour set on the shape itself stays. Group members too.
+fn restyle(o: &mut InlineObject, old: &[Rgb], new: &[Rgb]) {
+    match o {
+        InlineObject::Shape { fill, stroke, stroke_width, float, extra, .. } => {
+            let Some(k) = float.kept.as_deref() else { return };
+            let Some(style) = k.style.as_deref() else { return };
+            let (Some(was), Some(now)) = (wordcraft_docx::style_paint(style, old), wordcraft_docx::style_paint(style, new)) else { return };
+            let mut k = k.clone();
+            if k.style_fill == Some(*fill) && *fill == was.0 {
+                *fill = now.0;
+                k.style_fill = Some(now.0);
+            }
+            let arrows = (extra.arrow_start, extra.arrow_end);
+            if k.style_ln == Some(wordcraft_doc::para::DrawingKeep::outline(*stroke, *stroke_width, arrows)) && *stroke == was.1 {
+                *stroke = now.1;
+                k.style_ln = Some(wordcraft_doc::para::DrawingKeep::outline(*stroke, *stroke_width, arrows));
+            }
+            float.kept = Some(std::sync::Arc::new(k));
+        }
+        InlineObject::Group { children, .. } => children.iter_mut().for_each(|c| restyle(&mut c.obj, old, new)),
+        _ => {}
     }
 }

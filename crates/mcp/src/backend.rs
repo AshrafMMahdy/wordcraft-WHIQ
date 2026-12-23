@@ -36,6 +36,12 @@ pub trait Backend: Send {
     fn author(&self) -> Option<String> {
         None
     }
+    /// WHIQ (ledger point 121): the document's creator (File › Info › Author), read without running `file.properties` — that
+    /// command edits (it is an undo step and marks the document changed), so a read through it left a PDF export "unsaved".
+    /// `None` when the backend cannot read it here (the desktop app's bridge: the caller reads it with the pure `file.info`).
+    fn creator(&self) -> Option<String> {
+        None
+    }
     /// WHIQ: give back memory that only speeds things up (layouts, decoded pictures), before a
     /// document is closed for memory.
     fn release_caches(&mut self) {}

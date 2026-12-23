@@ -626,3 +626,97 @@ fn parameters_by_their_names_and_a_comparison_beside_the_open_document() {
     let md = tool(&mut s, "export_markdown", json!({"document": h, "markup": false}));
     assert!(md.to_string().contains("Hello world") && !md.to_string().contains("there"), "the open document is as it was: {md}");
 }
+
+/// Ledger point 121 (2026-12-21): a document saved, then exported as a PDF, closes without "unsaved changes" — the export leaves
+/// the document as it was, as Word's does. The platform passes `caller` on every call.
+#[test]
+fn a_pdf_export_after_a_save_leaves_nothing_unsaved() {
+    let mut s = Server::new(Box::new(Headless::default()));
+    let dir = std::env::temp_dir().join(format!("wordcraft-mcp-121-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    tool(&mut s, "new", json!({"caller": "Ann Example"}));
+    tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "Alpha"}, "caller": "Ann Example"}));
+    let docx = dir.join("a.docx");
+    tool(&mut s, "save", json!({"path": docx.to_str().unwrap(), "overwrite": true, "caller": "Ann Example"}));
+    let v = tool(&mut s, "save", json!({"path": dir.join("a.pdf").to_str().unwrap(), "overwrite": true, "caller": "Ann Example"}));
+    assert!(v.get("documents_touched").is_none(), "a PDF is a copy: nothing of the document changes: {v}");
+    let c = tool(&mut s, "close", json!({"caller": "Ann Example"}));
+    assert_eq!(c["closed"], true, "{c}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Point 121, the other path: a new document with no creator exported straight to PDF is not stamped (nothing changes), and a
+/// save of the document itself still names the caller as its creator.
+#[test]
+fn a_pdf_export_stamps_nothing_and_a_save_still_names_the_creator() {
+    let mut s = Server::new(Box::new(Headless::default()));
+    let dir = std::env::temp_dir().join(format!("wordcraft-mcp-121b-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    tool(&mut s, "new", json!({"caller": "Ann Example"}));
+    tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "Alpha"}, "caller": "Ann Example"}));
+    let docx = dir.join("b.docx");
+    tool(&mut s, "save", json!({"path": docx.to_str().unwrap(), "overwrite": true, "caller": "Ann Example"}));
+    tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": " more"}, "caller": "Ann Example"}));
+    let undo_before = tool(&mut s, "execute", json!({"command": "edit.undoHistory", "params": {}, "caller": "Ann Example"}));
+    tool(&mut s, "save", json!({"path": dir.join("b.pdf").to_str().unwrap(), "overwrite": true, "caller": "Ann Example"}));
+    let undo_after = tool(&mut s, "execute", json!({"command": "edit.undoHistory", "params": {}, "caller": "Ann Example"}));
+    assert_eq!(undo_before, undo_after, "the export adds no undo step");
+    let info = tool(&mut s, "execute", json!({"command": "file.info", "params": {}, "caller": "Ann Example"}));
+    assert_eq!(info["properties"]["creator"], "Ann Example", "the .docx save named its creator: {info}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Ledger point 124 (2026-12-21): a Word shape whose outline and fill come from its style (`wps:style`) — a cloud callout named
+/// "Cloud callout", outline accent1 shaded 15 % — moved and given a shadow keeps its name and its style block, and its outline and
+/// fill are not written as fixed colours; the untouched star keeps its name, and the Selection Pane lists both as the file names them.
+#[test]
+fn a_shape_moved_and_shadowed_keeps_its_name_and_its_style() {
+    use std::io::Write as _;
+    let dir = std::env::temp_dir().join(format!("wordcraft-mcp-124-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ns = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
+    let shape = |id: u32, name: &str, prst: &str, x: i64| {
+        format!(
+            r#"<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="{id}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>{x}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="1270000" cy="762000"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="{id}" name="{name}"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="762000"/></a:xfrm><a:prstGeom prst="{prst}"><a:avLst/></a:prstGeom></wps:spPr><wps:style><a:lnRef idx="2"><a:schemeClr val="accent1"><a:shade val="15000"/></a:schemeClr></a:lnRef><a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef><a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef><a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></wps:style><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#
+        )
+    };
+    let doc = format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {ns}><w:body><w:p>{}{}<w:r><w:t>Shapes</w:t></w:r></w:p></w:body></w:document>"#, shape(1, "Cloud callout", "cloudCallout", 0), shape(2, "Star", "star5", 2_000_000));
+    let path = dir.join("shapes.docx");
+    {
+        let f = std::fs::File::create(&path).unwrap();
+        let mut z = zip::ZipWriter::new(f);
+        let o = zip::write::SimpleFileOptions::default();
+        for (n, x) in [
+            ("[Content_Types].xml", r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.to_string()),
+            ("_rels/.rels", r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#.to_string()),
+            ("word/document.xml", doc),
+        ] {
+            z.start_file(n, o).unwrap();
+            z.write_all(x.as_bytes()).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let mut s = Server::new(Box::new(Headless::default()));
+    tool(&mut s, "open", json!({"path": path.to_str().unwrap()}));
+    let pane = tool(&mut s, "execute", json!({"command": "arrange.selectionPane", "params": {}}));
+    let names: Vec<&str> = pane["result"].as_array().or(pane.as_array()).unwrap().iter().filter_map(|o| o["name"].as_str()).collect();
+    assert_eq!(names, ["Cloud callout", "Star"], "the Selection Pane names them as the file does: {pane}");
+    tool(&mut s, "batch", json!({"commands": [
+        {"command": "select.objects", "params": {"index": 0}},
+        {"command": "shape.effects", "params": {"shadow": "offsetBottomRight"}},
+        {"command": "arrange.nudge", "params": {"dx": 12}}
+    ]}));
+    let out = dir.join("shapes-out.docx");
+    tool(&mut s, "save", json!({"path": out.to_str().unwrap(), "overwrite": true}));
+    let mut z = zip::ZipArchive::new(std::fs::File::open(&out).unwrap()).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    assert!(xml.contains(r#"name="Cloud callout""#) && xml.contains(r#"name="Star""#), "both names kept: {xml}");
+    assert_eq!(xml.matches("<wps:style>").count(), 2, "both style blocks kept: {xml}");
+    let callout = &xml[xml.find("Cloud callout").unwrap()..xml.find(r#"name="Star""#).unwrap()];
+    assert!(callout.contains("a:outerShdw"), "the new shadow: {callout}");
+    let callout = &callout[..callout.find("</wps:wsp>").unwrap()];
+    assert!(!callout.contains("<a:ln>") && !callout.contains("<a:ln ") && !callout.contains("<a:solidFill"), "outline and fill still the style's, not fixed colours: {callout}");
+    assert!(!xml.contains(r#"<wp:posOffset>0</wp:posOffset></wp:positionH>"#), "the callout moved: {xml}");
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -1,6 +1,7 @@
-//! WHIQ (item 78): a file that sets no font keeps none, and is laid out in Word's, Times New Roman (with no styles at all, Word's
-//! 10 pt with no spacing); it was laid out in our new documents' Aptos, a sans, where Word and LibreOffice show a serif. Nothing is
-//! written into the file for it (review of item 78: an unedited file stays as it was). Synthetic markup.
+//! WHIQ (item 78): a file whose styles set no font keeps none, and is laid out in Word's, Times New Roman; it was laid out in our
+//! new documents' Aptos, a sans, where Word and LibreOffice show a serif. Nothing is written into the file for it (review of item
+//! 78: an unedited file stays as it was). A file with no styles part at all opens as today's Word shows it, with Word's own Normal
+//! template — Aptos 12 pt, 8 pt after (ledger point 128 (a), the owner 2026-12-21). Synthetic markup.
 
 use std::io::Write;
 
@@ -36,10 +37,12 @@ fn a_file_with_no_font_is_in_times_new_roman() {
     let mut styles = String::new();
     std::io::Read::read_to_string(&mut z.by_name("word/styles.xml").unwrap(), &mut styles).unwrap();
     assert!(!styles.contains("Times New Roman"), "no font written in: {styles}");
-    // no styles part at all: Word's defaults
+    // no styles part at all: today's Word's Normal template (ledger point 128 (a))
     let d = read(&package(None)).unwrap();
-    assert_eq!(d.styles.default_chr.font, None);
-    assert_eq!(d.styles.default_chr.size, Some(10.0));
+    assert_eq!(d.styles.default_chr.font.as_deref(), Some("Aptos"));
+    assert_eq!(d.styles.default_chr.size, Some(12.0));
+    assert_eq!(d.styles.default_para.space_after, Some(8.0));
+    assert!(matches!(d.styles.default_para.line_spacing, Some(wordcraft_doc::props::LineSpacing::Multiple(m)) if m > 1.0), "multiple line spacing");
     assert_eq!(wordcraft_doc::styles::FALLBACK_FONT, "Times New Roman");
     assert!(d.styles.get("Normal").is_some(), "the default paragraph style is there");
     // a font the file names is kept

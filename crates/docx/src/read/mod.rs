@@ -232,12 +232,14 @@ pub(crate) fn read_opened(pkg: &Package) -> Result<Document, DocxError> {
     if let Some(p) = part(rt::STYLES) {
         lenient("styles", r.read_styles(&p));
     } else {
-        // WHIQ (item 78): a file with no styles has Word's defaults, 10 pt with no spacing and no font, which is laid out in Word's
-        // (wordcraft_doc::styles::FALLBACK_FONT); it took our new documents' Aptos 12 pt with spacing after
-        let mut sheet = StyleSheet::empty();
-        sheet.default_para_present = false;
-        sheet.default_chr.size = Some(10.0);
-        sheet.add_default_gallery();
+        // Ledger point 128 (a), the owner's decision 2026-12-21: a file with no styles part opens as today's Word shows it — Word
+        // lays it out with its own Normal template, as a new document: Aptos (the theme's body font when the file has a theme) 12 pt,
+        // 8 pt after, multiple line spacing — not the 10 pt Times New Roman with no spacing item 78 gave it. A file whose styles set
+        // no font still takes Word's fallback (styles::FALLBACK_FONT).
+        let mut sheet = StyleSheet::builtin();
+        if !r.doc.settings.minor_font.trim().is_empty() && part(rt::THEME).is_some() {
+            sheet.default_chr.font = Some(r.doc.settings.minor_font.clone());
+        }
         r.doc.styles = sheet;
     }
     if let Some(p) = part(rt::NUMBERING) {

@@ -15,7 +15,22 @@ use wordcraft_doc::{Block, Blocks, Comment, Document, InlineObject, Paragraph, P
 
 fn rt(doc: &Document) -> Document {
     let bytes = wordcraft_docx::write(doc).expect("write");
-    wordcraft_docx::read(&bytes).expect("read")
+    unnamed(wordcraft_docx::read(&bytes).expect("read"))
+}
+
+/// (ledger point 124) a drawing made here has no name; the save gives it one ("Shape 2", "Picture 1") and reading keeps the name a
+/// file gives: a drawing that had none compares as having none (a name read from a file round-trips: the MCP's test).
+fn unname(o: &mut InlineObject) {
+    if let Some(f) = o.float_mut() {
+        f.name.clear();
+    }
+    if let InlineObject::Group { children, .. } = o {
+        children.iter_mut().for_each(|c| unname(&mut c.obj));
+    }
+}
+fn unnamed(mut d: Document) -> Document {
+    d.objects_mut(&|_| true, &mut unname);
+    d
 }
 
 fn paras(doc: &Document) -> Vec<&Paragraph> {
@@ -1311,7 +1326,7 @@ fn drawing_canvas_round_trips() {
     let mut xml = String::new();
     std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
     assert!(xml.contains("wordprocessingCanvas") && xml.contains("<wpc:wpc>") && xml.contains("<wpc:bg>") && xml.contains("<wpc:whole>"), "{xml}");
-    let r = wordcraft_docx::read(&bytes).unwrap();
+    let r = unnamed(wordcraft_docx::read(&bytes).unwrap());
     let got = paras(&r);
     let InlineObject::Group { w, h, ch_w, ch_h, children, canvas, .. } = &got[0].objects[0] else { panic!("{:?}", got[0].objects) };
     assert_eq!((*w, *h, *ch_w, *ch_h), (432.0, 216.0, 432.0, 216.0));
@@ -1767,7 +1782,7 @@ fn flat_opc_round_trip_equals_docx() {
     assert!(text.starts_with("<?xml") && text.contains("<?mso-application progid=\"Word.Document\"?>"));
     assert!(text.contains("pkg:name=\"/word/document.xml\"") && text.contains("<pkg:binaryData>"));
     assert_eq!(wordcraft_docx::sniff_xml(&xml), wordcraft_docx::XmlKind::FlatOpc);
-    let back = wordcraft_docx::read_xml(&xml).expect("read flat");
+    let back = unnamed(wordcraft_docx::read_xml(&xml).expect("read flat"));
     assert_eq!(back, rt(&d));
     assert_eq!(back.media.len(), 1);
 }
@@ -2372,7 +2387,7 @@ fn wrap_polygons_round_trip() {
     std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
     assert!(xml.contains(r#"<wp:wrapPolygon edited="1"><wp:start x="-300" y="0"/><wp:lineTo x="21600" y="1200"/>"#), "{xml}");
     assert!(xml.contains(r#"<wp:lineTo x="-300" y="0"/></wp:wrapPolygon>"#), "closed: {xml}");
-    let r = wordcraft_docx::read(&bytes).expect("read");
+    let r = unnamed(wordcraft_docx::read(&bytes).expect("read"));
     let got = paras(&r)[0];
     let floats: Vec<Float> = got.objects.iter().filter_map(|o| o.frame().map(|(_, _, f)| f.clone())).collect();
     assert_eq!(floats[0], edited);

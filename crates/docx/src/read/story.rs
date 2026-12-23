@@ -1177,6 +1177,7 @@ impl Reader<'_> {
         let mut float = if anchored { anchor_float(c) } else { Float::default() };
         float.alt = meta;
         float.hidden = c.child("wp:docPr").is_some_and(|p| on_off_attr(p, "hidden"));
+        float.name = c.child("wp:docPr").and_then(|p| p.attr("name")).unwrap_or("").to_string();
         if let Some(e) = c.child("wp:effectExtent") {
             for (slot, n) in float.effect.iter_mut().zip(["l", "t", "r", "b"]) {
                 // Negative for a rotated object narrower than its frame; settled below.
@@ -1487,7 +1488,12 @@ impl Reader<'_> {
             let (w, h) = (fit(ew * sx, 0.0), fit(eh * sy, 0.0));
             let nv = if e.name == "pic:pic" { e.find("pic:cNvPr") } else { e.child("wps:cNvPr") };
             let (alt, meta) = nv_alt(nv);
-            let float = Float { alt: meta, hidden: nv.is_some_and(|p| on_off_attr(p, "hidden")), ..Float::default() };
+            let float = Float {
+                alt: meta,
+                hidden: nv.is_some_and(|p| on_off_attr(p, "hidden")),
+                name: nv.and_then(|p| p.attr("name")).unwrap_or("").to_string(),
+                ..Float::default()
+            };
             let obj = if e.name == "pic:pic" {
                 self.read_pic(e, rels, w, h, alt.clone(), float)
             } else {
@@ -1625,6 +1631,19 @@ impl Reader<'_> {
             Some(&effects),
             model_paint,
         );
+        // Its style references, and what the model read from them where the properties set nothing (ledger point 124).
+        if let Some(style) = wsp.child("wps:style") {
+            let mut k = float.kept.as_deref().cloned().unwrap_or_default();
+            k.style = Some(style.to_xml_ext());
+            let has_fill = sppr.is_some_and(|s| s.els().any(|e| matches!(e.name.as_str(), "a:noFill" | "a:solidFill" | "a:gradFill" | "a:blipFill" | "a:pattFill" | "a:grpFill")));
+            if !has_fill && style.child("a:fillRef").is_some() {
+                k.style_fill = Some(fill);
+            }
+            if ln.is_none() && style.child("a:lnRef").is_some() {
+                k.style_ln = Some(wordcraft_doc::para::DrawingKeep::outline(stroke, stroke_width, (extra.arrow_start, extra.arrow_end)));
+            }
+            float.kept = Some(Arc::new(k));
+        }
         InlineObject::Shape { kind, w, h, fill, stroke, stroke_width, float, story, freeform, effects, extra }
     }
 

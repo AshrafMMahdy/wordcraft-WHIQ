@@ -216,6 +216,10 @@ pub struct Float {
     /// laid out, as Word for Windows does (Word for Mac draws hidden VML shapes).
     #[serde(skip_serializing_if = "is_false")]
     pub hidden: bool,
+    /// The drawing's name as the file gives it (`wp:docPr/@name`, a group member's `…cNvPr/@name`: "Cloud callout", "Star"), shown
+    /// in the Selection Pane and written back (ledger point 124: an edited shape came back as "Shape 2"). Empty: one is made.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
     /// What Word wrote in the drawing's shape properties that WordCraft does not model, kept so that an edit leaves it as Word
     /// wrote it (see [`DrawingKeep`]). `None` for a drawing made here or holding nothing more.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -262,6 +266,18 @@ pub struct DrawingKeep {
     /// `a:scene3d` and `a:sp3d`, as read.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub three_d: String,
+    /// A shape's style references (`wps:style`: `a:lnRef`, `a:fillRef`, `a:effectRef`, `a:fontRef`), as read: written back, so a
+    /// fill or outline that comes from the theme through them stays the theme's (ledger point 124).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+    /// The fill the model read from the style (the shape's properties had none): while the fill is still that, none is written
+    /// and the style's applies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style_fill: Option<Option<crate::props::Rgb>>,
+    /// The outline the model read from the style (the shape's properties had no `a:ln`): while it is still that, no line is
+    /// written and the style's applies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style_ln: Option<Outline>,
 }
 
 /// An outline as the model holds it, for comparing with the one read: its colour, its weight in hundredths of a point, and a
@@ -270,7 +286,7 @@ pub type Outline = (Option<crate::props::Rgb>, u32, bool, bool);
 
 impl DrawingKeep {
     pub fn is_empty(&self) -> bool {
-        self.geom.is_none() && self.fill.is_none() && self.ln.is_none() && self.effects.is_none() && self.three_d.is_empty()
+        self.geom.is_none() && self.fill.is_none() && self.ln.is_none() && self.effects.is_none() && self.three_d.is_empty() && self.style.is_none()
     }
     /// The outline `stroke` at `width` points with arrowheads `arrows`, as compared with [`DrawingKeep::ln_read`].
     pub fn outline(stroke: Option<crate::props::Rgb>, width: f32, arrows: (bool, bool)) -> Outline {

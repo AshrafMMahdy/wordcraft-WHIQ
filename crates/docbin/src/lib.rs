@@ -176,6 +176,9 @@ pub fn read_with_password(bytes: &[u8], password: Option<&str>) -> Result<Docume
     if let Some(core) = metadata::read(&mut comp) {
         doc.core = core;
     }
+    // Ledger point 123: Review › Track Changes as the file left it — DopBase byte 5, bit 0x80 (fRevMarking), read in a Word-written
+    // and a LibreOffice-written file. It was not read, so a .doc with tracking on came back, and was saved, with tracking off.
+    doc.settings.track_changes = track_changes_on(&table, &fib);
     doc.body.clear();
     doc.styles = fmt::stylesheet(&raw_styles, &fonts);
     doc.numbering = list::parse(&table, &fib, &fonts);
@@ -816,3 +819,12 @@ fn stream<F: Read + Seek>(comp: &mut cfb::CompoundFile<F>, name: &str) -> Option
 
 #[cfg(test)]
 mod tests;
+
+/// Whether the file has Track Changes on: the Dop's fRevMarking (DopBase byte 5, bit 0x80). A Dop that is missing or too short
+/// (a hostile or truncated file) leaves it off, as a new document.
+fn track_changes_on(table: &[u8], fib: &fib::Fib) -> bool {
+    fib.pair(fib::pair::DOP)
+        .filter(|(_, lcb)| *lcb > 5)
+        .and_then(|(fc, _)| table.get(fc as usize + 5))
+        .is_some_and(|b| b & 0x80 != 0)
+}

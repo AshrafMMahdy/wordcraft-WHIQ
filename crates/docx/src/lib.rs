@@ -32,6 +32,16 @@ pub use flat::{XmlKind, sniff_xml, write as write_flat};
 pub use fonts::embedded_fonts;
 pub use package::ReadSeek;
 pub use read::{read, read_reader};
+
+/// Ledger point 128 (b): the fill and outline (colour, weight in points) a shape's kept style references (`wps:style`, as
+/// [`wordcraft_doc::para::DrawingKeep::style`] holds it) give with the theme colours `theme`; `None` when it does not parse.
+pub fn style_paint(style_xml: &str, theme: &[wordcraft_doc::props::Rgb]) -> Option<(Option<wordcraft_doc::props::Rgb>, Option<wordcraft_doc::props::Rgb>, f32)> {
+    let decls: String = crate::xml::NAMESPACES.iter().map(|(p, u)| format!(" xmlns:{p}=\"{u}\"")).collect();
+    let root = crate::xml::parse(format!("<wordcraftRoot{decls}>{style_xml}</wordcraftRoot>").as_bytes()).ok()?;
+    let style = root.child("wps:style")?;
+    let p = read::shape_style::shape_paint(None, Some(style), theme);
+    Some((p.fill, p.stroke, p.stroke_width))
+}
 pub use smart_art::smart_art_items;
 pub use wordml2003_write::write as write_wordml2003;
 pub use write::{write, write_as, write_to};

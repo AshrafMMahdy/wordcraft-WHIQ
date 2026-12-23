@@ -292,6 +292,9 @@ impl Backend for Headless {
     fn author(&self) -> Option<String> {
         Some(self.session.author.clone())
     }
+    fn creator(&self) -> Option<String> {
+        Some(self.session.doc.core.creator.clone())
+    }
     fn begin_call(&mut self) {
         self.before_call = Some(self.session.edit_snapshot());
     }

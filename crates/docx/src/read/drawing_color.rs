@@ -68,7 +68,7 @@ pub(crate) fn color(e: &El, theme: &[Rgb]) -> Option<Rgb> {
         rgb = match m.name.as_str() {
             "a:lumMod" => adjust_lum(rgb, |l| l * val(m)),
             "a:lumOff" => adjust_lum(rgb, |l| l + val(m)),
-            "a:tint" => mix(rgb, 255.0, val(m)),
+            "a:tint" => mix(rgb, 1.0, val(m)),
             "a:shade" => mix(rgb, 0.0, val(m)),
             _ => rgb,
         };
@@ -147,8 +147,19 @@ pub(crate) fn lum(c: Rgb, f: impl Fn(f64) -> f64) -> Rgb {
 }
 
 /// `tint` (towards `to` = 255) and `shade` (towards 0): `v` is the share of the original colour kept.
+/// `a:tint` (toward white, `to` 1) and `a:shade` (toward black, `to` 0), worked as Office does in linear light (scRGB), not on
+/// the sRGB bytes (ledger point 124: Word shows accent1 156082 shaded 15 % as 042433; the bytes scaled gave 030E14).
 fn mix(c: Rgb, to: f64, v: f64) -> Rgb {
-    let f = |x: u8| (x as f64 * v + to * (1.0 - v)).round().clamp(0.0, 255.0) as u8;
+    let lin = |x: u8| {
+        let s = x as f64 / 255.0;
+        if s <= 0.040_45 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+    };
+    let srgb = |l: f64| {
+        let l = l.clamp(0.0, 1.0);
+        let s = if l <= 0.003_130_8 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 };
+        (s * 255.0).round().clamp(0.0, 255.0) as u8
+    };
+    let f = |x: u8| srgb(lin(x) * v + to * (1.0 - v));
     Rgb(f(c.0), f(c.1), f(c.2))
 }
 
@@ -229,9 +240,12 @@ mod tests {
     #[test]
     fn tint_and_shade_move_towards_white_and_black() {
         let theme = THEME_COLORS.to_vec();
-        let near = |c: Option<Rgb>| c.is_some_and(|Rgb(r, g, b)| [r, g, b].iter().all(|x| x.abs_diff(128) <= 1));
+        // in linear light, as Office: half of white is 50 % linear, sRGB BCBCBC (not the bytes' 808080)
+        let near = |c: Option<Rgb>| c.is_some_and(|Rgb(r, g, b)| [r, g, b].iter().all(|x| x.abs_diff(0xBC) <= 1));
         assert!(near(color(&el("a:srgbClr", r#"val="000000""#, r#"<a:tint val="50000"/>"#), &theme)));
         assert!(near(color(&el("a:srgbClr", r#"val="FFFFFF""#, r#"<a:shade val="50000"/>"#), &theme)));
+        // ledger point 124: Word 16 shows a callout's outline (accent1 156082, shade 15000) as 042433
+        assert_eq!(color(&el("a:srgbClr", r#"val="156082""#, r#"<a:shade val="15000"/>"#), &theme), Some(Rgb(0x04, 0x24, 0x33)));
     }
 
     #[test]

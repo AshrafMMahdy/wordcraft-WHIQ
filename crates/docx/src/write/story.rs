@@ -728,11 +728,11 @@ impl Writer<'_> {
                         w.open("mc:Choice", &[("Requires", requires)]);
                     }
                     let docpr = self.next_docpr();
-                    let name = match graphic.kind {
+                    let name = own_name(float, || match graphic.kind {
                         wordcraft_doc::graphic::GraphicKind::Chart => format!("Chart {docpr}"),
                         wordcraft_doc::graphic::GraphicKind::Diagram => format!("Diagram {docpr}"),
                         wordcraft_doc::graphic::GraphicKind::Ink => format!("Ink {docpr}"),
-                    };
+                    });
                     let z = self.z;
                     self.graphic_frame(w, float, (*gw, *gh), &docpr, &name, alt, native.unwrap_or(&root));
                     if let Some(fallback) = fallback {
@@ -772,7 +772,7 @@ impl Writer<'_> {
                 self.rpr(w, props);
                 w.open("w:drawing", &[]);
                 let docpr = self.next_docpr();
-                let name = format!("Picture {docpr}");
+                let name = own_name(float, || format!("Picture {docpr}"));
                 self.drawing_open(w, float, *iw, *ih, &docpr, &name, alt);
                 w.empty("wp:cNvGraphicFramePr", &[]);
                 w.open("a:graphic", &[]);
@@ -791,8 +791,8 @@ impl Writer<'_> {
                 self.rpr(w, props);
                 w.open("w:drawing", &[]);
                 let docpr = self.shape_docpr(extra.id);
-                // Ink is told apart by its name (and its pen), which reading looks for.
-                let name = shape_name(*kind, freeform.as_deref(), &docpr);
+                // Ink is told apart by its name (and its pen), which reading looks for; a shape read from a file keeps its own (point 124).
+                let name = own_name(float, || shape_name(*kind, freeform.as_deref(), &docpr));
                 // The effect extent leaves room for the shadow and glow.
                 let mut float = float.clone();
                 for (e, fx) in float.effect.iter_mut().zip(effects.extent()) {
@@ -1158,7 +1158,7 @@ impl Writer<'_> {
         let geom = freeform.as_deref().filter(|_| *kind == ShapeKind::Freeform);
         w.open("wps:wsp", &[]);
         if let Some(id) = id {
-            let name = shape_name(*kind, freeform.as_deref(), id);
+            let name = own_name(float, || shape_name(*kind, freeform.as_deref(), id));
             nv_props(w, "wps:cNvPr", id, &name, &float.alt.text, &float.alt, float.hidden);
         }
         if kind.is_connector() {
@@ -1206,18 +1206,30 @@ impl Writer<'_> {
         let alpha = geom.map_or(1.0, |f| f.alpha);
         let ink = geom.is_some_and(|f| f.is_ink());
         let fill_now = fill.filter(|_| !ink && !kind.is_open());
+        // (ledger point 124) a fill or outline the shape takes from its style is not written while it is still the one read: the
+        // style's theme colours then still apply (Word's own colour, and a new theme's)
+        let style = kept_part(kept.and_then(|k| k.style.as_deref()), &["wps:style"]);
+        let fill_from_style = style.is_some() && kept.and_then(|k| k.style_fill).is_some_and(|f| f == *fill);
         match kept_part(kept.filter(|k| k.fill_read == *fill && fill_now.is_some() == fill.is_some()).and_then(|k| k.fill.as_deref()), &FILLS) {
             // Unchanged: Word's own fill (a theme colour, a gradient).
             Some(f) => w.raw(f),
+            None if fill_from_style => {}
             None => model_fill(w, fill_now),
         }
         let now = wordcraft_doc::para::DrawingKeep::outline(*stroke, *stroke_width, (extra.arrow_start, extra.arrow_end));
-        kept_line(w, now, kept, false, |w| model_line(w, *stroke, *stroke_width, alpha, ink, extra));
+        let line_from_style = style.is_some() && kept.is_some_and(|k| k.style_ln == Some(now) && !k.ln_colour_set);
+        if !line_from_style {
+            kept_line(w, now, kept, false, |w| model_line(w, *stroke, *stroke_width, alpha, ink, extra));
+        }
         kept_effects(w, effects, kept, |w| effect_list(w, effects));
         if let Some(t) = kept_part(kept.map(|k| k.three_d.as_str()), &["a:scene3d", "a:sp3d"]) {
             w.raw(t);
         }
         w.close("wps:spPr");
+        // its style references, as read (CT_WordprocessingShape: spPr, style, …)
+        if let Some(s) = style {
+            w.raw(s);
+        }
         // Its text, within the same bounds layout shows boxes inside boxes with. A box linked
         // from another (Create Link) shows the rest of that box's text: it names the chain and
         // its place in it instead.
@@ -1649,6 +1661,11 @@ pub(crate) fn sectpr_body(w: &mut W, s: &SectionProps, ext: Option<&crate::xml::
 
 /// A shape's `cNvPr`/`docPr` name: ink is "Ink <pen> <id>" (and "#<order>" when its drawing
 /// order is known), which reading looks for.
+/// The drawing's name as its file gave it (ledger point 124), else the one `made` gives.
+fn own_name(float: &Float, made: impl FnOnce() -> String) -> String {
+    if float.name.trim().is_empty() { made() } else { float.name.clone() }
+}
+
 fn shape_name(kind: ShapeKind, freeform: Option<&wordcraft_doc::freeform::Freeform>, id: &str) -> String {
     let f = freeform.filter(|_| kind == ShapeKind::Freeform);
     match (f.and_then(|f| f.ink), f.and_then(|f| f.order)) {

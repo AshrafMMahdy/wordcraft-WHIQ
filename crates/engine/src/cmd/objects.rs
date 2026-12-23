@@ -1721,6 +1721,8 @@ fn objects_list(s: &mut Session, _: &Value) -> CmdResult {
                     _ => ("object", format!("Object {}", i + 1)),
                 };
                 let hidden = o.frame().is_some_and(|(_, _, f)| f.hidden);
+                // the name the file gives it, as Word's Selection Pane shows it (ledger point 124: "Star" was listed as "Star 1")
+                let name = o.frame().map(|(_, _, f)| f.name.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or(name);
                 json!({"index": i, "kind": kind, "name": name, "pos": super::pos_json(&pos), "size": obj_size(&o), "hidden": hidden})
             })
             .collect(),

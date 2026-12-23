@@ -1165,11 +1165,15 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     // A save names its author as the document's creator when it has none (as every craft app
     // does); the last modifier is stamped by the save itself.
     let mut stamped = false;
-    let saves = name == "save"
-        || (name == "execute" && args.get("command").and_then(Value::as_str).is_some_and(|c| c.to_ascii_lowercase().starts_with("file.save")));
+    // (ledger point 121) a PDF is a copy, not the document saved: nothing of the document is stamped for it, as Word's export
+    let saves = (name == "save" && ext_of(args.get("path").and_then(Value::as_str).unwrap_or("")) != "pdf")
+        || (name == "execute"
+            && args.get("command").and_then(Value::as_str).is_some_and(|c| c.to_ascii_lowercase().starts_with("file.save"))
+            && ext_of(args.get("params").and_then(|p| p.get("path")).and_then(Value::as_str).unwrap_or("")) != "pdf");
     if saves
         && let Some(who) = caller.clone().or_else(|| b.author()).filter(|a| !a.trim().is_empty() && a != "WordCraft User")
-        && exec(b, "file.properties", json!({})).is_ok_and(|p| p["creator"].as_str().is_none_or(str::is_empty))
+        // read, never through file.properties (an edit: it left a PDF export with "unsaved changes", ledger point 121)
+        && b.creator().or_else(|| exec(b, "file.info", json!({})).ok().and_then(|i| i["properties"]["creator"].as_str().map(str::to_string))).unwrap_or_default().trim().is_empty()
     {
         stamped = exec(b, "file.properties", json!({"author": who})).is_ok();
     }
