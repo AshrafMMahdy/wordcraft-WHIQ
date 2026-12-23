@@ -745,6 +745,8 @@ fn convert_at(s: &mut Session, pos: &Pos) -> Result<Option<&'static str>, CmdErr
     (*w, *h) = if matches!(found, InkShape::Arrow { .. }) { (raw_w, raw_h) } else { (bw, bh) };
     float.x += bx;
     float.y += by;
+    // (ledger point 124's sibling) the shape is no longer the ink: its name is the shape's own, given when it is saved
+    float.name.clear();
     para.touch();
     Ok(Some(found.name()))
 }

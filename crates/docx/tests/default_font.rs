@@ -52,3 +52,15 @@ fn a_file_with_no_font_is_in_times_new_roman() {
     .unwrap();
     assert_eq!(d.styles.default_chr.font.as_deref(), Some("Arial"));
 }
+
+/// Ledger point 123's sibling: a Word 2003 XML document with Track Changes on (`w:docPr/w:trackRevisions`) keeps it on.
+#[test]
+fn word_2003_xml_keeps_track_changes_on() {
+    let xml = |pr: &str| {
+        format!(
+            r#"<?xml version="1.0"?><w:wordDocument xmlns:w="http://schemas.microsoft.com/office/word/2003/wordml"><w:docPr>{pr}</w:docPr><w:body><w:p><w:r><w:t>Text</w:t></w:r></w:p></w:body></w:wordDocument>"#
+        )
+    };
+    assert!(wordcraft_docx::read_xml(xml("<w:trackRevisions/>").as_bytes()).unwrap().settings.track_changes);
+    assert!(!wordcraft_docx::read_xml(xml("").as_bytes()).unwrap().settings.track_changes);
+}

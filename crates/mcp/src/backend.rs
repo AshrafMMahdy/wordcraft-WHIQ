@@ -38,7 +38,7 @@ pub trait Backend: Send {
     }
     /// WHIQ (ledger point 118, owner 2026-12-23): the active document's author was set by the agent (file.setAuthor), so it holds
     /// over the platform's `caller` until the agent sets another, as Word's User Name does; the caller's name is the default.
-    /// `false` where the backend keeps no handles (the desktop app).
+    /// `false` where the backend does not keep it.
     fn author_chosen(&self) -> bool {
         false
     }
@@ -114,6 +114,8 @@ pub struct Remote {
     /// The control key, looked up once per connection (the app picks a new one at every start).
     key: Option<String>,
     find_key: KeyFinder,
+    /// WHIQ (ledger point 118): the agent set the app's author (file.setAuthor): it holds over `caller` (the app keeps one).
+    author_chosen: bool,
 }
 
 /// The control key: `env` (`WORDCRAFT_CONTROL_KEY`) when set, else the app's key file for
@@ -166,7 +168,7 @@ impl Remote {
     }
 
     fn connect_with(addr: &str, find_key: KeyFinder) -> std::io::Result<Self> {
-        let mut r = Self { addr: addr.to_string(), conn: None, next_id: 1, send_key: false, key: None, find_key };
+        let mut r = Self { addr: addr.to_string(), conn: None, next_id: 1, send_key: false, key: None, find_key, author_chosen: false };
         r.reconnect()?;
         if let Some(w) = r.key_warning() {
             log::warn!("{w}");
@@ -269,6 +271,12 @@ impl Remote {
 }
 
 impl Backend for Remote {
+    fn author_chosen(&self) -> bool {
+        self.author_chosen
+    }
+    fn choose_author(&mut self, chosen: bool) {
+        self.author_chosen = chosen;
+    }
     fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
         let id = self.next_id;
         self.next_id += 1;

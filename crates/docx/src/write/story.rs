@@ -823,7 +823,7 @@ impl Writer<'_> {
                 self.rpr(w, props);
                 w.open("w:drawing", &[]);
                 let docpr = self.next_docpr();
-                let name = format!("{} {docpr}", if canvas.is_some() { "Canvas" } else { "Group" });
+                let name = own_name(float, || format!("{} {docpr}", if canvas.is_some() { "Canvas" } else { "Group" }));
                 self.drawing_open(w, float, *gw, *gh, &docpr, &name, o.alt_text());
                 w.empty("wp:cNvGraphicFramePr", &[]);
                 w.open("a:graphic", &[]);
@@ -1105,7 +1105,7 @@ impl Writer<'_> {
         self.used_media.insert(media.clone());
         w.open("pic:pic", &[]);
         w.open("pic:nvPicPr", &[]);
-        nv_props(w, "pic:cNvPr", "0", file, alt, &float.alt, float.hidden);
+        nv_props(w, "pic:cNvPr", "0", &own_name(float, || file.to_string()), alt, &float.alt, float.hidden);
         w.open("pic:cNvPicPr", &[]);
         w.empty("a:picLocks", &[("noChangeAspect", "1"), ("noChangeArrowheads", "1")]);
         w.close("pic:cNvPicPr");
@@ -1659,13 +1659,13 @@ pub(crate) fn sectpr_body(w: &mut W, s: &SectionProps, ext: Option<&crate::xml::
     }
 }
 
-/// A shape's `cNvPr`/`docPr` name: ink is "Ink <pen> <id>" (and "#<order>" when its drawing
-/// order is known), which reading looks for.
 /// The drawing's name as its file gave it (ledger point 124), else the one `made` gives.
 fn own_name(float: &Float, made: impl FnOnce() -> String) -> String {
     if float.name.trim().is_empty() { made() } else { float.name.clone() }
 }
 
+/// A shape's `cNvPr`/`docPr` name: ink is "Ink <pen> <id>" (and "#<order>" when its drawing
+/// order is known), which reading looks for.
 fn shape_name(kind: ShapeKind, freeform: Option<&wordcraft_doc::freeform::Freeform>, id: &str) -> String {
     let f = freeform.filter(|_| kind == ShapeKind::Freeform);
     match (f.and_then(|f| f.ink), f.and_then(|f| f.order)) {

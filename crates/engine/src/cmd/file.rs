@@ -127,7 +127,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .params(r#"{"title"?, "subject"?, "author"?, "keywords"?, "comments"?, "category"?, "custom"?: {name: string | null (removes)}}"#),
         CommandSpec::new("file.info", "Info", "File", info).pure(),
         CommandSpec::new("file.setAuthor", "User Name", "File › Options › General", set_author)
-            .params(r#"{"name": string (author of new tracked changes and comments in this document from now on, and of its last-modified-by)}"#)
+            .params(r#"{"name": string (author of new tracked changes and comments in this document, and of its last-modified-by, while it stays open)}"#)
             .pure(),
         // Trust Center › Privacy Options: the document's `w:removePersonalInformation` and
         // `w:removeDateAndTime` settings, honoured when it is saved as .docx (#1062).

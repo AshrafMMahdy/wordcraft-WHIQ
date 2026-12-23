@@ -171,10 +171,17 @@ impl Session {
             tagged: plan.copies <= 1,
             include_markup: markup.markup,
             comments: markup.comments,
+            author: self.pdf_author(),
             ..Default::default()
         };
         let bytes = wordcraft_pdf::export_streaming(&self.doc, &lo, &opts)?;
         Some(bytes.map(|b| (b, plan)).map_err(|e| CmdError::Failed(e.to_string())))
+    }
+
+    /// WHIQ (ledger point 121): the PDF's Author when the document names none yet — the user's name, which Word gives a document
+    /// as its Author when it is made (a save stamps it so); the document itself is left as it is, as Word's export leaves it.
+    fn pdf_author(&self) -> Option<String> {
+        (self.doc.core.creator.trim().is_empty() && !self.author.trim().is_empty() && self.author != "WordCraft User").then(|| self.author.clone())
     }
 
     /// The pages the caret (or selection) is on, in the output layout: (first, last).
@@ -205,6 +212,7 @@ impl Session {
             tagged: plan.copies <= 1,
             include_markup: markup.markup,
             comments: markup.comments,
+            author: self.pdf_author(),
             ..Default::default()
         };
         let bytes = wordcraft_pdf::export_layout(&self.doc, &lay, &opts).map_err(|e| CmdError::Failed(e.to_string()))?;

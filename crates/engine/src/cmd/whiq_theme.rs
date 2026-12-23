@@ -180,11 +180,12 @@ pub fn apply_theme(s: &mut Session, t: &Theme) -> Result<(Vec<String>, Vec<Strin
     let mut theme_changed = Vec::new();
     {
         let set = &mut s.doc.settings;
-        if let Some(f) = &t.body_font {
+        // (said only where something changed)
+        if let Some(f) = t.body_font.as_ref().filter(|f| **f != set.minor_font) {
             set.minor_font = f.clone();
             theme_changed.push("body font");
         }
-        if let Some(f) = &t.heading_font {
+        if let Some(f) = t.heading_font.as_ref().filter(|f| **f != set.major_font) {
             set.major_font = f.clone();
             theme_changed.push("heading font");
         }
@@ -192,16 +193,14 @@ pub fn apply_theme(s: &mut Session, t: &Theme) -> Result<(Vec<String>, Vec<Strin
         let mut colours: Vec<Rgb> =
             (0..wordcraft_doc::THEME_COLORS.len()).map(|i| before.get(i).or_else(|| wordcraft_doc::THEME_COLORS.get(i)).copied().unwrap_or_default()).collect();
         for (slot, c, what) in [(0, t.text, "Dark 1"), (4, t.primary, "Accent 1"), (5, t.accent, "Accent 2")] {
-            if let Some(c) = c {
+            if let Some(c) = c.filter(|c| *c != colours[slot]) {
                 colours[slot] = c;
                 theme_changed.push(what);
             }
         }
-        if colours != before && (t.text.is_some() || t.primary.is_some() || t.accent.is_some()) {
-            // shapes that take their colours from the theme through their style follow it, as in Word
-            let (old, new) = (before.clone(), colours.clone());
-            s.doc.objects_mut(&|o| matches!(o, InlineObject::Shape { .. } | InlineObject::Group { .. }), &mut |o| restyle(o, &old, &new));
+        if colours != before {
             s.doc.settings.theme_colors = colours;
+            follow_theme(s, &before);
         }
     }
     if !theme_changed.is_empty() {
@@ -303,6 +302,50 @@ mod tests {
         assert!(theme.contains(r#"<a:accent1><a:srgbClr val="1F3864"/>"#) && theme.contains(r#"<a:accent2><a:srgbClr val="2E75B6"/>"#) && theme.contains(r#"<a:dk1><a:srgbClr val="222222"/>"#), "{theme}");
     }
 
+    /// Blind review of point 128 (b): Design › Colors repaints a shape whose fill comes from the theme through its style, as
+    /// applyTheme does (Word shows the new theme's colour: WordCraft's view and PDF must too).
+    #[test]
+    fn design_colours_repaint_a_shape_painted_by_its_style() {
+        use std::io::Write as _;
+        let ns = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape""#;
+        let doc = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><w:document {ns}><w:body><w:p><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="1270000" cy="762000"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="1" name="Box"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="762000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:style><a:lnRef idx="2"><a:schemeClr val="accent1"/></a:lnRef><a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef><a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef><a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></wps:style><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p></w:body></w:document>"#
+        );
+        let mut bytes = Vec::new();
+        {
+            let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+            let o = zip::write::SimpleFileOptions::default();
+            for (n, x) in [
+                ("[Content_Types].xml", r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.to_string()),
+                ("_rels/.rels", r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#.to_string()),
+                ("word/document.xml", doc),
+            ] {
+                z.start_file(n, o).unwrap();
+                z.write_all(x.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let mut s = Session::new(wordcraft_docx::read_with_password(&bytes, None).unwrap());
+        let fill = |s: &mut Session| {
+            let mut out = None;
+            s.doc.objects_mut(&|o| matches!(o, wordcraft_doc::para::InlineObject::Shape { .. }), &mut |o| {
+                if let wordcraft_doc::para::InlineObject::Shape { fill, .. } = o {
+                    out = Some(*fill);
+                }
+            });
+            out.flatten()
+        };
+        let before = fill(&mut s);
+        assert_eq!(before, s.doc.settings.theme_colors.get(4).copied(), "painted with Accent 1");
+        s.run("design.themeColors", &json!({"name": "Studio"})).unwrap();
+        let accent = s.doc.settings.theme_colors.get(4).copied();
+        assert_ne!(accent, before);
+        assert_eq!(fill(&mut s), accent, "the shape follows the theme's new Accent 1");
+        // nothing changed, nothing said: the same theme again names no theme change
+        let r = s.run("styles.applyTheme", &json!({"theme": {"colors": {"primary": format!("{:02X}{:02X}{:02X}", accent.unwrap().0, accent.unwrap().1, accent.unwrap().2)}}})).unwrap();
+        assert!(!r["applied"].to_string().contains("the document's theme"), "{r}");
+    }
+
     #[test]
     fn a_theme_sets_the_fonts_and_colours_as_one_style_batch() {
         let mut s = Session::new(Document::from_text("Body text"));
@@ -354,6 +397,18 @@ mod tests {
         assert_eq!(r["applied"], json!(["table header colours (1 table)"]), "{r}");
         assert_eq!(first(&s).rows[0].cells[0].props.shading, Some(Rgb(0x1F, 0x38, 0x64)));
     }
+}
+
+/// WHIQ (ledger point 128 b, and its siblings Design › Themes and Colors): what takes its colours from the theme follows a change of
+/// the theme's colours (`old` before, the document's now): shapes painted by their style, and Word's built-in table styles as they
+/// were built for the old theme.
+pub(crate) fn follow_theme(s: &mut Session, old: &[Rgb]) {
+    let new = s.doc.settings.theme_colors.clone();
+    if old == new.as_slice() {
+        return;
+    }
+    s.doc.objects_mut(&|o| matches!(o, InlineObject::Shape { .. } | InlineObject::Group { .. }), &mut |o| restyle(o, old, &new));
+    super::design::retheme_table_styles(s, old);
 }
 
 /// A shape whose fill or outline comes from its kept style (`wps:style`) and is still the one the old theme gave takes the new

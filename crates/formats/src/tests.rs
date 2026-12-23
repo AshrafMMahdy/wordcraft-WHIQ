@@ -803,3 +803,13 @@ fn a_pictures_border_goes_through_html_odt_and_rtf() {
         assert_eq!(found, Some((Some(wordcraft_doc::Rgb(0x1F, 0x4E, 0x79)), 2.25)), "{ext}");
     }
 }
+
+/// Ledger point 123's sibling: Track Changes on (`\revisions`) is read from RTF and written back.
+#[test]
+fn rtf_keeps_track_changes_on() {
+    let doc = crate::rtf::import(br"{\rtf1\ansi\revisions{\fonttbl{\f0 Arial;}}\pard Tracked\par}").unwrap();
+    assert!(doc.settings.track_changes);
+    assert!(crate::rtf::export(&doc).contains("\\revisions"));
+    let off = crate::rtf::import(br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\pard Plain\par}").unwrap();
+    assert!(!off.settings.track_changes && !crate::rtf::export(&off).contains("\\revisions"));
+}

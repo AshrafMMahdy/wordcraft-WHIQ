@@ -354,6 +354,8 @@ pub struct Meta {
     pub keywords: String,
     pub description: String,
     pub created: String,
+    /// WHIQ (ledger point 123's sibling): Track Changes is on (RTF `\revisions`).
+    pub track_changes: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -743,6 +745,7 @@ pub fn to_doc_in(flow: &Flow, section: wordcraft_doc::SectionProps) -> Document 
     doc.core.keywords = m.keywords.clone();
     doc.core.description = m.description.clone();
     doc.core.created = m.created.clone();
+    doc.settings.track_changes = m.track_changes;
     doc.ensure_nonempty();
     doc
 }
@@ -1102,6 +1105,7 @@ fn flow_of(doc: &Document, tracked: bool) -> Flow {
             keywords: c.keywords.clone(),
             description: c.description.clone(),
             created: c.created.clone(),
+            track_changes: doc.settings.track_changes,
         },
     }
 }

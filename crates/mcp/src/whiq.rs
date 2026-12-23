@@ -116,7 +116,7 @@ const NO_DOCUMENT: &[&str] = &["server_status", "job_status", "cancel", "evict",
 /// Arguments every tool takes.
 fn common_props(name: &str) -> Vec<(&'static str, Value)> {
     let mut v = vec![
-        ("caller", s("Who is calling: the author of tracked changes and comments made by this call (default: --author), unless the document's author was set with file.setAuthor")),
+        ("caller", s("Who is calling: the author of tracked changes and comments made by this call (default: --author), unless file.setAuthor set the document's author: that one holds while the document stays open")),
         ("async", b("Run as a job: answer at once with a job_id; job_status gives progress and the result")),
     ];
     // WHIQ (item 26): a read-only tool pages a long answer by size (continue_from; calling it again changes nothing). Any other
@@ -1144,7 +1144,8 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     // (item 29.8) the documents as they are before the call, for the answer's documents_touched
     let docs_before = b.doc_states();
     let active_before = b.active_document();
-    // Before the caller's name is set: a new document starts with the server's own author.
+    // Before the caller's name is set: a new document starts with the server's own author (never an author the agent set for
+    // another document, ledger point 118).
     let opens = OPENS_DOCUMENT.contains(&name.as_str());
     if opens {
         b.open_slot();
@@ -1159,25 +1160,31 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     // holds, but the default if the agent doesn't touch it is the user's name").
     let caller = args.get("caller").and_then(Value::as_str).map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
     let (author_doc, chosen) = (b.active_document(), b.author_chosen());
-    let applied = caller.clone().filter(|_| !chosen);
-    let before = applied.as_ref().and_then(|_| b.author());
-    if let Some(c) = &applied
+    // the author as the call found it: put back after the call, and after a call that failed (a batch that is undone keeps nothing,
+    // its file.setAuthor too: the author is not part of the document it puts back)
+    let before = b.author();
+    let mut applied = caller.clone().filter(|_| !chosen);
+    if let Some(c) = applied.clone()
         && let Err(e) = exec(b, "file.setAuthor", json!({"name": c}))
     {
         warnings.push(format!("caller `{c}` not used: {e}"));
+        applied = None;
     }
     // A save names its author as the document's creator when it has none (as every craft app
     // does); the last modifier is stamped by the save itself.
     let mut stamped = false;
-    // (ledger point 121) a PDF is a copy, not the document saved: nothing of the document is stamped for it, as Word's export
-    let saves = (name == "save" && ext_of(args.get("path").and_then(Value::as_str).unwrap_or("")) != "pdf")
+    // (ledger point 121) a copy (.pdf, .png, .html, .md, .tex, .txt — the save tool's own list) is not the document saved: nothing
+    // of the document is stamped for it, as Word's export and Save a Copy; without `path` the document is saved where it is
+    let document_format = |p: Option<&str>| p.is_none_or(|p| matches!(ext_of(p).as_str(), "docx" | "docm" | "dotx" | "dotm" | "odt" | "rtf" | "json" | "xml"));
+    let saves = (name == "save" && document_format(args.get("path").and_then(Value::as_str)))
         || (name == "execute"
             && args.get("command").and_then(Value::as_str).is_some_and(|c| c.to_ascii_lowercase().starts_with("file.save"))
-            && ext_of(args.get("params").and_then(|p| p.get("path")).and_then(Value::as_str).unwrap_or("")) != "pdf");
+            && document_format(args.get("params").and_then(|p| p.get("path")).and_then(Value::as_str)));
     if saves
         && let Some(who) = applied.clone().or_else(|| b.author()).filter(|a| !a.trim().is_empty() && a != "WordCraft User")
-        // read, never through file.properties (an edit: it left a PDF export with "unsaved changes", ledger point 121)
-        && b.creator().or_else(|| exec(b, "file.info", json!({})).ok().and_then(|i| i["properties"]["creator"].as_str().map(str::to_string))).unwrap_or_default().trim().is_empty()
+        // read, never through file.properties (an edit: it left a PDF export with "unsaved changes", ledger point 121); a creator
+        // that could not be read is not taken for none
+        && b.creator().or_else(|| exec(b, "file.info", json!({})).ok().and_then(|i| i["properties"]["creator"].as_str().map(str::to_string))).is_some_and(|c| c.trim().is_empty())
     {
         stamped = exec(b, "file.properties", json!({"author": who})).is_ok();
     }
@@ -1197,18 +1204,29 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     }
     b.end_call();
     // (ledger point 118) a command of this call set the document's author: it is the agent's, and holds; set back to the caller's
-    // name, the caller's name is the default again
-    let now = b.author();
-    let set_here = !failed && matches!(name.as_str(), "execute" | "batch") && b.active_document() == author_doc;
-    if set_here && !chosen && applied.is_some() && now != applied {
-        b.choose_author(true);
-    } else {
-        if set_here && chosen && caller.is_some() && now == caller {
-            b.choose_author(false);
+    // name, the caller's name is the default again. Anything else puts back the author the call found, on the document it found
+    // (a close leaves another document active: that one keeps its own).
+    // (what the engine kept: a name it refused, inside a batch that went on, set nothing)
+    let set_to = (!failed).then(|| agent_author(&name, &args)).flatten().filter(|n| b.author().is_none_or(|a| a.trim() == n));
+    match set_to {
+        Some(n) if caller.as_deref().is_none_or(|c| c != n) => b.choose_author(true),
+        Some(_) => b.choose_author(false),
+        None if failed || applied.is_some() => {
+            if let Some(prev) = before.clone() {
+                let now = b.active_document();
+                if now == author_doc {
+                    let _ = exec(b, "file.setAuthor", json!({"name": prev}));
+                } else if let Some(h) = &author_doc
+                    && b.select_document(h).is_ok()
+                {
+                    let _ = exec(b, "file.setAuthor", json!({"name": prev}));
+                    if let Some(n) = &now {
+                        let _ = b.select_document(n);
+                    }
+                }
+            }
         }
-        if let (Some(_), Some(prev)) = (&applied, before) {
-            let _ = exec(b, "file.setAuthor", json!({"name": prev}));
-        }
+        None => {}
     }
     if let Some(prev) = restore.filter(|_| !opens && name != "close") {
         // The document active before comes back (when it is still open).
@@ -1440,4 +1458,18 @@ fn preview_result(v: Value, warnings: &[String]) -> Value {
 #[allow(clippy::panic)]
 fn test_panic() -> Result<Out, ToolError> {
     std::panic::panic_any("__panic test hook")
+}
+
+/// WHIQ (ledger point 118): the author the agent's own call set (its last file.setAuthor, alone or in a batch), if it set one.
+fn agent_author(name: &str, args: &Value) -> Option<String> {
+    let set = |c: &Value| {
+        c.get("command").and_then(Value::as_str).is_some_and(|id| id.eq_ignore_ascii_case("file.setAuthor"))
+            .then(|| c.get("params").and_then(|p| p.get("name")).and_then(Value::as_str).map(|n| n.trim().to_string()))
+            .flatten()
+    };
+    match name {
+        "execute" => set(args),
+        "batch" => args.get("commands").and_then(Value::as_array).and_then(|cs| cs.iter().rev().find_map(set)),
+        _ => None,
+    }
 }

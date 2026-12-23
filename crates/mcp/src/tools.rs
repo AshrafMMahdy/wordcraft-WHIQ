@@ -176,7 +176,6 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value) -> ToolResult {
                     let total = f.len();
                     let offset = a.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
                     let limit = a.get("limit").and_then(Value::as_u64).map_or(usize::MAX, |l| l as usize);
-                    // WHIQ (item 29.8): the parameters a routed command reads beyond the engine's summary
                     // WHIQ (ledger point 122, owner 2026-12-23): a query's matches this page leaves out are named by id, so no
                     // command sits behind a page
                     let not_shown: Vec<Value> = if q.is_empty() {
@@ -184,6 +183,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value) -> ToolResult {
                     } else {
                         f.iter().enumerate().filter(|(i, _)| *i < offset || *i - offset >= limit).filter_map(|(_, c)| c.get("id").cloned()).collect()
                     };
+                    // WHIQ (item 29.8): the parameters a routed command reads beyond the engine's summary
                     let mut items = Value::Array(f.into_iter().skip(offset).take(limit).collect());
                     crate::whiq::with_extras(&mut items);
                     let mut out = json!({"items": items, "total": total, "offset": offset});

@@ -109,6 +109,14 @@ pub(crate) fn convert(bytes: &[u8]) -> Result<Package, DocxError> {
         c.rels[DOC].add(rt::NUMBERING, "numbering.xml", false);
         overrides.push(("/word/numbering.xml".into(), "numbering"));
     }
+    // WHIQ (ledger point 123's sibling): Track Changes on (`w:docPr/w:trackRevisions`) stays on, in the package's settings
+    if root.child("w:docPr").and_then(|d| d.child("w:trackRevisions")).is_some() {
+        let mut settings = El { name: "w:settings".into(), attrs: xml::body_ns(), kids: Vec::new() };
+        settings.kids.push(Node::El(El { name: "w:trackRevisions".into(), ..El::default() }));
+        c.put("word/settings.xml", &settings);
+        c.rels[DOC].add(rt::SETTINGS, "settings.xml", false);
+        overrides.push(("/word/settings.xml".into(), "settings"));
+    }
     for (part, root_name, kids, rel, ct) in [
         (FOOTNOTES, "w:footnotes", std::mem::take(&mut c.footnotes), rt::FOOTNOTES, "footnotes"),
         (ENDNOTES, "w:endnotes", std::mem::take(&mut c.endnotes), rt::ENDNOTES, "endnotes"),

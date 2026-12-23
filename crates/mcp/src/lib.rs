@@ -68,7 +68,10 @@ impl Headless {
     /// A new session for another document: the active one's author and options.
     fn fresh_session(&self) -> Session {
         let mut s = Session::new(wordcraft_doc::Document::new());
-        s.author = self.session.author.clone();
+        // (ledger point 118) an author the agent chose holds for its own document only: a new one starts with the server's own
+        if !self.chosen_authors.contains(&self.handle) {
+            s.author = self.session.author.clone();
+        }
         s.initials = self.session.initials.clone();
         s.prefs = self.session.prefs.clone();
         s

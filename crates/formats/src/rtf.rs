@@ -670,13 +670,15 @@ fn export_with(m: &Meta, w: &Writer, body: &str, sec: &wordcraft_doc::SectionPro
     out.push_str("}\n");
     let tw = |v: f32| (v * 20.0).round() as i64;
     out.push_str(&format!(
-        "\\paperw{}\\paperh{}\\margl{}\\margr{}\\margt{}\\margb{}\\viewkind4\n",
+        "\\paperw{}\\paperh{}\\margl{}\\margr{}\\margt{}\\margb{}\\viewkind4{}\n",
         tw(sec.page_w),
         tw(sec.page_h),
         tw(sec.margin_left),
         tw(sec.margin_right),
         tw(if sec.top_exact { -sec.margin_top } else { sec.margin_top }),
-        tw(if sec.bottom_exact { -sec.margin_bottom } else { sec.margin_bottom })
+        tw(if sec.bottom_exact { -sec.margin_bottom } else { sec.margin_bottom }),
+        // (ledger point 123's sibling) Track Changes on stays on
+        if m.track_changes { "\\revisions" } else { "" }
     ));
     out.push_str(body);
     out.push_str("}\n");
@@ -1916,6 +1918,7 @@ impl Reader {
                     b.color = color;
                 }
             }
+            "revisions" => self.meta.track_changes = true,
             "paperw" => self.page.w = Some(pv),
             "paperh" => self.page.h = Some(pv),
             "margl" => self.page.left = Some(pv),

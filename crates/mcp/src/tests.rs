@@ -789,3 +789,57 @@ fn an_author_the_agent_sets_holds_and_the_persons_name_is_the_default() {
     let names: std::collections::BTreeSet<&str> = ch["changes"].as_array().unwrap().iter().filter_map(|c| c["author"].as_str()).collect();
     assert_eq!(names.into_iter().collect::<Vec<_>>(), ["Ann Other", "Subcontractor"], "{ch}");
 }
+
+/// Point 118, blind review: closing another document leaves the agent's author where it set it; a refused batch keeps no
+/// file.setAuthor; a copy (.md, .html, .txt) leaves the document saved, as a PDF does (point 121's siblings).
+#[test]
+fn an_agents_author_survives_another_documents_close_and_a_refused_batch_keeps_none() {
+    let mut s = Server::new(Box::new(Headless::default()));
+    let me = |mut v: Value| {
+        v["caller"] = json!("Bob Person");
+        v
+    };
+    tool(&mut s, "new", me(json!({})));
+    tool(&mut s, "execute", me(json!({"command": "text.insert", "params": {"text": "Alpha beta"}})));
+    tool(&mut s, "new", me(json!({})));
+    tool(&mut s, "execute", me(json!({"command": "file.setAuthor", "params": {"name": "Subcontractor"}, "document": "doc-1"})));
+    tool(&mut s, "close", me(json!({"document": "doc-2", "discard": true})));
+    // a refused batch that set another name keeps none of it
+    let r = call(&mut s, 9, "tools/call", json!({"name": "batch", "arguments": me(json!({"commands": [
+        {"command": "file.setAuthor", "params": {"name": "Consultant"}}, {"command": "select.text", "params": {"text": "nowhere"}}]}))}));
+    assert_eq!(r["result"]["isError"], true, "{r}");
+    tool(&mut s, "batch", me(json!({"commands": [{"command": "review.trackChanges", "params": {"value": true}}, {"command": "select.text", "params": {"text": "beta"}}, {"command": "text.insert", "params": {"text": "gamma"}}]})));
+    let ch = tool(&mut s, "execute", me(json!({"command": "review.changeReport", "params": {}})));
+    let names: std::collections::BTreeSet<&str> = ch["changes"].as_array().unwrap().iter().filter_map(|c| c["author"].as_str()).collect();
+    assert_eq!(names.into_iter().collect::<Vec<_>>(), ["Subcontractor"], "{ch}");
+    // copies leave the document as it is
+    let dir = std::env::temp_dir().join(format!("wordcraft-mcp-118c-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    tool(&mut s, "save", me(json!({"path": dir.join("a.docx").to_str().unwrap(), "overwrite": true})));
+    for ext in ["md", "html", "txt", "pdf"] {
+        let v = tool(&mut s, "save", me(json!({"path": dir.join(format!("a.{ext}")).to_str().unwrap(), "overwrite": true})));
+        assert!(v.get("documents_touched").is_none(), "{ext}: {v}");
+    }
+    assert_eq!(tool(&mut s, "close", me(json!({})))["closed"], true);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Point 121, blind review: a document never saved, exported as a PDF, still names its author in the PDF (the user's name, as
+/// Word gives a new document), and the document itself is left as it was.
+#[test]
+fn a_new_documents_pdf_names_the_user_as_its_author() {
+    let mut s = Server::new(Box::new(Headless::default()));
+    let dir = std::env::temp_dir().join(format!("wordcraft-mcp-121c-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    tool(&mut s, "new", json!({"caller": "Ann Example"}));
+    tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "Alpha"}, "caller": "Ann Example"}));
+    let pdf = dir.join("n.pdf");
+    let v = tool(&mut s, "save", json!({"path": pdf.to_str().unwrap(), "caller": "Ann Example"}));
+    assert!(v.get("documents_touched").is_none(), "{v}");
+    let bytes = std::fs::read(&pdf).unwrap();
+    let utf16: Vec<u8> = "Ann Example".encode_utf16().flat_map(|u| u.to_be_bytes()).collect();
+    let hex: String = utf16.iter().map(|b| format!("{b:02X}")).collect();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("Ann Example") || bytes.windows(utf16.len()).any(|w| w == utf16.as_slice()) || text.to_uppercase().contains(&hex), "the PDF's Author");
+    std::fs::remove_dir_all(&dir).ok();
+}

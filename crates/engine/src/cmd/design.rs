@@ -60,7 +60,10 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("design.themeColors", "Colors", "Design › Document Formatting", |s, v| {
             let name = p::req_str(v, "name")?;
             let t = THEMES.iter().find(|t| t.0.eq_ignore_ascii_case(name)).ok_or_else(|| CmdError::Params(format!("unknown colours `{name}`")))?;
+            let old = s.doc.settings.theme_colors.clone();
             set_accent(s, t.3[0]);
+            // (what takes its colours from the theme follows, as in Word: shapes painted by their style, built-in table styles)
+            super::whiq_theme::follow_theme(s, &old);
             sel_result(s)
         })
             .params(r#"{"name": "Craft|Studio|Gallery|Atelier|Darkroom|Sketchbook"}"#),
@@ -129,7 +132,7 @@ fn set_accent(s: &mut Session, accent: Rgb) {
 /// WHIQ (item 71): Word's built-in table styles take the theme's colours, so a new theme recolours those the document holds as
 /// they were built for the old one (a style changed in the file, or by the user, keeps its colours: the document stores a
 /// table style's colours, not the theme slots they came from).
-fn retheme_table_styles(s: &mut Session, old: &[Rgb]) {
+pub(crate) fn retheme_table_styles(s: &mut Session, old: &[Rgb]) {
     let was = wordcraft_doc::StyleSheet::builtin_themed(old);
     let now = wordcraft_doc::StyleSheet::builtin_themed(&s.doc.settings.theme_colors);
     for st in s.doc.styles.styles.iter_mut().filter(|x| x.kind == wordcraft_doc::StyleKind::Table) {
@@ -156,7 +159,7 @@ fn theme(s: &mut Session, v: &Value) -> CmdResult {
         }
     }
     s.doc.settings.theme_colors = colors;
-    retheme_table_styles(s, &old);
+    super::whiq_theme::follow_theme(s, &old);
     sel_result(s)
 }
 
