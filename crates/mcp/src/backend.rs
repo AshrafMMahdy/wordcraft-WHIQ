@@ -36,6 +36,14 @@ pub trait Backend: Send {
     fn author(&self) -> Option<String> {
         None
     }
+    /// WHIQ (ledger point 118, owner 2026-12-23): the active document's author was set by the agent (file.setAuthor), so it holds
+    /// over the platform's `caller` until the agent sets another, as Word's User Name does; the caller's name is the default.
+    /// `false` where the backend keeps no handles (the desktop app).
+    fn author_chosen(&self) -> bool {
+        false
+    }
+    /// Marks the active document's author as the agent's own, or clears the mark ([`Backend::author_chosen`]).
+    fn choose_author(&mut self, _chosen: bool) {}
     /// WHIQ (ledger point 121): the document's creator (File › Info › Author), read without running `file.properties` — that
     /// command edits (it is an undo step and marks the document changed), so a read through it left a PDF export "unsaved".
     /// `None` when the backend cannot read it here (the desktop app's bridge: the caller reads it with the pure `file.info`).

@@ -739,3 +739,53 @@ fn a_query_names_the_matches_its_page_leaves_out() {
     // no query: a page of the whole list, as asked
     assert!(tool(&mut s, "list_commands", json!({"limit": 3})).get("not_shown").is_none());
 }
+
+/// Ledger point 118 (owner 2026-12-23: "if the agent sets the author it holds, but the default if the agent doesn't touch it is the
+/// user's name"): the platform names the person on every call; an author the agent sets for a document holds over it, through a
+/// later call, a refused batch and a call that does not set it again; another document keeps the person's name; set back to the
+/// person's name, the person's name is the default again.
+#[test]
+fn an_author_the_agent_sets_holds_and_the_persons_name_is_the_default() {
+    let mut s = Server::new(Box::new(Headless::default()));
+    let me = |mut v: Value| {
+        v["caller"] = json!("Bob Person");
+        v
+    };
+    let authors = |s: &mut Server| -> Vec<String> {
+        let ch = tool(s, "execute", me(json!({"command": "review.changeReport", "params": {}})));
+        let mut a: Vec<String> = ch["changes"].as_array().unwrap().iter().filter_map(|c| c["author"].as_str().map(str::to_string)).collect();
+        a.dedup();
+        a
+    };
+    tool(&mut s, "new", me(json!({})));
+    tool(&mut s, "execute", me(json!({"command": "text.insert", "params": {"text": "Alpha beta gamma delta"}})));
+    tool(
+        &mut s,
+        "batch",
+        me(json!({"commands": [
+            {"command": "file.setAuthor", "params": {"name": "Subcontractor"}},
+            {"command": "review.trackChanges", "params": {"value": true}},
+            {"command": "select.text", "params": {"text": "Alpha"}},
+            {"command": "text.insert", "params": {"text": "One"}}
+        ]})),
+    );
+    // a batch refused and rolled back (a text not found)
+    let r = call(&mut s, 9, "tools/call", json!({"name": "batch", "arguments": me(json!({"commands": [
+        {"command": "select.text", "params": {"text": "nowhere"}}, {"command": "text.insert", "params": {"text": "x"}}]}))}));
+    assert_eq!(r["result"]["isError"], true, "{r}");
+    tool(&mut s, "execute", me(json!({"command": "select.text", "params": {"text": "beta"}})));
+    tool(&mut s, "execute", me(json!({"command": "text.insert", "params": {"text": "Two"}})));
+    assert_eq!(authors(&mut s), ["Subcontractor"], "every change in the agent's name");
+    // another document: the person's name
+    tool(&mut s, "new", me(json!({})));
+    tool(&mut s, "batch", me(json!({"commands": [{"command": "review.trackChanges", "params": {"value": true}}, {"command": "text.insert", "params": {"text": "Mine"}}]})));
+    assert_eq!(authors(&mut s), ["Bob Person"]);
+    // back on the first, the agent sets the person's name: the default again (the next caller's name is used)
+    tool(&mut s, "execute", me(json!({"command": "file.setAuthor", "params": {"name": "Bob Person"}, "document": "doc-1"})));
+    let mut v = json!({"command": "select.text", "params": {"text": "gamma"}, "document": "doc-1", "caller": "Ann Other"});
+    tool(&mut s, "execute", v.take());
+    tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "Three"}, "document": "doc-1", "caller": "Ann Other"}));
+    let ch = tool(&mut s, "execute", json!({"command": "review.changeReport", "params": {}, "document": "doc-1", "caller": "Ann Other"}));
+    let names: std::collections::BTreeSet<&str> = ch["changes"].as_array().unwrap().iter().filter_map(|c| c["author"].as_str()).collect();
+    assert_eq!(names.into_iter().collect::<Vec<_>>(), ["Ann Other", "Subcontractor"], "{ch}");
+}

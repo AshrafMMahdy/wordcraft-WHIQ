@@ -43,6 +43,8 @@ pub struct Headless {
     set_aside: Option<u64>,
     /// WHIQ: the running open reuses the blank, untouched active document ([`Backend::open_slot`]).
     reused_blank: bool,
+    /// WHIQ (ledger point 118): the documents (handle numbers) whose author the agent set ([`Backend::author_chosen`]).
+    chosen_authors: std::collections::HashSet<u64>,
 }
 
 /// WHIQ: a blank, untouched document (no file, no changes, no text): an open uses it as it is.
@@ -162,6 +164,7 @@ impl Default for Headless {
             next_handle: 2,
             set_aside: None,
             reused_blank: false,
+            chosen_authors: std::collections::HashSet::new(),
         }
     }
 }
@@ -294,6 +297,16 @@ impl Backend for Headless {
     }
     fn creator(&self) -> Option<String> {
         Some(self.session.doc.core.creator.clone())
+    }
+    fn author_chosen(&self) -> bool {
+        self.chosen_authors.contains(&self.handle)
+    }
+    fn choose_author(&mut self, chosen: bool) {
+        if chosen {
+            self.chosen_authors.insert(self.handle);
+        } else {
+            self.chosen_authors.remove(&self.handle);
+        }
     }
     fn begin_call(&mut self) {
         self.before_call = Some(self.session.edit_snapshot());

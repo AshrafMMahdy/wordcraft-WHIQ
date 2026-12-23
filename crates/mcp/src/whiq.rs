@@ -116,7 +116,7 @@ const NO_DOCUMENT: &[&str] = &["server_status", "job_status", "cancel", "evict",
 /// Arguments every tool takes.
 fn common_props(name: &str) -> Vec<(&'static str, Value)> {
     let mut v = vec![
-        ("caller", s("Who is calling: the author of tracked changes and comments made by this call (default: --author)")),
+        ("caller", s("Who is calling: the author of tracked changes and comments made by this call (default: --author), unless the document's author was set with file.setAuthor")),
         ("async", b("Run as a job: answer at once with a job_id; job_status gives progress and the result")),
     ];
     // WHIQ (item 26): a read-only tool pages a long answer by size (continue_from; calling it again changes nothing). Any other
@@ -1154,10 +1154,14 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     b.begin_call();
     // (item 26: what a reader leaves out of a file at one of its limits is noted; a note of an earlier call is not this one's)
     let _ = wordcraft_engine::doc::notes::take();
-    // Who is calling: their name on tracked changes and comments made by this call.
+    // Who is calling: their name on tracked changes and comments made by this call — unless the agent set this document's author
+    // (file.setAuthor): that one holds until it sets another (ledger point 118, owner 2026-12-23: "if the agent sets the author it
+    // holds, but the default if the agent doesn't touch it is the user's name").
     let caller = args.get("caller").and_then(Value::as_str).map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
-    let before = caller.as_ref().and_then(|_| b.author());
-    if let Some(c) = &caller
+    let (author_doc, chosen) = (b.active_document(), b.author_chosen());
+    let applied = caller.clone().filter(|_| !chosen);
+    let before = applied.as_ref().and_then(|_| b.author());
+    if let Some(c) = &applied
         && let Err(e) = exec(b, "file.setAuthor", json!({"name": c}))
     {
         warnings.push(format!("caller `{c}` not used: {e}"));
@@ -1171,7 +1175,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
             && args.get("command").and_then(Value::as_str).is_some_and(|c| c.to_ascii_lowercase().starts_with("file.save"))
             && ext_of(args.get("params").and_then(|p| p.get("path")).and_then(Value::as_str).unwrap_or("")) != "pdf");
     if saves
-        && let Some(who) = caller.clone().or_else(|| b.author()).filter(|a| !a.trim().is_empty() && a != "WordCraft User")
+        && let Some(who) = applied.clone().or_else(|| b.author()).filter(|a| !a.trim().is_empty() && a != "WordCraft User")
         // read, never through file.properties (an edit: it left a PDF export with "unsaved changes", ledger point 121)
         && b.creator().or_else(|| exec(b, "file.info", json!({})).ok().and_then(|i| i["properties"]["creator"].as_str().map(str::to_string))).unwrap_or_default().trim().is_empty()
     {
@@ -1192,8 +1196,19 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
         b.end_open(!failed);
     }
     b.end_call();
-    if let (Some(_), Some(prev)) = (&caller, before) {
-        let _ = exec(b, "file.setAuthor", json!({"name": prev}));
+    // (ledger point 118) a command of this call set the document's author: it is the agent's, and holds; set back to the caller's
+    // name, the caller's name is the default again
+    let now = b.author();
+    let set_here = !failed && matches!(name.as_str(), "execute" | "batch") && b.active_document() == author_doc;
+    if set_here && !chosen && applied.is_some() && now != applied {
+        b.choose_author(true);
+    } else {
+        if set_here && chosen && caller.is_some() && now == caller {
+            b.choose_author(false);
+        }
+        if let (Some(_), Some(prev)) = (&applied, before) {
+            let _ = exec(b, "file.setAuthor", json!({"name": prev}));
+        }
     }
     if let Some(prev) = restore.filter(|_| !opens && name != "close") {
         // The document active before comes back (when it is still open).
