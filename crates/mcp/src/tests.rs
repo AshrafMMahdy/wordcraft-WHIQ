@@ -720,3 +720,22 @@ fn a_shape_moved_and_shadowed_keeps_its_name_and_its_style() {
     assert!(!xml.contains(r#"<wp:posOffset>0</wp:posOffset></wp:positionH>"#), "the callout moved: {xml}");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// WHIQ (ledger point 122, owner 2026-12-23): a query's matches past the page are named by id, so no command sits behind a page
+/// (insert.textFromFile was 49 places past `limit: 40` and the agent built its table cell by cell).
+#[test]
+fn a_query_names_the_matches_its_page_leaves_out() {
+    let mut s = Server::new(Box::new(Headless::default()));
+    let all = tool(&mut s, "list_commands", json!({"query": "insert"}));
+    let total = all["total"].as_u64().unwrap() as usize;
+    assert!(total > 6 && all.get("not_shown").is_none(), "every match shown, nothing named: {all}");
+    let page = tool(&mut s, "list_commands", json!({"query": "insert", "offset": 2, "limit": 3}));
+    let shown: Vec<&str> = page["items"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+    let named: Vec<&str> = page["not_shown"].as_array().unwrap().iter().map(|c| c.as_str().unwrap()).collect();
+    assert_eq!((shown.len(), named.len()), (3, total - 3));
+    let every: Vec<&str> = all["items"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(named, [&every[..2], &every[5..]].concat(), "the ids before and after the page, in order");
+    assert!(named.contains(&"insert.textFromFile") || shown.contains(&"insert.textFromFile"));
+    // no query: a page of the whole list, as asked
+    assert!(tool(&mut s, "list_commands", json!({"limit": 3})).get("not_shown").is_none());
+}

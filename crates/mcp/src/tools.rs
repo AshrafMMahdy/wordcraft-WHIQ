@@ -57,7 +57,7 @@ pub fn tool_definitions() -> Value {
         tool(
             "list_commands",
             "List commands",
-            "Every WordCraft command: id, label, ribbon location, shortcut and params, as {items, total, offset}. Filter with `query`; page with offset / limit.",
+            "Every WordCraft command: id, label, ribbon location, shortcut and params, as {items, total, offset}. Filter with `query`; page with offset / limit. With a query, the ids of the matches the page leaves out are in `not_shown`.",
             obj(
                 json!({"query": s("Case-insensitive filter on id/label/location"), "offset": n("Skip this many commands (default 0)"), "limit": n("Return at most this many (default: every match)")}),
                 &[]
@@ -177,9 +177,20 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value) -> ToolResult {
                     let offset = a.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
                     let limit = a.get("limit").and_then(Value::as_u64).map_or(usize::MAX, |l| l as usize);
                     // WHIQ (item 29.8): the parameters a routed command reads beyond the engine's summary
+                    // WHIQ (ledger point 122, owner 2026-12-23): a query's matches this page leaves out are named by id, so no
+                    // command sits behind a page
+                    let not_shown: Vec<Value> = if q.is_empty() {
+                        Vec::new()
+                    } else {
+                        f.iter().enumerate().filter(|(i, _)| *i < offset || *i - offset >= limit).filter_map(|(_, c)| c.get("id").cloned()).collect()
+                    };
                     let mut items = Value::Array(f.into_iter().skip(offset).take(limit).collect());
                     crate::whiq::with_extras(&mut items);
-                    ToolResult::json(&json!({"items": items, "total": total, "offset": offset}))
+                    let mut out = json!({"items": items, "total": total, "offset": offset});
+                    if !not_shown.is_empty() {
+                        out["not_shown"] = Value::Array(not_shown);
+                    }
+                    ToolResult::json(&out)
                 }
                 Ok(v) => ToolResult::json(&v),
                 Err(e) => ToolResult::error(e),
