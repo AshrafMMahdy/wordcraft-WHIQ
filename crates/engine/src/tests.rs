@@ -7552,6 +7552,34 @@ fn a_built_in_style_used_by_a_command_is_added_to_the_document() {
     }
 }
 
+/// WHIQ (point 151, review): a style id a file names without defining it (a file from another tool; Word shows that text in
+/// Normal) is not added by an unrelated edit — only what an edit puts to use is, and a style applied by name always is.
+#[test]
+fn an_undefined_style_from_the_file_is_left_alone_by_an_unrelated_edit() {
+    let mut s = s();
+    run(&mut s, "document.setText", json!({"text": "Scope\nBody"}));
+    s.doc.styles.styles.retain(|x| x.id != "Heading2");
+    s.doc.para_mut(wordcraft_doc::StoryRef::Body, &wordcraft_doc::Path::top(0)).unwrap().props.style = Some("Heading2".into());
+    run(&mut s, "caret.docEnd", json!({}));
+    run(&mut s, "text.insert", json!({"text": " text"}));
+    assert!(s.doc.styles.get("Heading2").is_none(), "an unrelated edit leaves the file's undefined style alone");
+    run(&mut s, "styles.apply", json!({"style": "Heading 2"}));
+    assert!(s.doc.styles.get("Heading2").is_some(), "applied by name, it is added");
+}
+
+/// WHIQ (point 134, review): Word's rule "set on more than half of the paragraph's text" counts characters, not bytes: italic on
+/// four Latin letters of a paragraph of seven characters (three Arabic, two bytes each) covers more than half, and goes.
+#[test]
+fn the_half_rule_counts_characters() {
+    let mut s = s();
+    run(&mut s, "document.setText", json!({"text": "abcdثثث"}));
+    run(&mut s, "select.range", json!({"anchor": {"block": 0, "off": 0}, "focus": {"block": 0, "off": 4}}));
+    run(&mut s, "format.italic", json!({"value": true}));
+    run(&mut s, "styles.apply", json!({"style": "Heading 1"}));
+    let p = s.doc.para(wordcraft_doc::StoryRef::Body, &wordcraft_doc::Path::top(0)).unwrap().clone();
+    assert_ne!(p.props_of_char(0).italic, Some(true), "4 of 7 characters is more than half: {:?}", p.props_of_char(0));
+}
+
 /// WHIQ (point 132): a Markdown file opened as a document brings the pictures it links by a path beside it (a plain alt, an alt
 /// with a colon, a `./` link), as Word's own Markdown-to-document routes do; a link to a missing file keeps its alt text.
 #[cfg(not(target_arch = "wasm32"))]

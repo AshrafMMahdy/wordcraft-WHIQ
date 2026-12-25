@@ -1367,7 +1367,9 @@ impl Session {
                     self.doc.ensure_nonempty();
                     self.doc.prune_text_boxes();
                     // WHIQ (point 151): a built-in style the edit put to use is in the file, as Word adds it on first use
-                    self.doc.adopt_used_builtins();
+                    if let Some((before, ..)) = &before_doc {
+                        self.doc.adopt_used_builtins(before);
+                    }
                     // Glued connectors follow the shapes they join.
                     if crate::cmd::connectors::reroutes_after(id) && crate::cmd::connectors::reroute(self) {
                         self.touch();

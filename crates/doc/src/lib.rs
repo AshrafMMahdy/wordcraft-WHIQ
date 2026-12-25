@@ -1059,23 +1059,15 @@ impl Document {
     /// Paragraph) is added from the built-in set with the styles it is based on, as Word adds a built-in style the first time it
     /// is used — otherwise Word shows that text in Normal. A style the built-in set does not know is left as it is. Returns how
     /// many styles were added.
-    pub fn adopt_used_builtins(&mut self) -> usize {
-        let mut para: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        let mut chr: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        let styles = &self.styles;
-        let mut visit = |p: &Paragraph| {
-            if let Some(st) = p.props.style.as_deref().filter(|st| styles.get(st).is_none()) {
-                para.insert(st.to_string());
-            }
-            for c in std::iter::once(&p.mark).chain(p.run_ranges().map(|(_, c)| c)) {
-                if let Some(st) = c.style.as_deref().filter(|st| styles.get(st).is_none()) {
-                    chr.insert(st.to_string());
-                }
-            }
+    pub fn adopt_used_builtins(&mut self, before: &Document) -> usize {
+        // Only what the edit put to use: a style id used more often than before (a file from another tool may name styles it does
+        // not define — Word shows that text in Normal, and an unrelated edit must not restyle it)
+        let (bp, bc) = before.undefined_style_uses();
+        let (ap, ac) = self.undefined_style_uses();
+        let grew = |after: &std::collections::BTreeMap<String, usize>, before: &std::collections::BTreeMap<String, usize>| -> Vec<String> {
+            after.iter().filter(|(id, n)| before.get(*id).copied().unwrap_or(0) < **n).map(|(id, _)| id.clone()).collect()
         };
-        for b in self.body.iter().chain(self.parts.values().flat_map(|p| p.blocks.iter())) {
-            edit::each_para(b, 0, &mut visit);
-        }
+        let (para, chr) = (grew(&ap, &bp), grew(&ac, &bc));
         if para.is_empty() && chr.is_empty() {
             return 0;
         }
@@ -1088,6 +1080,27 @@ impl Document {
             self.styles.use_style(id, StyleKind::Character, &theme);
         }
         self.styles.styles.len() - before
+    }
+
+    /// How many times each style id the style sheet does not define is used: paragraph styles, then character styles.
+    fn undefined_style_uses(&self) -> (std::collections::BTreeMap<String, usize>, std::collections::BTreeMap<String, usize>) {
+        let mut para: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        let mut chr: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        let styles = &self.styles;
+        let mut visit = |p: &Paragraph| {
+            if let Some(st) = p.props.style.as_deref().filter(|st| styles.get(st).is_none()) {
+                *para.entry(st.to_string()).or_default() += 1;
+            }
+            for c in std::iter::once(&p.mark).chain(p.run_ranges().map(|(_, c)| c)) {
+                if let Some(st) = c.style.as_deref().filter(|st| styles.get(st).is_none()) {
+                    *chr.entry(st.to_string()).or_default() += 1;
+                }
+            }
+        };
+        for b in self.body.iter().chain(self.parts.values().flat_map(|p| p.blocks.iter())) {
+            edit::each_para(b, 0, &mut visit);
+        }
+        (para, chr)
     }
 
     /// Drop the text box stories no box shows any more (a deleted or cut box's text), nested

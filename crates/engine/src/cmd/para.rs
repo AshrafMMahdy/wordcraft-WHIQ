@@ -477,7 +477,16 @@ fn apply_styles(s: &mut Session, v: &Value) -> CmdResult {
 
 fn apply_style(s: &mut Session, v: &Value) -> CmdResult {
     let name = p::req_str(v, "style")?;
-    let id = style_id(s, name)?;
+    // WHIQ (point 151, review): any built-in style can be applied by its name, as in Word's Apply Styles — one the document does
+    // not hold yet is added to it then (a template without Heading 2, or a file that names it without defining it)
+    let id = match style_id(s, name) {
+        Ok(id) => id,
+        Err(e) => {
+            let theme = s.doc.settings.theme_colors.clone();
+            let styles = &mut s.doc.styles;
+            styles.use_style(name, StyleKind::Paragraph, &theme).or_else(|| styles.use_style(name, StyleKind::Character, &theme)).ok_or(e)?
+        }
+    };
     let kind = s.doc.styles.get(&id).map(|x| x.kind).unwrap_or_default();
     if kind == StyleKind::Character {
         return super::format::apply(s, &|c| c.style = Some(id.clone()));
@@ -526,9 +535,11 @@ fn apply_style(s: &mut Session, v: &Value) -> CmdResult {
                 (|c| c.highlight.is_some(), |c| c.highlight = None),
                 (|c| c.vert_align.is_some(), |c| c.vert_align = None),
             ];
+            // counted in characters, as Word counts (the runs are byte ranges: an Arabic letter is two bytes, a Latin one one)
+            let chars = para.text.chars().count();
             for (set, clear) in fields {
-                let covered: usize = para.run_ranges().filter(|(_, c)| set(c)).map(|(r, _)| r.len()).sum();
-                if (len == 0 && set(&para.mark)) || (len > 0 && covered * 2 > len) {
+                let covered: usize = para.run_ranges().filter(|(_, c)| set(c)).map(|(r, _)| para.text[r].chars().count()).sum();
+                if (len == 0 && set(&para.mark)) || (len > 0 && covered * 2 > chars) {
                     para.format(0, len, &|c| clear(c))?;
                     clear(&mut para.mark);
                 }
