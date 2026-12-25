@@ -7448,3 +7448,127 @@ fn a_bold_header_is_fitted_on_one_line() {
     }
     assert!(widths[0] > widths[1], "bold is wider than plain: {widths:?}");
 }
+
+/// WHIQ (point 130): Word's Replace button with no match selected only finds and selects the next one: nothing is replaced, so
+/// the document is not changed (its revision and its undo steps stay), and the answer says `replaced: 0`. The next press
+/// replaces it.
+#[test]
+fn a_replace_that_only_finds_changes_nothing() {
+    let mut s = s();
+    run(&mut s, "document.setText", json!({"text": "Programme to April 2026."}));
+    run(&mut s, "caret.docStart", json!({}));
+    let (rev, undo) = (s.rev(), s.can_undo());
+    let first = run(&mut s, "edit.replace", json!({"text": "April 2026", "with": "June 2026"}));
+    assert_eq!(first["replaced"], 0, "{first}");
+    assert_eq!(first["selected_next"], true);
+    assert_eq!(text(&s), "Programme to April 2026.");
+    assert_eq!((s.rev(), s.can_undo()), (rev, undo), "a find is no edit");
+    let second = run(&mut s, "edit.replace", json!({"text": "April 2026", "with": "June 2026"}));
+    assert_eq!(second["replaced"], 1, "{second}");
+    assert_eq!(text(&s), "Programme to June 2026.");
+    assert!(s.rev() != rev);
+    // a text that is not there: nothing found, nothing changed
+    let rev = s.rev();
+    let none = run(&mut s, "edit.replace", json!({"text": "May 2026", "with": "x"}));
+    assert_eq!((none["replaced"].clone(), none["selected_next"].clone(), none["remaining"].clone()), (json!(0), json!(false), json!(0)));
+    assert_eq!(s.rev(), rev);
+    // Replace All with no match: no edit either
+    assert_eq!(run(&mut s, "edit.replaceAll", json!({"text": "May 2026", "with": "x"}))["replaced"], 0);
+    assert_eq!(s.rev(), rev);
+}
+
+/// WHIQ (point 131): Ann's tracked insertion holds Bob's tracked deletion of some of it. Next lands on Ann's insertion and Accept
+/// takes that change alone: the insertion becomes ordinary text and Bob's deletion stays a tracked deletion (Word 16,
+/// Revisions(1).Accept: 5 revisions → 4). Accept All still takes both.
+#[test]
+fn accepting_an_insertion_keeps_another_authors_deletion_in_it() {
+    let mut s = s();
+    run(&mut s, "document.setText", json!({"text": "Start. "}));
+    run(&mut s, "review.trackChanges", json!({"value": true}));
+    run(&mut s, "file.setAuthor", json!({"name": "Ann"}));
+    run(&mut s, "caret.docEnd", json!({}));
+    run(&mut s, "text.insert", json!({"text": "Strip topsoil and spoil removal to tip."}));
+    run(&mut s, "file.setAuthor", json!({"name": "Bob"}));
+    let at = text(&s).find(" and spoil removal").unwrap();
+    run(&mut s, "select.range", json!({"anchor": {"block": 0, "off": at}, "focus": {"block": 0, "off": at + " and spoil removal".len()}}));
+    run(&mut s, "text.delete", json!({}));
+    let kinds = |s: &mut Session| {
+        run(s, "review.changes", json!({})).as_array().unwrap().iter().map(|c| c["kind"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(kinds(&mut s).len(), 2, "Ann's insertion and Bob's deletion in it");
+    run(&mut s, "caret.docStart", json!({}));
+    run(&mut s, "review.nextChange", json!({}));
+    run(&mut s, "review.accept", json!({}));
+    assert_eq!(kinds(&mut s), vec!["delete".to_string()], "Bob's deletion stays tracked");
+    assert!(text(&s).contains(" and spoil removal"), "the deleted words are still there, marked deleted");
+    run(&mut s, "review.acceptAll", json!({}));
+    assert_eq!(text(&s), "Start. Strip topsoil to tip.");
+}
+
+/// WHIQ (point 134): italic switched on, a dash typed, italic switched off, Enter, Heading 2, the heading typed — as the
+/// Database's diary export types an empty section. Word: the heading is not italic, nor is its paragraph mark.
+#[test]
+fn italic_switched_off_before_enter_stays_off() {
+    let mut s = s();
+    run(&mut s, "document.setText", json!({"text": "Weather"}));
+    run(&mut s, "caret.docEnd", json!({}));
+    run(&mut s, "text.newParagraph", json!({}));
+    run(&mut s, "format.italic", json!({"value": true}));
+    run(&mut s, "text.insert", json!({"text": "—", "raw": true}));
+    run(&mut s, "format.italic", json!({"value": false}));
+    run(&mut s, "text.newParagraph", json!({}));
+    run(&mut s, "styles.apply", json!({"style": "Heading 2"}));
+    run(&mut s, "text.insert", json!({"text": "Labour", "raw": true}));
+    let dash = s.doc.para(wordcraft_doc::StoryRef::Body, &wordcraft_doc::Path::top(1)).unwrap().clone();
+    let head = s.doc.para(wordcraft_doc::StoryRef::Body, &wordcraft_doc::Path::top(2)).unwrap().clone();
+    assert_eq!(dash.props_of_char(0).italic, Some(true), "the dash is italic");
+    assert_ne!(head.props_of_char(0).italic, Some(true), "the heading is not italic: {:?}", head.props_of_char(0));
+    assert_ne!(head.mark.italic, Some(true), "nor its paragraph mark");
+}
+
+/// WHIQ (point 151): a document from a template whose style sheet has no Caption, TOC 1 or List Paragraph: a caption, a table
+/// of contents and a bulleted list made in it bring the built-in style they use into the document, as Word does on first use —
+/// before, the paragraphs named a style the file did not hold and Word showed them in Normal.
+#[test]
+fn a_built_in_style_used_by_a_command_is_added_to_the_document() {
+    let mut s = s();
+    s.doc.styles.styles.retain(|x| !matches!(x.id.as_str(), "Caption" | "TOC1" | "TOC2" | "TOCHeading" | "ListParagraph"));
+    run(&mut s, "document.setText", json!({"text": "Scope"}));
+    run(&mut s, "styles.apply", json!({"style": "Heading 1"}));
+    run(&mut s, "caret.docEnd", json!({}));
+    run(&mut s, "text.newParagraph", json!({}));
+    run(&mut s, "references.caption", json!({"label": "Figure", "text": "Level 1 frame"}));
+    assert!(s.doc.styles.get("Caption").is_some(), "Caption is in the document");
+    run(&mut s, "caret.docStart", json!({}));
+    run(&mut s, "references.toc", json!({}));
+    assert!(s.doc.styles.get("TOC1").is_some(), "TOC 1 is in the document");
+    run(&mut s, "caret.docEnd", json!({}));
+    run(&mut s, "text.newParagraph", json!({}));
+    run(&mut s, "text.insert", json!({"text": "Item"}));
+    run(&mut s, "para.bullets", json!({}));
+    let used: Vec<String> = s.doc.body.iter().filter_map(|b| b.as_para()).filter_map(|p| p.props.style.clone()).collect();
+    for id in &used {
+        assert!(s.doc.styles.get(id).is_some(), "every style the text uses is defined: {id} of {used:?}");
+    }
+}
+
+/// WHIQ (point 132): a Markdown file opened as a document brings the pictures it links by a path beside it (a plain alt, an alt
+/// with a colon, a `./` link), as Word's own Markdown-to-document routes do; a link to a missing file keeps its alt text.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn markdown_opens_with_the_pictures_it_links() {
+    let root = scratch_dir("md-pictures");
+    std::fs::write(root.join("site-photo.png"), tiny_png()).unwrap();
+    let md = "# Report\n\n![Site photo](site-photo.png)\n\n![Site photo: level 1 frame](site-photo.png)\n\n![Frame](./site-photo.png)\n\n![Missing](gone.png)\n";
+    std::fs::write(root.join("report.md"), md).unwrap();
+    let doc = crate::io::open_path(&root.join("report.md"));
+    let _ = std::fs::remove_dir_all(&root);
+    let doc = doc.unwrap();
+    let paras: Vec<&wordcraft_doc::Paragraph> = doc.body.iter().filter_map(|b| b.as_para()).collect();
+    let pictures = paras
+        .iter()
+        .map(|p| (0..p.len()).filter(|&o| matches!(p.object_at(o), Some(wordcraft_doc::InlineObject::Image { .. }))).count())
+        .sum::<usize>();
+    assert_eq!(pictures, 3, "the three links that load are pictures");
+    assert!(paras.iter().any(|p| p.plain_text().contains("Missing")), "the missing one keeps its alt text");
+}

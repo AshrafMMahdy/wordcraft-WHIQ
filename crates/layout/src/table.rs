@@ -551,18 +551,8 @@ fn layout_table_in(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], avai
                 ),
                 // (`rb` holds the style parts' edges already placed: a row part's inside_v as an inner cell's left / right; WHIQ item 71:
                 // its empty inside_v was read here, so a header's "no line between cells" and a column band's side lines were lost)
-                left: edge(
-                    cb.left.or(if first_g { row_borders.left } else { row_borders.inside_v }).or(rb.left),
-                    first_g,
-                    tb.left,
-                    tb.inside_v,
-                ),
-                right: edge(
-                    cb.right.or(if last_g { row_borders.right } else { row_borders.inside_v }).or(rb.right),
-                    last_g,
-                    tb.right,
-                    tb.inside_v,
-                ),
+                left: edge(cb.left.or(if first_g { row_borders.left } else { row_borders.inside_v }).or(rb.left), first_g, tb.left, tb.inside_v),
+                right: edge(cb.right.or(if last_g { row_borders.right } else { row_borders.inside_v }).or(rb.right), last_g, tb.right, tb.inside_v),
                 between: None,
                 inside_v: None,
             };

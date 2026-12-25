@@ -54,7 +54,10 @@ fn a_picture_border_is_the_pictures_outline_not_its_pixels() {
     let back = wordcraft_docx::read(&docx).unwrap();
     let json = serde_json::to_string(&back.body).unwrap();
     // (ledger point 124) the name the save gave it is read back too
-    assert!(json.contains(r#""effect":[3.0,3.0,3.0,3.0],"name":"Picture 1"},"crop":[0.0,0.0,0.0,0.0],"stroke":[192,0,0],"stroke_width":6.0"#), "{json}");
+    assert!(
+        json.contains(r#""effect":[3.0,3.0,3.0,3.0],"name":"Picture 1"},"crop":[0.0,0.0,0.0,0.0],"stroke":[192,0,0],"stroke_width":6.0"#),
+        "{json}"
+    );
     // No Outline: the line and its room go.
     s.run("picture.border", &json!({"color": null})).unwrap();
     let InlineObject::Image { stroke, stroke_width, float, .. } = picture(&s) else { panic!() };

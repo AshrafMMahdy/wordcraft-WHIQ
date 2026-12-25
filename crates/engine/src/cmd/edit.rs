@@ -114,7 +114,10 @@ pub fn specs() -> Vec<CommandSpec> {
         .key(super::mac_or("Mod+Shift+G / Mod+PageUp", "Mod+PageUp"))
         .params(r#"{"text"?: string, …options of edit.find}"#)
         .pure(),
-        CommandSpec::new("edit.replace", "Replace", "Home › Editing", replace).params(r#"{"text": string, "with": string, …options of edit.replaceAll}"#),
+        // WHIQ (point 130): Word's Replace button, two presses to a replacement; said where the agent reads it
+        CommandSpec::new("edit.replace", "Replace", "Home › Editing", replace).params(
+            r#"{"text": string, "with": string, …options of edit.replaceAll} — Word's Replace button: replaces the match that is selected, then selects the next; when no match is selected it only selects the next (`replaced: 0`; call it again to replace that one). edit.replaceAll replaces every match in one call."#,
+        ),
         // Ctrl+H, Home › Replace: the Find and Replace dialog on its Replace tab (#712). Opening
         // it changes nothing, so it is its own command and never marks the document edited.
         CommandSpec::new("edit.findReplace", "Find and Replace", "Home › Editing", |s, v| {
@@ -612,12 +615,19 @@ fn replace(s: &mut Session, v: &Value) -> CmdResult {
     let story = s.sel.focus.story;
     let results = search_full(s, story, true)?;
     let (a, b) = s.sel.ordered();
-    // Replace the current match if selected, then move to the next.
-    if let Some(f) = results.into_iter().find(|f| f.a == a && f.b == b) {
-        super::paste_text(s, &f.rep.unwrap_or_default())?;
-    }
-    let _ = step(s, 1);
-    Ok(json!({"remaining": search(s, story)?.len()}))
+    // Replace the current match if selected, then move to the next (Word's Replace button: with no match selected it only
+    // finds and selects the next one).
+    let replaced = match results.into_iter().find(|f| f.a == a && f.b == b) {
+        Some(f) => {
+            super::paste_text(s, &f.rep.unwrap_or_default())?;
+            1
+        }
+        None => 0,
+    };
+    // WHIQ (point 130): a press that only found the next match changed nothing (no change reported, no undo step)
+    s.unchanged = replaced == 0;
+    let found = step(s, 1).is_ok();
+    Ok(json!({"replaced": replaced, "selected_next": found, "remaining": search(s, story)?.len()}))
 }
 
 /// Every match replaced, last first so earlier positions stay valid (one undo step). A `\r` in
@@ -648,6 +658,8 @@ fn replace_all(s: &mut Session, v: &Value) -> CmdResult {
         }
     }
     s.status = format!("All done. We made {n} replacements.");
+    // WHIQ (point 130): no match, no edit
+    s.unchanged = n == 0;
     Ok(json!({"replaced": n}))
 }
 

@@ -1054,6 +1054,42 @@ impl Document {
         })
     }
 
+    /// WHIQ (point 151): a built-in style the text uses that the document's style sheet does not hold (a caption, a table of
+    /// contents, a footnote or a list made in a document from a template without Caption, TOC 1, Footnote Text or List
+    /// Paragraph) is added from the built-in set with the styles it is based on, as Word adds a built-in style the first time it
+    /// is used — otherwise Word shows that text in Normal. A style the built-in set does not know is left as it is. Returns how
+    /// many styles were added.
+    pub fn adopt_used_builtins(&mut self) -> usize {
+        let mut para: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut chr: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let styles = &self.styles;
+        let mut visit = |p: &Paragraph| {
+            if let Some(st) = p.props.style.as_deref().filter(|st| styles.get(st).is_none()) {
+                para.insert(st.to_string());
+            }
+            for c in std::iter::once(&p.mark).chain(p.run_ranges().map(|(_, c)| c)) {
+                if let Some(st) = c.style.as_deref().filter(|st| styles.get(st).is_none()) {
+                    chr.insert(st.to_string());
+                }
+            }
+        };
+        for b in self.body.iter().chain(self.parts.values().flat_map(|p| p.blocks.iter())) {
+            edit::each_para(b, 0, &mut visit);
+        }
+        if para.is_empty() && chr.is_empty() {
+            return 0;
+        }
+        let before = self.styles.styles.len();
+        let theme = self.settings.theme_colors.clone();
+        for id in &para {
+            self.styles.use_style(id, StyleKind::Paragraph, &theme);
+        }
+        for id in &chr {
+            self.styles.use_style(id, StyleKind::Character, &theme);
+        }
+        self.styles.styles.len() - before
+    }
+
     /// Drop the text box stories no box shows any more (a deleted or cut box's text), nested
     /// ones too. Undo snapshots and the clipboard keep their own copies. Free for a document
     /// without text boxes; otherwise one pass over its paragraphs. Returns how many went.

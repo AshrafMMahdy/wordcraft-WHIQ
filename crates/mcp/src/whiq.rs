@@ -63,14 +63,22 @@ fn ann(name: &str) -> Ann {
         // Stopping a call leaves the document as it was before it: asking twice is asking once.
         // Evicting auto-saves unsaved work first (nothing is lost) and leaves a blank document.
         "cancel" | "evict" => STATE,
-        // Opening or starting a document replaces the open one (auto-saved first when it has
-        // unsaved changes): the same arguments give the same result.
-        "new" | "open" | "close" => REPLACES,
+        // WHIQ (point 144): opening reads a file into a document of its own beside the open ones — no file and no open document
+        // changes — so it is a reader (a platform that counts a turn's first change by this mark took an open for making something)
+        "open" => READ,
+        // Starting a document makes one; closing one ends it (a close with discard loses its unsaved work).
+        "new" | "close" => REPLACES,
         // Writing files: never silently over another one, but `overwrite: true` can.
         "save" => CHANGES,
         // Anything else edits the document and can delete or replace content.
         _ => CHANGES,
     }
+}
+
+/// A tool whose long answer is paged by size (`continue_from`): a reader that can be called again for the rest without effect.
+/// Not `open`: a reader of a file, but a second call opens it again (WHIQ point 144).
+fn pages_by_size(name: &str) -> bool {
+    ann(name).read_only && name != "open"
 }
 
 /// The files a tool reads, for a supervisor that stages them (`_meta["whiq/files"]`): `read`
@@ -116,13 +124,18 @@ const NO_DOCUMENT: &[&str] = &["server_status", "job_status", "cancel", "evict",
 /// Arguments every tool takes.
 fn common_props(name: &str) -> Vec<(&'static str, Value)> {
     let mut v = vec![
-        ("caller", s("Who is calling: the author of tracked changes and comments made by this call (default: --author), unless file.setAuthor set the document's author: that one holds while the document stays open")),
+        (
+            "caller",
+            s(
+                "Who is calling: the author of tracked changes and comments made by this call (default: --author), unless file.setAuthor set the document's author: that one holds while the document stays open",
+            ),
+        ),
         ("async", b("Run as a job: answer at once with a job_id; job_status gives progress and the result")),
     ];
     // WHIQ (item 26): a read-only tool pages a long answer by size (continue_from; calling it again changes nothing). Any other
     // tool's long answer is cut by structure and saved whole to a file (answer_cap): it takes no continue_from, as calling it
     // again would repeat its changes.
-    if ann(name).read_only {
+    if pages_by_size(name) {
         v.push(("continue_from", n("Where to resume an answer cut by size (its continue_from)")));
     } else if name == "execute" {
         // (item 29.8) a command that only reads, the change list and a check run page the same way
@@ -1175,7 +1188,8 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     let mut stamped = false;
     // (ledger point 121) a copy (.pdf, .png, .html, .md, .tex, .txt — the save tool's own list) is not the document saved: nothing
     // of the document is stamped for it, as Word's export and Save a Copy; without `path` the document is saved where it is
-    let document_format = |p: Option<&str>| p.is_none_or(|p| matches!(ext_of(p).as_str(), "docx" | "docm" | "dotx" | "dotm" | "odt" | "rtf" | "json" | "xml"));
+    let document_format =
+        |p: Option<&str>| p.is_none_or(|p| matches!(ext_of(p).as_str(), "docx" | "docm" | "dotx" | "dotm" | "odt" | "rtf" | "json" | "xml"));
     let saves = (name == "save" && document_format(args.get("path").and_then(Value::as_str)))
         || (name == "execute"
             && args.get("command").and_then(Value::as_str).is_some_and(|c| c.to_ascii_lowercase().starts_with("file.save"))
@@ -1339,7 +1353,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     let max = crate::answer_cap::MAX_ANSWER_CHARS;
     // (item 29.8) a call that only reads pages a long answer by size, as the read tools the commands replaced did (get_text,
     // list_changes, find_anchor): a command that changes nothing
-    let read_only = ann(&name).read_only || (name == "execute" && args.get("command").and_then(Value::as_str).is_some_and(reads_only));
+    let read_only = pages_by_size(&name) || (name == "execute" && args.get("command").and_then(Value::as_str).is_some_and(reads_only));
     let from = if read_only { args.get("continue_from").and_then(Value::as_u64).unwrap_or(0) as usize } else { 0 };
     let dir = wordcraft_engine::file_access::current().and_then(|r| r.write_root().map(Path::to_path_buf));
     match out {
@@ -1463,7 +1477,9 @@ fn test_panic() -> Result<Out, ToolError> {
 /// WHIQ (ledger point 118): the author the agent's own call set (its last file.setAuthor, alone or in a batch), if it set one.
 fn agent_author(name: &str, args: &Value) -> Option<String> {
     let set = |c: &Value| {
-        c.get("command").and_then(Value::as_str).is_some_and(|id| id.eq_ignore_ascii_case("file.setAuthor"))
+        c.get("command")
+            .and_then(Value::as_str)
+            .is_some_and(|id| id.eq_ignore_ascii_case("file.setAuthor"))
             .then(|| c.get("params").and_then(|p| p.get("name")).and_then(Value::as_str).map(|n| n.trim().to_string()))
             .flatten()
     };

@@ -7276,8 +7276,10 @@ fn a_shared_edge_is_drawn_once_by_words_rule() {
     let mut t = Table::new(2, 1, 200.0);
     t.props.style = None;
     t.props.borders = Some(Borders::all(Border::single(0.5)));
-    t.rows[1].cells[0].props.borders =
-        Some(Borders { top: Some(Border { style: wordcraft_doc::props::BorderStyle::Double, width: 0.5, color: None, space: 0.0 }), ..Default::default() });
+    t.rows[1].cells[0].props.borders = Some(Borders {
+        top: Some(Border { style: wordcraft_doc::props::BorderStyle::Double, width: 0.5, color: None, space: 0.0 }),
+        ..Default::default()
+    });
     d.insert_block(StoryRef::Body, &Path::top(1), wordcraft_doc::Block::Table(t)).unwrap();
     let l = lay(&d);
     use wordcraft_doc::props::BorderStyle;

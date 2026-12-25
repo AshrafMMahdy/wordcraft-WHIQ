@@ -35,7 +35,10 @@ pub use read::{read, read_reader};
 
 /// Ledger point 128 (b): the fill and outline (colour, weight in points) a shape's kept style references (`wps:style`, as
 /// [`wordcraft_doc::para::DrawingKeep::style`] holds it) give with the theme colours `theme`; `None` when it does not parse.
-pub fn style_paint(style_xml: &str, theme: &[wordcraft_doc::props::Rgb]) -> Option<(Option<wordcraft_doc::props::Rgb>, Option<wordcraft_doc::props::Rgb>, f32)> {
+pub fn style_paint(
+    style_xml: &str,
+    theme: &[wordcraft_doc::props::Rgb],
+) -> Option<(Option<wordcraft_doc::props::Rgb>, Option<wordcraft_doc::props::Rgb>, f32)> {
     let decls: String = crate::xml::NAMESPACES.iter().map(|(p, u)| format!(" xmlns:{p}=\"{u}\"")).collect();
     let root = crate::xml::parse(format!("<wordcraftRoot{decls}>{style_xml}</wordcraftRoot>").as_bytes()).ok()?;
     let style = root.child("wps:style")?;

@@ -692,7 +692,7 @@ fn annotations_say_what_each_tool_does() {
     let d = Dir::new("annotations");
     let mut m = Mcp::start(&d.0, &[]);
     let tools = m.request("tools/list", json!({}))["result"]["tools"].as_array().unwrap().clone();
-    let reads = ["list_commands", "inspect", "render", "screenshot", "ui_inspect", "server_status", "job_status", "render_preview"];
+    let reads = ["list_commands", "inspect", "render", "screenshot", "ui_inspect", "server_status", "job_status", "render_preview", "open"];
     for t in &tools {
         let name = t["name"].as_str().unwrap();
         let a = &t["annotations"];
@@ -708,9 +708,11 @@ fn annotations_say_what_each_tool_does() {
         assert!(t["inputSchema"]["properties"]["caller"].is_object(), "{name} takes caller");
     }
     let by = |n: &str| tools.iter().find(|t| t["name"] == n).unwrap()["annotations"].clone();
-    for n in ["save", "execute", "batch", "new", "open"] {
+    for n in ["save", "execute", "batch", "new"] {
         assert_eq!(by(n)["destructiveHint"], true, "{n}");
     }
+    // WHIQ (point 144): opening a document reads its file and changes nothing
+    assert_eq!((by("open")["readOnlyHint"].as_bool(), by("open")["destructiveHint"].as_bool()), (Some(true), Some(false)));
     for n in ["cancel", "evict"] {
         assert_eq!(
             (by(n)["readOnlyHint"].as_bool(), by(n)["destructiveHint"].as_bool(), by(n)["idempotentHint"].as_bool()),

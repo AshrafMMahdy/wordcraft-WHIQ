@@ -456,6 +456,15 @@ pub fn open_path_in(path: &std::path::Path, password: Option<&str>, region: &wor
         opened(&mut doc);
         return Ok((doc, false));
     }
+    if matches!(ext_of(&name).as_str(), "md" | "markdown") {
+        // WHIQ (point 132): pictures linked by a relative path load from beside the Markdown file, as for HTML.
+        let images = LocalImages::new(path.parent().unwrap_or(std::path::Path::new("")));
+        let text = wordcraft_formats::txt::decode(&bytes);
+        let mut doc = wordcraft_formats::markdown::import_with(&text, &region_page(region), Box::new(move |src| images.load(src)));
+        fit_pictures(&mut doc);
+        opened(&mut doc);
+        return Ok((doc, false));
+    }
     open_bytes_in(&name, &bytes, password, region)
 }
 

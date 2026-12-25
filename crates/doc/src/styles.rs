@@ -1003,7 +1003,11 @@ fn table_styles(theme: &[Rgb]) -> Vec<Style> {
                     part(
                         &on_accent,
                         Some(a),
-                        Some(Borders { between: Some(nil), inside_v: Some(nil), ..edges(Some(single(a)), Some(single(a)), Some(single(a)), Some(single(a))) }),
+                        Some(Borders {
+                            between: Some(nil),
+                            inside_v: Some(nil),
+                            ..edges(Some(single(a)), Some(single(a)), Some(single(a)), Some(single(a)))
+                        }),
                     ),
                 ),
                 (TablePart::LastRow, part(&bold, None, Some(edges(Some(double(a, 4.0)), None, None, None)))),
@@ -1025,7 +1029,10 @@ fn table_styles(theme: &[Rgb]) -> Vec<Style> {
                 (TablePart::FirstCol, part(&bold, Some(background1), Some(edges(None, None, None, Some(nil))))),
                 (TablePart::LastCol, part(&bold, Some(background1), Some(edges(None, Some(nil), None, None)))),
                 (TablePart::Band1Vert, part(&CharProps::default(), None, Some(edges(None, Some(single(a)), None, Some(single(a)))))),
-                (TablePart::Band1Horz, part(&CharProps::default(), None, Some(Borders { between: Some(nil), ..edges(Some(single(a)), None, Some(single(a)), None) }))),
+                (
+                    TablePart::Band1Horz,
+                    part(&CharProps::default(), None, Some(Borders { between: Some(nil), ..edges(Some(single(a)), None, Some(single(a)), None) })),
+                ),
                 (TablePart::NeCell, part(&CharProps::default(), None, Some(edges(None, Some(nil), Some(nil), None)))),
                 (TablePart::NwCell, part(&CharProps::default(), None, Some(edges(None, None, Some(nil), Some(nil))))),
                 (TablePart::SeCell, part(&CharProps::default(), None, Some(edges(Some(double(a, 4.0)), Some(nil), None, None)))),
@@ -1152,11 +1159,23 @@ mod word_table_styles {
     #[test]
     fn they_carry_words_ids_names_and_colours() {
         let s = StyleSheet::builtin();
-        let mut tables: Vec<(&str, &str)> = s.styles.iter().filter(|x| x.kind == StyleKind::Table).map(|x| (x.id.as_str(), x.name.as_str())).collect();
+        let mut tables: Vec<(&str, &str)> =
+            s.styles.iter().filter(|x| x.kind == StyleKind::Table).map(|x| (x.id.as_str(), x.name.as_str())).collect();
         tables.sort();
-        let mut want = vec![("TableNormal", "Normal Table"), ("TableGrid", "Table Grid"), ("PlainTable1", "Plain Table 1"), ("GridTable1Light", "Grid Table 1 Light")];
-        let ids: Vec<(String, String)> =
-            (1..=4).flat_map(|n| [(format!("GridTable4-Accent{n}"), format!("Grid Table 4 Accent {n}")), (format!("ListTable3-Accent{n}"), format!("List Table 3 Accent {n}"))]).collect();
+        let mut want = vec![
+            ("TableNormal", "Normal Table"),
+            ("TableGrid", "Table Grid"),
+            ("PlainTable1", "Plain Table 1"),
+            ("GridTable1Light", "Grid Table 1 Light"),
+        ];
+        let ids: Vec<(String, String)> = (1..=4)
+            .flat_map(|n| {
+                [
+                    (format!("GridTable4-Accent{n}"), format!("Grid Table 4 Accent {n}")),
+                    (format!("ListTable3-Accent{n}"), format!("List Table 3 Accent {n}")),
+                ]
+            })
+            .collect();
         want.extend(ids.iter().map(|(a, b)| (a.as_str(), b.as_str())));
         want.sort();
         assert_eq!(tables, want);

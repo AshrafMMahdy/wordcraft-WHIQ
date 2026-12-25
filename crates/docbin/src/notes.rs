@@ -1,7 +1,6 @@
 //! Footnotes, endnotes and bookmarks: `PlcffndRef`/`PlcffndTxt`, `PlcfendRef`/`PlcfendTxt`,
 //! and `SttbfBkmk` + `Plcfbkf`/`Plcfbkl` ([MS-DOC] §2.9).
 
-
 /// Parse the note reference/story PLCs. `ref_pair`/`txt_pair` are the FIB pair indices
 /// (`(2, 3)` for footnotes, `(46, 47)` for endnotes); story ranges are relative to the
 /// note subdocument.
@@ -76,7 +75,9 @@ pub(crate) fn parse_bookmarks(table: &[u8], fib: &crate::fib::Fib) -> Vec<(u32, 
         .and_then(|(fc, lcb)| table.get(fc as usize..(fc as usize).saturating_add(lcb as usize)))
         .map(|plc| {
             let n = plc.len().saturating_sub(4) / 8;
-            (0..n).map(|i| plc.get((n + 1) * 4 + i * 4..(n + 1) * 4 + i * 4 + 2).map_or(usize::MAX, |b| u16::from_le_bytes([b[0], b[1]]) as usize)).collect()
+            (0..n)
+                .map(|i| plc.get((n + 1) * 4 + i * 4..(n + 1) * 4 + i * 4 + 2).map_or(usize::MAX, |b| u16::from_le_bytes([b[0], b[1]]) as usize))
+                .collect()
         })
         .unwrap_or_default();
     // WHIQ (item 70): PlcfBkl holds CPs only, no data ([MS-DOC] §2.8.13; a real file's lcbPlcfBkl is 4 × (n + 1)); read as 2-byte

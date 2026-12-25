@@ -1414,11 +1414,7 @@ fn nested_bookmarks_keep_their_own_ends() {
     let ccp = text.chars().count() as u32;
     let spec = StructSpec {
         text,
-        extra_pairs: vec![
-            (21, sttbf_bkmk(&["Outer", "Inner"])),
-            (22, plc(&[0, 2, ccp], &[1, 0, 0, 0, 0, 0, 0, 0])),
-            (23, plc(&[4, 8, ccp], &[])),
-        ],
+        extra_pairs: vec![(21, sttbf_bkmk(&["Outer", "Inner"])), (22, plc(&[0, 2, ccp], &[1, 0, 0, 0, 0, 0, 0, 0])), (23, plc(&[4, 8, ccp], &[]))],
         ..structured_spec(text, ccp)
     };
     let doc = read(&struct_doc(&spec)).expect("opens");

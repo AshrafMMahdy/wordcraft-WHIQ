@@ -823,8 +823,5 @@ mod tests;
 /// Whether the file has Track Changes on: the Dop's fRevMarking (DopBase byte 5, bit 0x80). A Dop that is missing or too short
 /// (a hostile or truncated file) leaves it off, as a new document.
 fn track_changes_on(table: &[u8], fib: &fib::Fib) -> bool {
-    fib.pair(fib::pair::DOP)
-        .filter(|(_, lcb)| *lcb > 5)
-        .and_then(|(fc, _)| table.get(fc as usize + 5))
-        .is_some_and(|b| b & 0x80 != 0)
+    fib.pair(fib::pair::DOP).filter(|(_, lcb)| *lcb > 5).and_then(|(fc, _)| table.get(fc as usize + 5)).is_some_and(|b| b & 0x80 != 0)
 }

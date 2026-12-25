@@ -363,7 +363,8 @@ fn identical_changes_are_all_resolved() {
 fn two_authors(text: &str) -> Session {
     use wordcraft_doc::{Revision, RevisionKind};
     let mut s = Session::new(wordcraft_doc::Document::from_text(text));
-    s.doc.revisions = vec![Revision::new(RevisionKind::Insert, "Ann", "2026-12-11T09:00:00Z"), Revision::new(RevisionKind::Delete, "Bob", "2026-12-11T10:00:00Z")];
+    s.doc.revisions =
+        vec![Revision::new(RevisionKind::Insert, "Ann", "2026-12-11T09:00:00Z"), Revision::new(RevisionKind::Delete, "Bob", "2026-12-11T10:00:00Z")];
     s
 }
 
@@ -517,11 +518,16 @@ fn next_change_reaches_every_story_and_notes_are_named_by_reference() {
         mark_part(&mut s, id);
     }
     let rep = s.run("review.changeReport", &json!({})).unwrap();
-    let list: Vec<(String, String)> =
-        rep["changes"].as_array().unwrap().iter().map(|c| (c["in"].as_str().unwrap().to_string(), c["text"].as_str().unwrap().trim().to_string())).collect();
+    let list: Vec<(String, String)> = rep["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["in"].as_str().unwrap().to_string(), c["text"].as_str().unwrap().trim().to_string()))
+        .collect();
     assert_eq!(
         list,
-        [("Header -Section 1-", "HD"), ("text box 1", "TB"), ("footnote 1", "first"), ("footnote 2", "second")].map(|(a, b)| (a.to_string(), b.to_string())),
+        [("Header -Section 1-", "HD"), ("text box 1", "TB"), ("footnote 1", "first"), ("footnote 2", "second")]
+            .map(|(a, b)| (a.to_string(), b.to_string())),
         "{rep}"
     );
     // Next Change goes through them in that order and comes round; Previous the other way
@@ -531,12 +537,8 @@ fn next_change_reaches_every_story_and_notes_are_named_by_reference() {
         s.run("review.nextChange", &json!({})).unwrap();
         seen.push(s.sel.anchor.story);
     }
-    let order: Vec<wordcraft_doc::StoryRef> = rep["changes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|c| serde_json::from_value(c["location"]["start"]["story"].clone()).unwrap())
-        .collect();
+    let order: Vec<wordcraft_doc::StoryRef> =
+        rep["changes"].as_array().unwrap().iter().map(|c| serde_json::from_value(c["location"]["start"]["story"].clone()).unwrap()).collect();
     assert_eq!(seen[..4], order[..], "Next");
     assert_eq!(seen[4], order[0], "round again");
     let mut back = Vec::new();
@@ -561,7 +563,10 @@ fn a_row_change_in_a_header_ends_in_the_header() {
     for (i, cell) in t.rows[0].cells.iter_mut().enumerate() {
         cell.blocks = vec![wordcraft_doc::para_block(wordcraft_doc::Paragraph::with_text(if i == 0 { "ab" } else { "cd" }, Default::default()))];
     }
-    let hd = s.doc.add_part(PartKind::Header, vec![wordcraft_doc::para_block(wordcraft_doc::Paragraph::new()), std::sync::Arc::new(wordcraft_doc::Block::Table(t))]);
+    let hd = s.doc.add_part(
+        PartKind::Header,
+        vec![wordcraft_doc::para_block(wordcraft_doc::Paragraph::new()), std::sync::Arc::new(wordcraft_doc::Block::Table(t))],
+    );
     s.doc.last_section.headers.default = Some(hd);
     // A long text in the body's last cell at the same path
     let body_cell = wordcraft_doc::Path(vec![tp as u32, 0, 1, 0]);

@@ -5,9 +5,9 @@
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
+use wordcraft_doc::para::InlineObject;
 use wordcraft_doc::props::{Align, Rgb, TextColor};
 use wordcraft_doc::{Block, Paragraph, PartKind, Pos, StoryRef, para_block};
-use wordcraft_doc::para::InlineObject;
 
 use crate::{CmdError, CommandSpec, Selection, Session};
 
@@ -190,8 +190,9 @@ pub fn apply_theme(s: &mut Session, t: &Theme) -> Result<(Vec<String>, Vec<Strin
             theme_changed.push("heading font");
         }
         let before = set.theme_colors.clone();
-        let mut colours: Vec<Rgb> =
-            (0..wordcraft_doc::THEME_COLORS.len()).map(|i| before.get(i).or_else(|| wordcraft_doc::THEME_COLORS.get(i)).copied().unwrap_or_default()).collect();
+        let mut colours: Vec<Rgb> = (0..wordcraft_doc::THEME_COLORS.len())
+            .map(|i| before.get(i).or_else(|| wordcraft_doc::THEME_COLORS.get(i)).copied().unwrap_or_default())
+            .collect();
         for (slot, c, what) in [(0, t.text, "Dark 1"), (4, t.primary, "Accent 1"), (5, t.accent, "Accent 2")] {
             if let Some(c) = c.filter(|c| *c != colours[slot]) {
                 colours[slot] = c;
@@ -293,13 +294,31 @@ mod tests {
             .unwrap();
         assert!(r["applied"].as_array().unwrap().iter().any(|a| a.as_str().is_some_and(|a| a.starts_with("the document's theme"))), "{r}");
         assert_eq!((s.doc.settings.minor_font.as_str(), s.doc.settings.major_font.as_str()), ("Noto Sans", "Noto Serif"));
-        assert_eq!(&s.doc.settings.theme_colors[..6], &[Rgb(0x22, 0x22, 0x22), s.doc.settings.theme_colors[1], s.doc.settings.theme_colors[2], s.doc.settings.theme_colors[3], Rgb(0x1F, 0x38, 0x64), Rgb(0x2E, 0x75, 0xB6)]);
+        assert_eq!(
+            &s.doc.settings.theme_colors[..6],
+            &[
+                Rgb(0x22, 0x22, 0x22),
+                s.doc.settings.theme_colors[1],
+                s.doc.settings.theme_colors[2],
+                s.doc.settings.theme_colors[3],
+                Rgb(0x1F, 0x38, 0x64),
+                Rgb(0x2E, 0x75, 0xB6)
+            ]
+        );
         let bytes = wordcraft_docx::write(&s.doc).unwrap();
         let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         let mut theme = String::new();
         std::io::Read::read_to_string(&mut z.by_name("word/theme/theme1.xml").unwrap(), &mut theme).unwrap();
-        assert!(theme.contains(r#"<a:minorFont><a:latin typeface="Noto Sans"/>"#) && theme.contains(r#"<a:majorFont><a:latin typeface="Noto Serif"/>"#), "{theme}");
-        assert!(theme.contains(r#"<a:accent1><a:srgbClr val="1F3864"/>"#) && theme.contains(r#"<a:accent2><a:srgbClr val="2E75B6"/>"#) && theme.contains(r#"<a:dk1><a:srgbClr val="222222"/>"#), "{theme}");
+        assert!(
+            theme.contains(r#"<a:minorFont><a:latin typeface="Noto Sans"/>"#) && theme.contains(r#"<a:majorFont><a:latin typeface="Noto Serif"/>"#),
+            "{theme}"
+        );
+        assert!(
+            theme.contains(r#"<a:accent1><a:srgbClr val="1F3864"/>"#)
+                && theme.contains(r#"<a:accent2><a:srgbClr val="2E75B6"/>"#)
+                && theme.contains(r#"<a:dk1><a:srgbClr val="222222"/>"#),
+            "{theme}"
+        );
     }
 
     /// Blind review of point 128 (b): Design › Colors repaints a shape whose fill comes from the theme through its style, as
@@ -342,7 +361,12 @@ mod tests {
         assert_ne!(accent, before);
         assert_eq!(fill(&mut s), accent, "the shape follows the theme's new Accent 1");
         // nothing changed, nothing said: the same theme again names no theme change
-        let r = s.run("styles.applyTheme", &json!({"theme": {"colors": {"primary": format!("{:02X}{:02X}{:02X}", accent.unwrap().0, accent.unwrap().1, accent.unwrap().2)}}})).unwrap();
+        let r = s
+            .run(
+                "styles.applyTheme",
+                &json!({"theme": {"colors": {"primary": format!("{:02X}{:02X}{:02X}", accent.unwrap().0, accent.unwrap().1, accent.unwrap().2)}}}),
+            )
+            .unwrap();
         assert!(!r["applied"].to_string().contains("the document's theme"), "{r}");
     }
 

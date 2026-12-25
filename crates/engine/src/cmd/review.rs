@@ -283,8 +283,8 @@ fn delete_comment(s: &mut Session, v: &Value) -> CmdResult {
 pub fn comment_list(s: &Session) -> Vec<(u32, Option<Pos>)> {
     let mut found: Vec<(u32, Option<Pos>)> = Vec::new();
     // WHIQ (item 70): a comment anchored in a header, a note or a text box is found there too (only the main text was looked in)
-    let stories = std::iter::once(StoryRef::Body)
-        .chain(s.doc.parts.iter().filter(|(_, p)| p.kind != PartKind::Comment).map(|(id, _)| StoryRef::Part(*id)));
+    let stories =
+        std::iter::once(StoryRef::Body).chain(s.doc.parts.iter().filter(|(_, p)| p.kind != PartKind::Comment).map(|(id, _)| StoryRef::Part(*id)));
     for story in stories {
         for path in s.doc.para_paths(story) {
             let Some(p) = s.doc.para(story, &path) else { continue };
@@ -984,6 +984,23 @@ pub(crate) fn resolve_sel_with(s: &mut Session, accept: bool, editor: bool) -> C
     } else {
         (a, b)
     };
+    // WHIQ (point 131): a selection that is exactly one listed change — where Next and Previous land — with other changes inside
+    // it (another author's deletion in an insertion): Accept and Reject take that change alone and keep the ones inside, as Word's
+    // Accept of a revision does (Revisions(1).Accept on Ann's insertion keeps Bob's deletion in it)
+    if ranged && editor {
+        let list = changes(s);
+        let at = |p: &Pos| (p.path.clone(), p.off);
+        let exact: Vec<&Change> = list.iter().filter(|c| c.a == a && c.b == b && c.part.is_none() && c.style.is_none()).collect();
+        let inner = list.iter().any(|c| {
+            c.a.story == a.story && !(c.a == a && c.b == b) && at(&c.a) >= at(&a) && at(&c.b) <= at(&b) && c.part.is_none() && c.style.is_none()
+        });
+        if !exact.is_empty() && inner {
+            resolve_changes(s, &exact, accept)?;
+            s.sel = Selection::caret(a);
+            s.clamp_selection();
+            return sel_result(s);
+        }
+    }
     // Moves with an end in the range: their other ends go with them.
     let moves = super::moves::names_in(s, &a, &b, caret_mark.as_ref());
     // WHIQ (item 66): Word's Accept / Reject on a selection takes the rows it covers whole, and the rows whose own change marks
@@ -1098,7 +1115,11 @@ pub(crate) fn resolve_changes(s: &mut Session, list: &[&Change], accept: bool) -
             // of a change not asked for)
             let text: Vec<usize> = here.iter().copied().filter(|i| list[*i].on == On::Text).collect();
             done.extend(resolve_text(s, story, &path, list, &text, accept)?);
-            for i in here.iter().copied().filter(|i| matches!(list[*i].on, On::Para | On::Section) || (list[*i].on == On::Mark && list[*i].kind == "format")) {
+            for i in here
+                .iter()
+                .copied()
+                .filter(|i| matches!(list[*i].on, On::Para | On::Section) || (list[*i].on == On::Mark && list[*i].kind == "format"))
+            {
                 let c = list[i];
                 let para = s.doc.para_mut(story, &path)?;
                 match c.on {
@@ -1133,7 +1154,14 @@ pub(crate) fn resolve_changes(s: &mut Session, list: &[&Change], accept: bool) -
 /// formatting change by its revision, in its range. What each run becomes is read from the runs as they are first (a run goes
 /// when any chosen change takes it away: a rejected insertion, an accepted deletion), then done from the end back. Returns the
 /// indices of the changes that marked some run.
-fn resolve_text(s: &mut Session, story: StoryRef, path: &wordcraft_doc::Path, list: &[&Change], chosen: &[usize], accept: bool) -> Result<Vec<usize>, CmdError> {
+fn resolve_text(
+    s: &mut Session,
+    story: StoryRef,
+    path: &wordcraft_doc::Path,
+    list: &[&Change],
+    chosen: &[usize],
+    accept: bool,
+) -> Result<Vec<usize>, CmdError> {
     if chosen.is_empty() {
         return Ok(Vec::new());
     }
@@ -1198,7 +1226,14 @@ fn resolve_text(s: &mut Session, story: StoryRef, path: &wordcraft_doc::Path, li
 /// that goes (an accepted deletion, a rejected insertion) joins the next paragraph to this one, or takes this one away when it is
 /// left empty — the next paragraph's own marks then come to this one and are not touched; the mark at the end of a story or cell
 /// cannot go, so it stops being that change.
-fn resolve_mark(s: &mut Session, story: StoryRef, path: &wordcraft_doc::Path, list: &[&Change], chosen: &[usize], accept: bool) -> Result<Vec<usize>, CmdError> {
+fn resolve_mark(
+    s: &mut Session,
+    story: StoryRef,
+    path: &wordcraft_doc::Path,
+    list: &[&Change],
+    chosen: &[usize],
+    accept: bool,
+) -> Result<Vec<usize>, CmdError> {
     let Some(p) = s.doc.para(story, path) else { return Ok(Vec::new()) };
     let (mi, md) = (p.mark.ins, p.mark.del);
     let mut hit = Vec::new();
@@ -1311,7 +1346,10 @@ pub(crate) fn changes(s: &Session) -> Vec<Change> {
     let start = s.doc.start_of(StoryRef::Body);
     for st in &s.doc.styles.styles {
         if let Some(ch) = &st.fmt_change {
-            out.push(Change { style: Some(st.id.clone()), ..Change::format(start.clone(), start.clone(), ch.rev, fmt_revisions::style_diff(st), On::Other) });
+            out.push(Change {
+                style: Some(st.id.clone()),
+                ..Change::format(start.clone(), start.clone(), ch.rev, fmt_revisions::style_diff(st), On::Other)
+            });
         }
     }
     // WHIQ (item 70): every story, as Word's Reviewing Pane lists them — the main text, then headers and footers, footnotes,
@@ -1418,7 +1456,16 @@ pub(crate) fn changes(s: &Session) -> Vec<Change> {
                         continue;
                     }
                     open[slot] = Some(out.len());
-                    out.push(Change { a: mk(&path, r.start), b: mk(&path, r.end), kind, rev: Some(rev), props: Vec::new(), style: None, part: None, on: On::Text });
+                    out.push(Change {
+                        a: mk(&path, r.start),
+                        b: mk(&path, r.end),
+                        kind,
+                        rev: Some(rev),
+                        props: Vec::new(),
+                        style: None,
+                        part: None,
+                        on: On::Text,
+                    });
                 }
                 if !ins_seen {
                     open[0] = None;

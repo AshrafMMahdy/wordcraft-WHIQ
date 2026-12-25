@@ -384,6 +384,9 @@ pub struct Session {
     typing_open: bool,
     /// The next mutating command joins the previous undo step (later frames of a drag).
     join_next: bool,
+    /// WHIQ (point 130): set by a command that edits only sometimes (Replace finding the next match without replacing) when
+    /// this run changed nothing: the run then counts as no change and leaves no undo step.
+    pub(crate) unchanged: bool,
     rev: u64,
     /// WHIQ (item 29.8): how many times the document was saved to its own file (Save, Save As to a native format), for an MCP
     /// answer that says which documents a call saved.
@@ -627,6 +630,7 @@ impl Session {
             redo: Vec::new(),
             typing_open: false,
             join_next: false,
+            unchanged: false,
             rev: 1,
             saves: 0,
             document_id: 1,
@@ -1137,6 +1141,7 @@ impl Session {
             redo,
             typing_open,
             join_next,
+            unchanged: _,
             rev: _,
             saves: _,
             cache: _,
@@ -1317,6 +1322,7 @@ impl Session {
         let state_before = (self.view.clone(), self.find.clone(), self.keymap.clone(), self.ribbon.clone(), self.column.clone());
         let run = spec.run;
         let mutates = spec.mutates;
+        self.unchanged = false;
         crate::p::begin();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::cmd::column::dispatch(self, id, mutates, run, params)));
         crate::p::end();
@@ -1344,9 +1350,15 @@ impl Session {
         {
             result = Err(CmdError::Disabled(format!("{id}: only the editable regions of this protected document can change")));
         }
+        // WHIQ (point 130): a command that edits only sometimes and changed nothing this time is no edit: its undo step goes
+        let unchanged = result.is_ok() && std::mem::take(&mut self.unchanged);
+        if unchanged && let Some((_, _, h, r, t, ev, _)) = &before_doc {
+            (self.history, self.redo, self.typing_open, self.undo_evicted) = (h.clone(), r.clone(), *t, *ev);
+        }
+        let edited = spec.mutates && !unchanged;
         match &result {
             Ok(_) => {
-                if spec.mutates {
+                if edited {
                     // Formatting changed while tracking becomes a formatting revision.
                     if let Some((before, ..)) = &before_doc {
                         crate::cmd::fmt_revisions::record(self, id, before);
@@ -1354,6 +1366,8 @@ impl Session {
                     self.touch();
                     self.doc.ensure_nonempty();
                     self.doc.prune_text_boxes();
+                    // WHIQ (point 151): a built-in style the edit put to use is in the file, as Word adds it on first use
+                    self.doc.adopt_used_builtins();
                     // Glued connectors follow the shapes they join.
                     if crate::cmd::connectors::reroutes_after(id) && crate::cmd::connectors::reroute(self) {
                         self.touch();
@@ -1362,16 +1376,16 @@ impl Session {
                 self.clamp_selection();
                 // A selection command that moves the insertion point ends the typing group, like
                 // caret movement: typing, Select, typing are two undo steps (#419).
-                if !spec.mutates && self.sel != sel_before {
+                if !edited && self.sel != sel_before {
                     self.typing_open = false;
                 }
-                if spec.mutates && !matches!(id, "edit.undo" | "edit.redo") {
+                if edited && !matches!(id, "edit.undo" | "edit.redo") {
                     self.note_edit();
                 }
                 // Outline view: collapsed headings follow edits; the caret stays where it shows.
                 crate::cmd::outline::after_command(self, &sel_before);
                 // Extra selected objects last until something else is edited or selected.
-                if !matches!(id, "select.addObject" | "arrange.ungroup") && (spec.mutates || self.sel != sel_before) {
+                if !matches!(id, "select.addObject" | "arrange.ungroup") && (edited || self.sel != sel_before) {
                     self.also_selected.clear();
                 }
             }

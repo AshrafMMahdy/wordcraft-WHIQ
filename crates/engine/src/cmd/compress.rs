@@ -232,7 +232,8 @@ fn compress(s: &mut Session, v: &Value) -> CmdResult {
         out["leftAsTheyWere"] = Value::Array(left);
     }
     if after > before {
-        out["note"] = json!("the compressed pictures take more room than before: deleting a cropped area saved a picture again, at more bytes than it had");
+        out["note"] =
+            json!("the compressed pictures take more room than before: deleting a cropped area saved a picture again, at more bytes than it had");
     }
     Ok(out)
 }

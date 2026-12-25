@@ -511,6 +511,28 @@ fn apply_style(s: &mut Session, v: &Value) -> CmdResult {
             para.mark.size = None;
             para.mark.size_cs = None;
             para.mark.color = None;
+            // WHIQ (point 134): Word's rule for the rest of the direct character formatting — set on more than half of the
+            // paragraph's text, it goes (an empty paragraph: set on its mark); on less, it stays. (An italic dash's paragraph
+            // split by Enter left its italic mark on the next paragraph, and a heading typed there came out italic.)
+            type Field = (fn(&CharProps) -> bool, fn(&mut CharProps));
+            let fields: [Field; 9] = [
+                (|c| c.bold.is_some(), |c| (c.bold, c.bold_cs) = (None, None)),
+                (|c| c.italic.is_some(), |c| (c.italic, c.italic_cs) = (None, None)),
+                (|c| c.underline.is_some(), |c| (c.underline, c.underline_color) = (None, None)),
+                (|c| c.strike.is_some(), |c| c.strike = None),
+                (|c| c.double_strike.is_some(), |c| c.double_strike = None),
+                (|c| c.caps.is_some(), |c| c.caps = None),
+                (|c| c.small_caps.is_some(), |c| c.small_caps = None),
+                (|c| c.highlight.is_some(), |c| c.highlight = None),
+                (|c| c.vert_align.is_some(), |c| c.vert_align = None),
+            ];
+            for (set, clear) in fields {
+                let covered: usize = para.run_ranges().filter(|(_, c)| set(c)).map(|(r, _)| r.len()).sum();
+                if (len == 0 && set(&para.mark)) || (len > 0 && covered * 2 > len) {
+                    para.format(0, len, &|c| clear(c))?;
+                    clear(&mut para.mark);
+                }
+            }
         }
     }
     s.pending = None;

@@ -1635,7 +1635,9 @@ impl Reader<'_> {
         if let Some(style) = wsp.child("wps:style") {
             let mut k = float.kept.as_deref().cloned().unwrap_or_default();
             k.style = Some(style.to_xml_ext());
-            let has_fill = sppr.is_some_and(|s| s.els().any(|e| matches!(e.name.as_str(), "a:noFill" | "a:solidFill" | "a:gradFill" | "a:blipFill" | "a:pattFill" | "a:grpFill")));
+            let has_fill = sppr.is_some_and(|s| {
+                s.els().any(|e| matches!(e.name.as_str(), "a:noFill" | "a:solidFill" | "a:gradFill" | "a:blipFill" | "a:pattFill" | "a:grpFill"))
+            });
             if !has_fill && style.child("a:fillRef").is_some() {
                 k.style_fill = Some(fill);
             }

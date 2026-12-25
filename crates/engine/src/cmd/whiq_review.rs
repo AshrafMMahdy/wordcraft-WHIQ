@@ -342,7 +342,6 @@ fn loc(p: &Pos) -> Value {
     super::pos_json(p)
 }
 
-
 /// One tracked change as the report gives it.
 struct Entry {
     id: String,

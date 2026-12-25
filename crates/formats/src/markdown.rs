@@ -4,7 +4,7 @@
 //! style), fenced and indented code (→ one Code paragraph per line), thematic breaks (→ a
 //! bottom-border paragraph), bullet and ordered lists (nested by indentation), GFM pipe tables,
 //! and inlines: emphasis/strong (the CommonMark delimiter algorithm), `~~strike~~`, code spans,
-//! inline links, autolinks, images (`data:` URIs become pictures, others their alt text),
+//! inline links, autolinks, images (`data:` URIs become pictures; a path, through [`import_with`]'s loader; others their alt text),
 //! backslash escapes, entities, `<br>` and `<a id>` anchors.
 //!
 //! Export writes the same constructs; pictures become `![alt](media-name)` placeholders.
@@ -39,6 +39,28 @@ pub fn import(text: &str) -> Document {
 /// [`import`] onto `page`: Markdown gives no page size (#1381).
 pub fn import_on(text: &str, page: &wordcraft_doc::SectionProps) -> Document {
     model::to_doc_in(&parse(text), page.clone())
+}
+
+/// A loader of the pictures a Markdown file links by a path (relative to the file's folder): the bytes, or `None`.
+pub type ImageLoader = Box<dyn Fn(&str) -> Option<std::sync::Arc<Vec<u8>>>>;
+
+thread_local! {
+    /// WHIQ (point 132): the loader [`import_with`] parses with.
+    static IMAGES: std::cell::RefCell<Option<ImageLoader>> = const { std::cell::RefCell::new(None) };
+}
+
+/// WHIQ (point 132): [`import_on`], loading the pictures linked by a path through `images` (as the HTML reader does): a picture
+/// beside the file comes in as a picture, not as its alt text. A link that does not load keeps its alt text.
+pub fn import_with(text: &str, page: &wordcraft_doc::SectionProps, images: ImageLoader) -> Document {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            IMAGES.with(|i| *i.borrow_mut() = None);
+        }
+    }
+    IMAGES.with(|i| *i.borrow_mut() = Some(images));
+    let _reset = Reset;
+    import_on(text, page)
 }
 
 /// Parse Markdown text into the flow model.
@@ -839,7 +861,10 @@ fn tokenize(s: &str, base: &Fmt, depth: usize) -> Vec<Node> {
                             .iter()
                             .filter_map(|x| if let Inline::Text(t, _) = x { Some(t.as_str()) } else { None })
                             .collect();
-                        match model::data_uri(&dest).and_then(|d| make_img(d, None, None, &alt)) {
+                        let bytes = model::data_uri(&dest)
+                            .map(std::sync::Arc::new)
+                            .or_else(|| IMAGES.with(|i| i.borrow().as_ref().and_then(|load| load(&dest))));
+                        match bytes.and_then(|d| make_img(d, None, None, &alt)) {
                             Some(im) => nodes.push(Node::Inl(Inline::Image(im))),
                             None => push_text(&mut nodes, &alt, base),
                         }

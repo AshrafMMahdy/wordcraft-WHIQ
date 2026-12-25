@@ -680,7 +680,11 @@ fn a_shape_moved_and_shadowed_keeps_its_name_and_its_style() {
             r#"<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="{id}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>{x}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="1270000" cy="762000"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="{id}" name="{name}"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="762000"/></a:xfrm><a:prstGeom prst="{prst}"><a:avLst/></a:prstGeom></wps:spPr><wps:style><a:lnRef idx="2"><a:schemeClr val="accent1"><a:shade val="15000"/></a:schemeClr></a:lnRef><a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef><a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef><a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></wps:style><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#
         )
     };
-    let doc = format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {ns}><w:body><w:p>{}{}<w:r><w:t>Shapes</w:t></w:r></w:p></w:body></w:document>"#, shape(1, "Cloud callout", "cloudCallout", 0), shape(2, "Star", "star5", 2_000_000));
+    let doc = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {ns}><w:body><w:p>{}{}<w:r><w:t>Shapes</w:t></w:r></w:p></w:body></w:document>"#,
+        shape(1, "Cloud callout", "cloudCallout", 0),
+        shape(2, "Star", "star5", 2_000_000)
+    );
     let path = dir.join("shapes.docx");
     {
         let f = std::fs::File::create(&path).unwrap();
@@ -701,11 +705,15 @@ fn a_shape_moved_and_shadowed_keeps_its_name_and_its_style() {
     let pane = tool(&mut s, "execute", json!({"command": "arrange.selectionPane", "params": {}}));
     let names: Vec<&str> = pane["result"].as_array().or(pane.as_array()).unwrap().iter().filter_map(|o| o["name"].as_str()).collect();
     assert_eq!(names, ["Cloud callout", "Star"], "the Selection Pane names them as the file does: {pane}");
-    tool(&mut s, "batch", json!({"commands": [
-        {"command": "select.objects", "params": {"index": 0}},
-        {"command": "shape.effects", "params": {"shadow": "offsetBottomRight"}},
-        {"command": "arrange.nudge", "params": {"dx": 12}}
-    ]}));
+    tool(
+        &mut s,
+        "batch",
+        json!({"commands": [
+            {"command": "select.objects", "params": {"index": 0}},
+            {"command": "shape.effects", "params": {"shadow": "offsetBottomRight"}},
+            {"command": "arrange.nudge", "params": {"dx": 12}}
+        ]}),
+    );
     let out = dir.join("shapes-out.docx");
     tool(&mut s, "save", json!({"path": out.to_str().unwrap(), "overwrite": true}));
     let mut z = zip::ZipArchive::new(std::fs::File::open(&out).unwrap()).unwrap();
@@ -716,7 +724,10 @@ fn a_shape_moved_and_shadowed_keeps_its_name_and_its_style() {
     let callout = &xml[xml.find("Cloud callout").unwrap()..xml.find(r#"name="Star""#).unwrap()];
     assert!(callout.contains("a:outerShdw"), "the new shadow: {callout}");
     let callout = &callout[..callout.find("</wps:wsp>").unwrap()];
-    assert!(!callout.contains("<a:ln>") && !callout.contains("<a:ln ") && !callout.contains("<a:solidFill"), "outline and fill still the style's, not fixed colours: {callout}");
+    assert!(
+        !callout.contains("<a:ln>") && !callout.contains("<a:ln ") && !callout.contains("<a:solidFill"),
+        "outline and fill still the style's, not fixed colours: {callout}"
+    );
     assert!(!xml.contains(r#"<wp:posOffset>0</wp:posOffset></wp:positionH>"#), "the callout moved: {xml}");
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -770,15 +781,26 @@ fn an_author_the_agent_sets_holds_and_the_persons_name_is_the_default() {
         ]})),
     );
     // a batch refused and rolled back (a text not found)
-    let r = call(&mut s, 9, "tools/call", json!({"name": "batch", "arguments": me(json!({"commands": [
-        {"command": "select.text", "params": {"text": "nowhere"}}, {"command": "text.insert", "params": {"text": "x"}}]}))}));
+    let r = call(
+        &mut s,
+        9,
+        "tools/call",
+        json!({"name": "batch", "arguments": me(json!({"commands": [
+        {"command": "select.text", "params": {"text": "nowhere"}}, {"command": "text.insert", "params": {"text": "x"}}]}))}),
+    );
     assert_eq!(r["result"]["isError"], true, "{r}");
     tool(&mut s, "execute", me(json!({"command": "select.text", "params": {"text": "beta"}})));
     tool(&mut s, "execute", me(json!({"command": "text.insert", "params": {"text": "Two"}})));
     assert_eq!(authors(&mut s), ["Subcontractor"], "every change in the agent's name");
     // another document: the person's name
     tool(&mut s, "new", me(json!({})));
-    tool(&mut s, "batch", me(json!({"commands": [{"command": "review.trackChanges", "params": {"value": true}}, {"command": "text.insert", "params": {"text": "Mine"}}]})));
+    tool(
+        &mut s,
+        "batch",
+        me(
+            json!({"commands": [{"command": "review.trackChanges", "params": {"value": true}}, {"command": "text.insert", "params": {"text": "Mine"}}]}),
+        ),
+    );
     assert_eq!(authors(&mut s), ["Bob Person"]);
     // back on the first, the agent sets the person's name: the default again (the next caller's name is used)
     tool(&mut s, "execute", me(json!({"command": "file.setAuthor", "params": {"name": "Bob Person"}, "document": "doc-1"})));
@@ -805,10 +827,21 @@ fn an_agents_author_survives_another_documents_close_and_a_refused_batch_keeps_n
     tool(&mut s, "execute", me(json!({"command": "file.setAuthor", "params": {"name": "Subcontractor"}, "document": "doc-1"})));
     tool(&mut s, "close", me(json!({"document": "doc-2", "discard": true})));
     // a refused batch that set another name keeps none of it
-    let r = call(&mut s, 9, "tools/call", json!({"name": "batch", "arguments": me(json!({"commands": [
-        {"command": "file.setAuthor", "params": {"name": "Consultant"}}, {"command": "select.text", "params": {"text": "nowhere"}}]}))}));
+    let r = call(
+        &mut s,
+        9,
+        "tools/call",
+        json!({"name": "batch", "arguments": me(json!({"commands": [
+        {"command": "file.setAuthor", "params": {"name": "Consultant"}}, {"command": "select.text", "params": {"text": "nowhere"}}]}))}),
+    );
     assert_eq!(r["result"]["isError"], true, "{r}");
-    tool(&mut s, "batch", me(json!({"commands": [{"command": "review.trackChanges", "params": {"value": true}}, {"command": "select.text", "params": {"text": "beta"}}, {"command": "text.insert", "params": {"text": "gamma"}}]})));
+    tool(
+        &mut s,
+        "batch",
+        me(
+            json!({"commands": [{"command": "review.trackChanges", "params": {"value": true}}, {"command": "select.text", "params": {"text": "beta"}}, {"command": "text.insert", "params": {"text": "gamma"}}]}),
+        ),
+    );
     let ch = tool(&mut s, "execute", me(json!({"command": "review.changeReport", "params": {}})));
     let names: std::collections::BTreeSet<&str> = ch["changes"].as_array().unwrap().iter().filter_map(|c| c["author"].as_str()).collect();
     assert_eq!(names.into_iter().collect::<Vec<_>>(), ["Subcontractor"], "{ch}");
@@ -840,6 +873,9 @@ fn a_new_documents_pdf_names_the_user_as_its_author() {
     let utf16: Vec<u8> = "Ann Example".encode_utf16().flat_map(|u| u.to_be_bytes()).collect();
     let hex: String = utf16.iter().map(|b| format!("{b:02X}")).collect();
     let text = String::from_utf8_lossy(&bytes);
-    assert!(text.contains("Ann Example") || bytes.windows(utf16.len()).any(|w| w == utf16.as_slice()) || text.to_uppercase().contains(&hex), "the PDF's Author");
+    assert!(
+        text.contains("Ann Example") || bytes.windows(utf16.len()).any(|w| w == utf16.as_slice()) || text.to_uppercase().contains(&hex),
+        "the PDF's Author"
+    );
     std::fs::remove_dir_all(&dir).ok();
 }
