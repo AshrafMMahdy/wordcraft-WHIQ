@@ -25,14 +25,15 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-fn instead(k: Kind) -> Option<String> {
+pub(crate) fn instead(k: Kind) -> Option<String> {
     Some(
         match k {
             Kind::LinkedMedia => "a picture goes into the document with insert.picture",
-            Kind::ExternalData => "a link to a web page or file is a click hyperlink (insert.hyperlink, or w:hyperlink in XML)",
+            Kind::ExternalData => "a link to a web page or file is a click hyperlink (insert.link, or w:hyperlink in XML)",
             Kind::Object | Kind::Control | Kind::Code | Kind::ExternalTemplate | Kind::AddIn => {
                 "WordCraft has no command for it either: macros, controls, embedded objects, templates and add-ins are not made by WordCraft"
             }
+            Kind::Protection => "review.restrict {stop: true, password} lifts the document's protection; protect it again after the write",
         }
         .to_string(),
     )
@@ -58,12 +59,88 @@ fn index(t: &Value, key: &str) -> Result<Option<usize>, CmdError> {
     }
 }
 
-/// The paths of the body's blocks (its children but the final w:sectPr), in order.
-fn blocks(pkg: &Package, part: &str) -> Result<Vec<String>, CmdError> {
+/// Where one of the body's blocks (as document.inspect numbers them) stands in the saved XML.
+enum Block {
+    One(String),
+    /// A framed drop cap and the paragraph it starts: one block, two paragraphs in the file.
+    DropCap(String, String),
+}
+
+/// The body's blocks, in order, as WordCraft reads them from its own save: a paragraph or a table is one; a
+/// content control, a custom XML or smart tag wrapper and an inserted or moved run of blocks give their content's
+/// blocks; mc:AlternateContent gives the blocks of the branch WordCraft reads; math straight in the body is a
+/// block of its own.
+fn blocks(pkg: &Package, part: &str) -> Result<Vec<Block>, CmdError> {
+    use ooxml_check::dom::Node;
+    const M: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+    const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
     let text = pkg.text(part).ok_or_else(|| fault("xml.read", format!("the saved document has no {part}")))?;
     let root = ooxml_check::dom::parse(&text, &[]).map_err(|e| fault("xml.read", e))?;
     let Some(body) = root.elems().find(|e| e.uri == W && e.local == "body") else { return Err(fault("xml.read", "the saved document has no w:body")) };
-    Ok(body.elems().filter(|e| !(e.uri == W && e.local == "sectPr")).filter_map(|e| ooxml_check::path_at(&root, e.start)).collect())
+    // the branch of mc:AlternateContent WordCraft's reader takes (docx read/story.rs children_of_choice)
+    const KNOWN: &[&str] = &["wps", "wpg", "wpc", "wpi", "w14", "w15", "wp14", "a14", "w16se", "w16cid", "w16", "w16cex", "w16sdtdh", "v", "m"];
+    fn chosen(ac: &Node) -> Option<&Node> {
+        let choices = || ac.elems().filter(|c| c.uri == MC && c.local == "Choice");
+        choices()
+            .find(|c| c.attr("", "Requires").unwrap_or("").split_whitespace().all(|r| KNOWN.contains(&r)))
+            .or_else(|| ac.elems().find(|c| c.uri == MC && c.local == "Fallback"))
+            .or_else(|| choices().next())
+    }
+    fn drop_cap(p: &Node) -> bool {
+        let ppr = p.elems().find(|e| e.uri == W && e.local == "pPr");
+        let framed = ppr.and_then(|x| x.elems().find(|e| e.uri == W && e.local == "framePr")).and_then(|f| f.attr(W, "dropCap")).is_some_and(|d| d != "none");
+        let section = ppr.is_some_and(|x| x.elems().any(|e| e.uri == W && e.local == "sectPr"));
+        fn text_len(n: &Node) -> usize {
+            if n.uri == W && n.local == "t" {
+                return n.text().len();
+            }
+            n.elems().map(text_len).sum()
+        }
+        framed && !section && text_len(p) <= 16
+    }
+    fn walk(n: &Node, root: &Node, out: &mut Vec<Block>, last_drop: &mut bool) -> Result<(), CmdError> {
+        for e in n.elems() {
+            let path = || ooxml_check::path_at(root, e.start).ok_or_else(|| fault("xml.read", "a block of the saved body has no path"));
+            match (e.uri.as_str(), e.local.as_str()) {
+                (W, "p") => {
+                    let this_drop = drop_cap(e);
+                    if *last_drop && !this_drop {
+                        if let Some(Block::One(first)) = out.pop() {
+                            out.push(Block::DropCap(first, path()?));
+                        }
+                    } else {
+                        out.push(Block::One(path()?));
+                    }
+                    *last_drop = this_drop;
+                    continue;
+                }
+                (W, "tbl") => out.push(Block::One(path()?)),
+                (W, "sdt") => {
+                    if let Some(c) = e.elems().find(|c| c.uri == W && c.local == "sdtContent") {
+                        walk(c, root, out, last_drop)?;
+                    }
+                    continue;
+                }
+                (W, "customXml" | "smartTag" | "ins" | "moveTo") => {
+                    walk(e, root, out, last_drop)?;
+                    continue;
+                }
+                (MC, "AlternateContent") => {
+                    if let Some(c) = chosen(e) {
+                        walk(c, root, out, last_drop)?;
+                    }
+                    continue;
+                }
+                (M, "oMathPara" | "oMath") => out.push(Block::One(path()?)),
+                _ => continue,
+            }
+            *last_drop = false;
+        }
+        Ok(())
+    }
+    let mut out = vec![];
+    walk(body, &root, &mut out, &mut false)?;
+    Ok(out)
 }
 
 /// Header or footer parts in the order the document's sections name them.
@@ -99,7 +176,13 @@ fn resolve(s: &Session, pkg: &Package, t: &Value) -> Result<Vec<(String, Option<
         if b.len() != s.doc.body.len() {
             return Err(fault("xml.read", format!("the saved body has {} blocks where the document has {}", b.len(), s.doc.body.len())));
         }
-        b.get(i).map(|p| (main.clone(), Some(p.clone()))).ok_or_else(|| CmdError::Params(format!("there is no block {i}: the body has {} (from 0)", b.len())))
+        match b.get(i) {
+            Some(Block::One(p)) => Ok((main.clone(), Some(p.clone()))),
+            Some(Block::DropCap(a, b)) => Err(CmdError::Params(format!(
+                "block {i} is a drop cap and the paragraph it starts, two paragraphs in the file ({a} and {b}): name each with {{part, path}}"
+            ))),
+            None => Err(CmdError::Params(format!("there is no block {i}: the body has {} (from 0)", b.len()))),
+        }
     };
     if let Some(i) = index(t, "block")? {
         return Ok(vec![body_block(i)?]);
@@ -160,6 +243,12 @@ fn read(s: &mut Session, v: &Value) -> CmdResult {
 
 fn write(s: &mut Session, v: &Value) -> CmdResult {
     const CMD: &str = "xml.write";
+    // Restrict Editing to tracked changes records every edit as one; an XML write is not recorded
+    if s.doc.settings.protection.as_deref() == Some("trackedChanges") {
+        return Err(CmdError::Disabled(format!(
+            "{CMD}: the document's protection records every edit as a tracked change, and an XML write is not one: make the change with a command, or lift the protection with review.restrict {{stop: true, password}} first"
+        )));
+    }
     let pkg = package(s, CMD)?;
     let ts = targets_of(v)?;
     if ts.is_empty() {
@@ -185,6 +274,10 @@ fn write(s: &mut Session, v: &Value) -> CmdResult {
             lost.join("; ")
         )));
     }
+    let broken = ooxml_check::resaved(&pkg, &applied, &saved);
+    if !broken.is_empty() {
+        return Err(fault(CMD, format!("WordCraft's own save of what was written breaks Word's schema ({})", broken.join("; "))));
+    }
     let collateral = ooxml_check::differing(&pkg, &saved, &applied.changed);
     if !collateral.is_empty() {
         return Err(fault(CMD, format!("reading the written document back would also change {}", collateral.join(", "))));
@@ -192,11 +285,15 @@ fn write(s: &mut Session, v: &Value) -> CmdResult {
     let revisions: serde_json::Map<String, Value> =
         applied.changed.iter().filter_map(|part| saved.data.get(part).map(|b| (part.clone(), Value::String(ooxml_check::revision(b))))).collect();
     let written: Vec<Value> = writes.iter().map(|w| json!({"part": w.part, "path": w.path})).collect();
+    let mut notes = applied.notes.clone();
+    if s.doc.settings.track_changes {
+        notes.push("Track Changes is on, and an XML write is not recorded as a tracked change: only w:ins and w:del the XML holds itself show as changes".into());
+    }
     s.doc = doc;
     s.clamp_selection();
     let mut out = json!({"written": written, "revisions": revisions});
-    if !applied.notes.is_empty() {
-        out["notes"] = json!(applied.notes);
+    if !notes.is_empty() {
+        out["notes"] = json!(notes);
     }
     Ok(out)
 }

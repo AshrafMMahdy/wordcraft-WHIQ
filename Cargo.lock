@@ -2864,7 +2864,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 [[package]]
 name = "ooxml-check"
 version = "0.1.0"
-source = "git+https://github.com/AshrafMMahdy/deckcraft-WHIQ?rev=8ad9ef731403db713fc082ce0ea1cff141273a12#8ad9ef731403db713fc082ce0ea1cff141273a12"
+source = "git+https://github.com/AshrafMMahdy/deckcraft-WHIQ?rev=7c112d035bfc834e1738c20d43840c1a1cc258be#7c112d035bfc834e1738c20d43840c1a1cc258be"
 dependencies = [
  "flate2",
  "quick-xml",

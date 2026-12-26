@@ -7643,7 +7643,7 @@ fn xml_read_and_write_cover_what_no_command_does() {
     assert!(e.contains("`w:b` is not allowed here (after `w:i`)"), "{e}");
     let field = r#"<w:p><w:fldSimple w:instr=" INCLUDETEXT &quot;C:\\x.docx&quot; "><w:r><w:t>x</w:t></w:r></w:fldSimple></w:p>"#;
     let e = s.run("xml.write", &json!({"targets": [{"block": 1, "revision": r, "xml": field}]})).unwrap_err().to_string();
-    assert!(e.contains("the field INCLUDETEXT") && e.contains("insert.hyperlink"), "{e}");
+    assert!(e.contains("the field INCLUDETEXT") && e.contains("insert.link"), "{e}");
     assert_eq!(wordcraft_docx::write(&s.doc).unwrap(), before, "nothing changed");
     // a block deleted; the styles part by its story
     s.run("xml.write", &json!({"targets": [{"block": 1, "revision": r, "xml": ""}]})).unwrap();
@@ -7657,5 +7657,61 @@ fn xml_read_and_write_cover_what_no_command_does() {
         let Some(ty) = ct.as_deref().and_then(|c| sc.root_of(c)) else { continue };
         let root = ooxml_check::dom::parse(&pkg.text(&part).unwrap(), &[]).unwrap();
         assert_eq!(ooxml_check::validate::part(sc, &root, ty), vec![], "{part}");
+    }
+}
+
+#[test]
+fn xml_write_review_cases_content_controls_several_blocks_fields_and_protection() {
+    use serde_json::json;
+    let mut s = Session::new(wordcraft_doc::Document::default());
+    s.run("text.insert", &json!({"text": "One"})).unwrap();
+    let body = s.run("xml.read", &json!({"targets": [{"story": "body"}]})).unwrap()["targets"][0].clone();
+    // a content control holding two paragraphs: two blocks, each found inside the control
+    let w = body["xml"].as_str().unwrap();
+    let sdt = r#"<w:sdt><w:sdtPr><w:id w:val="7"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Two</w:t></w:r></w:p><w:p><w:r><w:t>Three</w:t></w:r></w:p></w:sdtContent></w:sdt>"#;
+    let at = w.find("<w:sectPr").unwrap_or_else(|| w.find("</w:body>").unwrap());
+    let with = format!("{}{sdt}{}", &w[..at], &w[at..]);
+    let r = s.run("xml.write", &json!({"targets": [{"story": "body", "revision": body["revision"], "xml": with}]}));
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(s.doc.body.len(), 3);
+    let b2 = s.run("xml.read", &json!({"targets": [{"block": 2}]})).unwrap()["targets"][0].clone();
+    assert_eq!(b2["path"], "/w:document/w:body/w:sdt/w:sdtContent/w:p[2]", "{b2}");
+    // two blocks in one call, the first made longer: each lands where it was written
+    let b = s.run("xml.read", &json!({"targets": [{"block": 0}, {"block": 1}]})).unwrap()["targets"].clone();
+    let r = s.run(
+        "xml.write",
+        &json!({"targets": [
+            {"block": 0, "revision": b[0]["revision"], "xml": "<w:p><w:r><w:t>One, made a good deal longer than it was</w:t></w:r></w:p>"},
+            {"block": 1, "revision": b[1]["revision"], "xml": "<w:p><w:r><w:t>Second!</w:t></w:r></w:p>"}
+        ]}),
+    );
+    assert!(r.is_ok(), "{r:?}");
+    // the revision the write answers is the one the part has now
+    let now = s.run("xml.read", &json!({"targets": [{"story": "body"}]})).unwrap()["targets"][0]["revision"].clone();
+    assert_eq!(r.unwrap()["revisions"]["word/document.xml"], now);
+    // a field whose type is split across runs, and one typed by a nested QUOTE: refused
+    let b0 = s.run("xml.read", &json!({"targets": [{"block": 0}]})).unwrap()["targets"][0].clone();
+    let fc = |t: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{t}"/></w:r>"#);
+    let it = |t: &str| format!(r#"<w:r><w:instrText xml:space="preserve">{t}</w:instrText></w:r>"#);
+    let split = format!("<w:p>{}{}{}{}{}</w:p>", fc("begin"), it(" INCLUDEPIC"), it("TURE \"http://x/a.png\" "), fc("separate"), fc("end"));
+    let e = s.run("xml.write", &json!({"targets": [{"block": 0, "revision": b0["revision"], "xml": split}]})).unwrap_err().to_string();
+    assert!(e.contains("INCLUDEPICTURE") && e.contains("refused in an XML write"), "{e}");
+    let nested = format!("<w:p>{}{}{}{}{}{}{}{}</w:p>", fc("begin"), fc("begin"), it(" QUOTE 68 68 69 65 85 84 79 "), fc("separate"), fc("end"), it(" c:\\\\x.exe "), fc("separate"), fc("end"));
+    let e = s.run("xml.write", &json!({"targets": [{"block": 0, "revision": b0["revision"], "xml": nested}]})).unwrap_err().to_string();
+    assert!(e.contains("nested at its start"), "{e}");
+    // protection that records every edit as a tracked change: an XML write is refused
+    s.doc.settings.protection = Some("trackedChanges".into());
+    let e = s.run("xml.write", &json!({"targets": [{"block": 0, "revision": b0["revision"], "xml": "<w:p/>"}]})).unwrap_err().to_string();
+    assert!(e.contains("records every edit as a tracked change") && e.contains("review.restrict"), "{e}");
+    s.doc.settings.protection = None;
+    // every command a refusal names exists
+    use ooxml_check::Kind;
+    for k in [Kind::Object, Kind::Control, Kind::Code, Kind::LinkedMedia, Kind::ExternalData, Kind::ExternalTemplate, Kind::AddIn, Kind::Protection] {
+        let text = crate::cmd::xml::instead(k).unwrap_or_default();
+        for w in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.')).map(|w| w.trim_end_matches('.')) {
+            if w.contains('.') && w.starts_with(|c: char| c.is_ascii_lowercase()) {
+                assert!(s.registry.get(w).is_some(), "{k:?} names {w}");
+            }
+        }
     }
 }
