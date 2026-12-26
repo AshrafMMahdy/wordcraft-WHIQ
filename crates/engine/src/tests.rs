@@ -7461,6 +7461,7 @@ fn a_replace_that_only_finds_changes_nothing() {
     let first = run(&mut s, "edit.replace", json!({"text": "April 2026", "with": "June 2026"}));
     assert_eq!(first["replaced"], 0, "{first}");
     assert_eq!(first["selected_next"], true);
+    assert!(first["note"].as_str().is_some_and(|n| n.starts_with("Nothing was replaced: no match was selected, so this press selected the next one")), "{first}");
     assert_eq!(text(&s), "Programme to April 2026.");
     assert_eq!((s.rev(), s.can_undo()), (rev, undo), "a find is no edit");
     let second = run(&mut s, "edit.replace", json!({"text": "April 2026", "with": "June 2026"}));
@@ -7471,6 +7472,8 @@ fn a_replace_that_only_finds_changes_nothing() {
     let rev = s.rev();
     let none = run(&mut s, "edit.replace", json!({"text": "May 2026", "with": "x"}));
     assert_eq!((none["replaced"].clone(), none["selected_next"].clone(), none["remaining"].clone()), (json!(0), json!(false), json!(0)));
+    assert_eq!(none["note"], "Nothing was replaced: the text is not in this part of the document.");
+    assert!(second.get("note").is_none(), "a press that replaced says nothing more");
     assert_eq!(s.rev(), rev);
     // Replace All with no match: no edit either
     assert_eq!(run(&mut s, "edit.replaceAll", json!({"text": "May 2026", "with": "x"}))["replaced"], 0);
@@ -7587,9 +7590,14 @@ fn the_half_rule_counts_characters() {
 fn markdown_opens_with_the_pictures_it_links() {
     let root = scratch_dir("md-pictures");
     std::fs::write(root.join("site-photo.png"), tiny_png()).unwrap();
-    let md = "# Report\n\n![Site photo](site-photo.png)\n\n![Site photo: level 1 frame](site-photo.png)\n\n![Frame](./site-photo.png)\n\n![Missing](gone.png)\n";
+    let md = "# Report\n\n![Site photo](site-photo.png)\n\n![Site photo: level 1 frame](site-photo.png)\n\n![Frame](./site-photo.png)\n\n![Missing](gone.png)\n\n![Web](https://example.com/a.png) ![Web2](https://example.com/b.png)\n";
     std::fs::write(root.join("report.md"), md).unwrap();
+    let _ = wordcraft_doc::notes::take();
     let doc = crate::io::open_path(&root.join("report.md"));
+    // what did not come in is said: the missing file by name, the web addresses once for all
+    let notes = wordcraft_doc::notes::take();
+    assert!(notes.iter().any(|n| n == "picture gone.png was not loaded: no such file in the document's folder (a picture outside that folder is not read); its alt text is kept"), "{notes:?}");
+    assert!(notes.iter().any(|n| n.starts_with("2 pictures linked by a web address were not loaded")), "{notes:?}");
     let _ = std::fs::remove_dir_all(&root);
     let doc = doc.unwrap();
     let paras: Vec<&wordcraft_doc::Paragraph> = doc.body.iter().filter_map(|b| b.as_para()).collect();

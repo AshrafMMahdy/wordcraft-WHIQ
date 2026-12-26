@@ -491,42 +491,71 @@ pub(crate) struct LocalImages {
     /// Bytes the document may still load.
     left: std::cell::Cell<u64>,
     cache: std::cell::RefCell<Vec<(std::path::PathBuf, std::sync::Arc<Vec<u8>>)>>,
+    /// Pictures linked by a web address (not fetched): said in one note when the reading ends.
+    web: std::cell::Cell<usize>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for LocalImages {
+    fn drop(&mut self) {
+        let n = self.web.get();
+        if n > 0 {
+            wordcraft_doc::notes::note(format!(
+                "{n} {} linked by a web address {} not loaded (a web address is not fetched); {} alt text is kept — save the pictures beside the file and link them by name",
+                if n == 1 { "picture" } else { "pictures" },
+                if n == 1 { "was" } else { "were" },
+                if n == 1 { "its" } else { "their" }
+            ));
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl LocalImages {
-    /// Largest picture file read.
-    const MAX_FILE: u64 = 256 << 20;
-    /// Picture bytes one document may load, counting every reference.
-    const BUDGET: u64 = 1 << 30;
     /// Files whose bytes are kept for further references.
     const CACHE: usize = 64;
 
+    /// WHIQ (rules check of point 132): a picture file is read when it fits the process's memory budget (the agreed one,
+    /// --max-memory-mb), with no number of its own; the pictures of a page past an eighth of the budget go to disk (media.rs),
+    /// so a page holds as many as it links. (It was 256 MB a file and 1 GB a page, numbers nobody had agreed.)
     pub(crate) fn new(dir: &std::path::Path) -> LocalImages {
-        LocalImages::with_limits(dir, LocalImages::MAX_FILE, LocalImages::BUDGET)
+        LocalImages::with_limits(dir, wordcraft_doc::memory::budget(), u64::MAX)
     }
 
     pub(crate) fn with_limits(dir: &std::path::Path, max_file: u64, budget: u64) -> LocalImages {
         let dir = if dir.as_os_str().is_empty() { std::path::Path::new(".") } else { dir };
-        LocalImages { dir: std::fs::canonicalize(dir).ok(), max_file, left: std::cell::Cell::new(budget), cache: Default::default() }
+        LocalImages { dir: std::fs::canonicalize(dir).ok(), max_file, left: std::cell::Cell::new(budget), cache: Default::default(), web: Default::default() }
     }
 
     /// Bytes of the file `src` names, or `None` when it isn't a regular file inside the folder,
     /// is too large, or the budget is spent.
     pub(crate) fn load(&self, src: &str) -> Option<std::sync::Arc<Vec<u8>>> {
-        let path = self.resolve(src)?;
+        // a picture that does not come in is said, with why (its alt text stands in its place)
+        let left_out = |why: &str| wordcraft_doc::notes::note(format!("picture {src} was not loaded: {why}; its alt text is kept"));
+        let Some(path) = self.resolve(src) else {
+            if src.contains("://") || src.starts_with("//") {
+                self.web.set(self.web.get() + 1); // said once for all of them, when the reading ends (Drop)
+            } else {
+                left_out("no such file in the document's folder (a picture outside that folder is not read)");
+            }
+            return None;
+        };
         let cached = self.cache.borrow().iter().find(|(p, _)| *p == path).map(|(_, d)| d.clone());
         if let Some(data) = cached {
             self.charge(data.len())?;
             return Some(data);
         }
         let limit = self.max_file.min(self.left.get());
-        let bytes = read_regular_file(&path, limit)?;
+        let Some(bytes) = read_regular_file(&path, limit) else {
+            left_out("it is not a regular file that can be read");
+            return None;
+        };
         // What was read is spent even when it's over the limit.
         // (item 26: a picture left out at these limits is said in the answer of the call that opened the page)
         let said = || {
             wordcraft_doc::notes::note(format!(
-                "picture {src} was not loaded: a picture file is read up to 256 MB, and a page's pictures up to 1 GB in all"
+                "picture {src} was not loaded: read whole it would not fit this process's memory budget ({} MiB, --max-memory-mb); its alt text is kept — use a smaller picture or raise the budget",
+                self.max_file >> 20
             ))
         };
         if self.charge(bytes.len()).is_none() {

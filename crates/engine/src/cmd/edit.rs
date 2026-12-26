@@ -627,7 +627,16 @@ fn replace(s: &mut Session, v: &Value) -> CmdResult {
     // WHIQ (point 130): a press that only found the next match changed nothing (no change reported, no undo step)
     s.unchanged = replaced == 0;
     let found = step(s, 1).is_ok();
-    Ok(json!({"replaced": replaced, "selected_next": found, "remaining": search(s, story)?.len()}))
+    let mut out = json!({"replaced": replaced, "selected_next": found, "remaining": search(s, story)?.len()});
+    // what was not done, why, and the next step (the press that only finds is Word's, and easy to take for a failed replace)
+    if replaced == 0 {
+        out["note"] = json!(if found {
+            "Nothing was replaced: no match was selected, so this press selected the next one (Word's Replace button). Call edit.replace again to replace it, or edit.replaceAll for every match."
+        } else {
+            "Nothing was replaced: the text is not in this part of the document."
+        });
+    }
+    Ok(out)
 }
 
 /// Every match replaced, last first so earlier positions stay valid (one undo step). A `\r` in
