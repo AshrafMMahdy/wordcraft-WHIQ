@@ -197,7 +197,18 @@ pub fn check_read(path: &str) -> Result<(), String> {
 
 /// May `path` be written here? Always, without roots in force.
 pub fn check_write(path: &str) -> Result<(), String> {
-    current().map_or(Ok(()), |r| r.check(path, Access::Write))
+    let Some(roots) = current() else { return Ok(()) };
+    roots.check(path, Access::Write)?;
+    // WHIQ (point 154): a write into a folder the write root does not hold yet makes that folder, inside the root only (the check
+    // above holds the whole path there): the agent names a folder of the chat's outputs, which the engine's own folder lacks until
+    // something is written into it — before, the write failed with "cannot find the path specified" (PdfCraft already did this)
+    let resolved = resolve(path)?;
+    if let Some(parent) = resolved.parent()
+        && !parent.exists()
+    {
+        std::fs::create_dir_all(parent).map_err(|e| format!("automation path rejected: the folder {} could not be made: {e}", parent.display()))?;
+    }
+    Ok(())
 }
 
 /// WHIQ: what a save does to a file already at its destination (#contract item 6).
@@ -375,6 +386,19 @@ mod tests {
 
     fn s(p: PathBuf) -> String {
         p.to_string_lossy().into_owned()
+    }
+
+    /// WHIQ (point 154): a write into a folder the write root does not hold yet makes it there; outside the root, nothing is made.
+    #[test]
+    fn a_write_makes_its_missing_folder_inside_the_write_root() {
+        let (base, roots) = folders("mkdir");
+        let target = base.join("out/notes/deeper/x.md");
+        confine(Some(&roots), || check_write(&s(target.clone()))).unwrap();
+        assert!(base.join("out/notes/deeper").is_dir(), "the folder is made");
+        let outside = base.join("outside/made/x.md");
+        assert!(confine(Some(&roots), || check_write(&s(outside.clone()))).is_err());
+        assert!(!base.join("outside/made").exists(), "nothing is made outside the root");
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]
