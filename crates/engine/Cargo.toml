@@ -9,7 +9,7 @@ description = "WordCraft engine: session, selection, undo, the command registry 
 workspace = true
 
 [dependencies]
-ooxml-check = { git = "https://github.com/AshrafMMahdy/deckcraft-WHIQ", rev = "a80c8207f1b4f8ba7a4490be0c2d16c2772f6817" }
+ooxml-check = { git = "https://github.com/AshrafMMahdy/deckcraft-WHIQ", rev = "aacaa4707d3ada3a5dc7a58ac9a5b9af87d2da71" }
 wordcraft-geom = { workspace = true }
 wordcraft-doc = { workspace = true }
 wordcraft-fonts = { workspace = true }
