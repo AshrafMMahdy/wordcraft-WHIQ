@@ -115,21 +115,22 @@ fn blocks(pkg: &Package, part: &str) -> Result<Vec<Block>, CmdError> {
                     continue;
                 }
                 (W, "tbl") => out.push(Block::One(path()?)),
+                // a content control, a wrapper and an alternative are read into blocks of their own (a drop cap
+                // before them does not merge into them); an inserted or moved run of blocks is read in line
                 (W, "sdt") => {
                     if let Some(c) = e.elems().find(|c| c.uri == W && c.local == "sdtContent") {
-                        walk(c, root, out, last_drop)?;
+                        walk(c, root, out, &mut false)?;
                     }
-                    continue;
                 }
-                (W, "customXml" | "smartTag" | "ins" | "moveTo") => {
+                (W, "customXml" | "smartTag") => walk(e, root, out, &mut false)?,
+                (W, "ins" | "moveTo") => {
                     walk(e, root, out, last_drop)?;
                     continue;
                 }
                 (MC, "AlternateContent") => {
                     if let Some(c) = chosen(e) {
-                        walk(c, root, out, last_drop)?;
+                        walk(c, root, out, &mut false)?;
                     }
-                    continue;
                 }
                 (M, "oMathPara" | "oMath") => out.push(Block::One(path()?)),
                 _ => continue,

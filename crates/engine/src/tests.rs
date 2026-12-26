@@ -7699,6 +7699,17 @@ fn xml_write_review_cases_content_controls_several_blocks_fields_and_protection(
     let nested = format!("<w:p>{}{}{}{}{}{}{}{}</w:p>", fc("begin"), fc("begin"), it(" QUOTE 68 68 69 65 85 84 79 "), fc("separate"), fc("end"), it(" c:\\\\x.exe "), fc("separate"), fc("end"));
     let e = s.run("xml.write", &json!({"targets": [{"block": 0, "revision": b0["revision"], "xml": nested}]})).unwrap_err().to_string();
     assert!(e.contains("nested at its start"), "{e}");
+    // a drop cap and the paragraph it starts are one block, two paragraphs in the file: named as two
+    let body = s.run("xml.read", &json!({"targets": [{"story": "body"}]})).unwrap()["targets"][0].clone();
+    let w = body["xml"].as_str().unwrap();
+    let (open, close) = (w.find("<w:body>").unwrap() + "<w:body>".len(), w.find("<w:sectPr").unwrap_or_else(|| w.find("</w:body>").unwrap()));
+    let drop = r#"<w:p><w:pPr><w:framePr w:dropCap="drop" w:lines="3" w:wrap="around" w:vAnchor="text" w:hAnchor="text"/></w:pPr><w:r><w:t>O</w:t></w:r></w:p><w:p><w:r><w:t>nce upon a time</w:t></w:r></w:p>"#;
+    let with = format!("{}{drop}{}", &w[..open], &w[close..]);
+    s.run("xml.write", &json!({"targets": [{"story": "body", "revision": body["revision"], "xml": with}]})).unwrap();
+    assert_eq!(s.doc.body.len(), 1, "the drop cap merges into its paragraph");
+    let e = s.run("xml.read", &json!({"targets": [{"block": 0}]})).unwrap_err().to_string();
+    assert!(e.contains("a drop cap and the paragraph it starts"), "{e}");
+    s.run("edit.undo", &json!({})).unwrap();
     // protection that records every edit as a tracked change: an XML write is refused
     s.doc.settings.protection = Some("trackedChanges".into());
     let e = s.run("xml.write", &json!({"targets": [{"block": 0, "revision": b0["revision"], "xml": "<w:p/>"}]})).unwrap_err().to_string();
