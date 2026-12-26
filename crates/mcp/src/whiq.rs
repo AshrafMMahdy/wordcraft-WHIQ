@@ -347,7 +347,8 @@ const EXECUTE_DESC: &str = "Run any WordCraft command by id with its params — 
 finds them and says their params). E.g. {\"command\": \"format.bold\"}, {\"command\": \"insert.table\", \"params\": {\"rows\": 3, \
 \"cols\": 4}}, {\"command\": \"text.insert\", \"params\": {\"paragraphs\": [\"First\", \"Second\"]}}. A command that changes nothing \
 (a find, a list) pages its answer by size (continue_from). Creating, opening, saving and closing are the tools new / open / \
-save / close.";
+save / close. For an edit no command makes, xml.read and xml.write edit the file's XML directly (checked as Word reads it, all or \
+nothing, one undo step) — a command first.";
 
 const BATCH_DESC: &str = "Run many commands in one call, in order: each item is {command, params} as for execute. One command \
 failing undoes the whole batch (the document is as it was before the call) and the error says which failed (`failed_at`, `results`): \
@@ -760,7 +761,7 @@ fn reads_only(id: &str) -> bool {
 /// (item 29.8) The commands that only read: the one the read-only tool it replaced ran (get_text). The engine's own flag
 /// (`mutates: false`) is not this: it is also set on undo, styles.apply, file.saveAs and other commands that change the document
 /// or write a file.
-pub const READ_COMMANDS: &[&str] = &["document.text", "review.changeReport"]; // (item 64: the change list, as the `changes` tool's was)
+pub const READ_COMMANDS: &[&str] = &["document.text", "review.changeReport", "xml.read"]; // (item 64: the change list, as the `changes` tool's was)
 
 /// (item 29.8) `_meta["whiq/reads_when"]`: the values of an argument with which a call only reads (every value at the path one of
 /// them; `null`: the argument left out). The platform lets a planning chat and its read-only advisor make such a call.

@@ -190,6 +190,12 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value) -> ToolResult {
                     if !not_shown.is_empty() {
                         out["not_shown"] = Value::Array(not_shown);
                     }
+                    // WHIQ (point 157): a search that finds no command names the way out
+                    if total == 0 && !q.is_empty() {
+                        out["note"] = json!(format!(
+                            "no command matches \"{q}\": search other words, or edit the file's XML with xml.read and xml.write (for what no command does)"
+                        ));
+                    }
                     ToolResult::json(&out)
                 }
                 Ok(v) => ToolResult::json(&v),

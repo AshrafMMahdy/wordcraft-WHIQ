@@ -22,6 +22,7 @@ mod wordml2003;
 mod wordml2003_write;
 mod write;
 mod xml;
+pub use xml::MAX_DEPTH as XML_MAX_DEPTH;
 
 pub use chart_spec::{chart_items, chart_xml};
 pub use crypt::{

@@ -583,8 +583,8 @@ fn the_calls_that_only_read_are_declared() {
     let mut s = Server::new(Box::new(Headless::default()));
     let tools = call(&mut s, 1, "tools/list", json!({}));
     let def = |n: &str| tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == n).cloned().unwrap();
-    assert_eq!(def("execute")["_meta"]["whiq/reads_when"], json!({"command": ["document.text", "review.changeReport"]}));
-    assert_eq!(def("batch")["_meta"]["whiq/reads_when"], json!({"commands[].command": ["document.text", "review.changeReport"]}));
+    assert_eq!(def("execute")["_meta"]["whiq/reads_when"], json!({"command": ["document.text", "review.changeReport", "xml.read"]}));
+    assert_eq!(def("batch")["_meta"]["whiq/reads_when"], json!({"commands[].command": ["document.text", "review.changeReport", "xml.read"]}));
     assert!(def("save")["_meta"].get("whiq/reads_when").is_none());
     tool(&mut s, "new", json!({}));
     tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "Alpha"}}));

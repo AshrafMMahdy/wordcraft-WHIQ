@@ -7608,3 +7608,54 @@ fn markdown_opens_with_the_pictures_it_links() {
     assert_eq!(pictures, 3, "the three links that load are pictures");
     assert!(paras.iter().any(|p| p.plain_text().contains("Missing")), "the missing one keeps its alt text");
 }
+
+/// WHIQ (point 157): the XML way out in WordCraft — a Word glow on text no command sets is written by XML, kept, read into the
+/// model and undone; refusals (out of Word's order, a field that fetches from outside, a stale revision) change nothing; a block is
+/// deleted; the styles part is read by its story; the document WordCraft saves passes the schema check itself.
+#[test]
+fn xml_read_and_write_cover_what_no_command_does() {
+    use serde_json::json;
+    let mut s = Session::new(wordcraft_doc::Document::default());
+    s.run("text.insert", &json!({"text": "Glow"})).unwrap();
+    s.run("text.newParagraph", &json!({})).unwrap();
+    s.run("text.insert", &json!({"text": "Second"})).unwrap();
+    let parts = s.run("xml.read", &json!({})).unwrap();
+    assert!(parts["parts"].as_array().unwrap().iter().any(|p| p["part"] == "word/document.xml"), "{parts}");
+    let b0 = s.run("xml.read", &json!({"targets": [{"block": 0}]})).unwrap()["targets"][0].clone();
+    assert_eq!(b0["path"], "/w:document/w:body/w:p");
+    let glow = r#"<w:p><w:r><w:rPr><w14:glow xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" w14:rad="63500"><w14:srgbClr w14:val="FFC000"/></w14:glow></w:rPr><w:t>Glow</w:t></w:r></w:p>"#;
+    let w = json!({"targets": [{"block": 0, "revision": b0["revision"], "xml": glow}]});
+    s.run("xml.write", &w).unwrap();
+    let saved = wordcraft_docx::write(&s.doc).unwrap();
+    let pkg = ooxml_check::Package::from_zip(&saved).unwrap();
+    assert!(pkg.text("word/document.xml").unwrap().contains(r#"<w14:glow w14:rad="63500"><w14:srgbClr w14:val="FFC000"/></w14:glow>"#));
+    s.run("edit.undo", &json!({})).unwrap();
+    let pkg = ooxml_check::Package::from_zip(&wordcraft_docx::write(&s.doc).unwrap()).unwrap();
+    assert!(!pkg.text("word/document.xml").unwrap().contains("w14:glow"), "undo takes it back");
+    s.run("edit.redo", &json!({})).unwrap();
+    let e = s.run("xml.write", &w).unwrap_err().to_string();
+    assert!(e.contains("has changed since it was read") && e.contains("nothing was changed"), "{e}");
+    let before = wordcraft_docx::write(&s.doc).unwrap();
+    let rev = |s: &mut Session, b: usize| s.run("xml.read", &json!({"targets": [{"block": b}]})).unwrap()["targets"][0]["revision"].clone();
+    let r = rev(&mut s, 1);
+    let order = r#"<w:p><w:r><w:rPr><w:i/><w:b/></w:rPr><w:t>Second</w:t></w:r></w:p>"#;
+    let e = s.run("xml.write", &json!({"targets": [{"block": 1, "revision": r, "xml": order}]})).unwrap_err().to_string();
+    assert!(e.contains("`w:b` is not allowed here (after `w:i`)"), "{e}");
+    let field = r#"<w:p><w:fldSimple w:instr=" INCLUDETEXT &quot;C:\\x.docx&quot; "><w:r><w:t>x</w:t></w:r></w:fldSimple></w:p>"#;
+    let e = s.run("xml.write", &json!({"targets": [{"block": 1, "revision": r, "xml": field}]})).unwrap_err().to_string();
+    assert!(e.contains("the field INCLUDETEXT") && e.contains("insert.hyperlink"), "{e}");
+    assert_eq!(wordcraft_docx::write(&s.doc).unwrap(), before, "nothing changed");
+    // a block deleted; the styles part by its story
+    s.run("xml.write", &json!({"targets": [{"block": 1, "revision": r, "xml": ""}]})).unwrap();
+    assert_eq!(s.doc.body.len(), 1);
+    let st = s.run("xml.read", &json!({"targets": [{"story": "styles"}]})).unwrap()["targets"][0].clone();
+    assert!(st["xml"].as_str().unwrap().contains("<w:styles"), "{st}");
+    // the document WordCraft saves passes the schema check itself
+    let pkg = ooxml_check::Package::from_zip(&wordcraft_docx::write(&s.doc).unwrap()).unwrap();
+    let sc = ooxml_check::schema::schema();
+    for (part, ct) in ooxml_check::parts(&pkg) {
+        let Some(ty) = ct.as_deref().and_then(|c| sc.root_of(c)) else { continue };
+        let root = ooxml_check::dom::parse(&pkg.text(&part).unwrap(), &[]).unwrap();
+        assert_eq!(ooxml_check::validate::part(sc, &root, ty), vec![], "{part}");
+    }
+}

@@ -777,7 +777,7 @@ impl Writer<'_> {
                 w.empty("wp:cNvGraphicFramePr", &[]);
                 w.open("a:graphic", &[]);
                 w.open("a:graphicData", &[("uri", "http://schemas.openxmlformats.org/drawingml/2006/picture")]);
-                self.pic(w, o, &file, (0.0, 0.0), rels);
+                self.pic(w, o, &file, (0.0, 0.0), rels, false);
                 w.close("a:graphicData");
                 w.close("a:graphic");
                 w.close(if float.wrap == Wrap::Inline { "wp:inline" } else { "wp:anchor" });
@@ -868,7 +868,7 @@ impl Writer<'_> {
                     match &c.obj {
                         InlineObject::Image { media, .. } => {
                             if let Some(file) = self.media_files.get(media).cloned() {
-                                self.pic(w, &c.obj, &file, at, rels);
+                                self.pic(w, &c.obj, &file, at, rels, true);
                             }
                         }
                         InlineObject::Shape { extra, .. } => {
@@ -1098,14 +1098,18 @@ impl Writer<'_> {
         run(w, &|w| w.empty("w:fldChar", &[("w:fldCharType", "separate")]));
     }
 
-    /// A picture's `pic:pic` (the image in `media/{file}`), at `off` in its group (or 0, 0).
-    fn pic(&mut self, w: &mut W, o: &InlineObject, file: &str, off: (f32, f32), rels: &mut PartRels) {
+    /// A picture's `pic:pic` (the image in `media/{file}`), at `off` in its group (or 0, 0). Its own `pic:cNvPr` name is the
+    /// picture's file name, as Word writes it, when the drawing's `wp:docPr` carries the picture's name (`member` false); a group
+    /// member has no `wp:docPr`, so its name is its own. (It took the docPr's name once read back: "image1.png" became
+    /// "Picture 1" on the second save, so a saved file was not what it read.)
+    fn pic(&mut self, w: &mut W, o: &InlineObject, file: &str, off: (f32, f32), rels: &mut PartRels, member: bool) {
         let InlineObject::Image { media, w: iw, h: ih, alt, crop, float, stroke, stroke_width, .. } = o else { return };
         let rid = rels.add(rt::IMAGE, &format!("media/{file}"), false);
         self.used_media.insert(media.clone());
         w.open("pic:pic", &[]);
         w.open("pic:nvPicPr", &[]);
-        nv_props(w, "pic:cNvPr", "0", &own_name(float, || file.to_string()), alt, &float.alt, float.hidden);
+        let name = if member { own_name(float, || file.to_string()) } else { file.to_string() };
+        nv_props(w, "pic:cNvPr", "0", &name, alt, &float.alt, float.hidden);
         w.open("pic:cNvPicPr", &[]);
         w.empty("a:picLocks", &[("noChangeAspect", "1"), ("noChangeArrowheads", "1")]);
         w.close("pic:cNvPicPr");
