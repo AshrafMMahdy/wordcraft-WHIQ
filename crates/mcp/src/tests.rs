@@ -583,9 +583,14 @@ fn the_calls_that_only_read_are_declared() {
     let mut s = Server::new(Box::new(Headless::default()));
     let tools = call(&mut s, 1, "tools/list", json!({}));
     let def = |n: &str| tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == n).cloned().unwrap();
-    assert_eq!(def("execute")["_meta"]["whiq/reads_when"], json!({"command": ["document.text", "review.changeReport", "xml.read"]}));
-    assert_eq!(def("batch")["_meta"]["whiq/reads_when"], json!({"commands[].command": ["document.text", "review.changeReport", "xml.read"]}));
+    let rc = json!(crate::whiq::READ_COMMANDS);
+    assert_eq!(def("execute")["_meta"]["whiq/reads_when"], json!({"command": rc, "params.out": [null]}));
+    assert_eq!(def("batch")["_meta"]["whiq/reads_when"], json!({"commands[].command": rc, "commands[].params.out": [null]}));
     assert!(def("save")["_meta"].get("whiq/reads_when").is_none());
+    // (point 162) a find reads; a close reads unless it discards
+    assert!(crate::whiq::READ_COMMANDS.contains(&"edit.find"));
+    assert_eq!(def("close")["_meta"]["whiq/writes_when"], json!(["discard"]));
+    assert!(def("save")["_meta"].get("whiq/writes_when").is_none() && def("execute")["_meta"].get("whiq/writes_when").is_none());
     tool(&mut s, "new", json!({}));
     tool(&mut s, "execute", json!({"command": "text.insert", "params": {"text": "Alpha"}}));
     let v = tool(&mut s, "execute", json!({"command": "document.text", "params": {}}));
@@ -878,4 +883,71 @@ fn a_new_documents_pdf_names_the_user_as_its_author() {
         "the PDF's Author"
     );
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// (point 162) Every command declared as only reading changes neither the document nor its unsaved-changes flag, run on a document
+/// holding text, a table, a comment, a tracked change, a footnote, a header and a bookmark — checked by running each one, not by
+/// its name. Commands that need an argument get one that works on this document.
+#[test]
+fn every_declared_reading_command_leaves_the_document_as_it_was() {
+    use wordcraft_engine::Session;
+    let mut s = Session::new(wordcraft_doc::Document::new());
+    let r = |s: &mut Session, id: &str, v: Value| s.run(id, &v).unwrap_or_else(|e| panic!("{id}: {e}"));
+    r(&mut s, "text.insert", json!({"text": "Alpha beta gamma. Second sentence here.\nAnother paragraph with teh word.", "paragraphs": true}));
+    r(&mut s, "para.bullets", json!({}));
+    r(&mut s, "caret.docEnd", json!({}));
+    r(&mut s, "insert.table", json!({"rows": 2, "cols": 2}));
+    let in_table = s.sel.clone();
+    r(&mut s, "insert.header", json!({"text": "Head"}));
+    r(&mut s, "insert.editHeader", json!({}));
+    let in_header = s.sel.clone();
+    r(&mut s, "insert.closeHeader", json!({}));
+    r(&mut s, "caret.docStart", json!({}));
+    r(&mut s, "insert.field", json!({"instr": "PAGE", "result": "1"}));
+    r(&mut s, "caret.docStart", json!({}));
+    r(&mut s, "select.word", json!({}));
+    r(&mut s, "review.newComment", json!({"text": "a note"}));
+    r(&mut s, "insert.bookmark", json!({"name": "here"}));
+    r(&mut s, "caret.docEnd", json!({}));
+    r(&mut s, "references.footnote", json!({}));
+    r(&mut s, "text.insert", json!({"text": "foot"}));
+    r(&mut s, "caret.docStart", json!({}));
+    r(&mut s, "review.trackChanges", json!({"value": true}));
+    r(&mut s, "text.insert", json!({"text": "Tracked "}));
+    s.dirty = false;
+    let params = |id: &str| -> Value {
+        match id {
+            "edit.find" | "edit.advancedFind" | "edit.findNext" | "edit.findPrevious" => json!({"text": "beta"}),
+            "select.text" => json!({"text": "gamma"}),
+            "select.range" | "select.column" => json!({"anchor": {"block": 0, "off": 0}, "focus": {"block": 0, "off": 3}}),
+            "caret.set" => json!({"pos": {"block": 0, "off": 2}}),
+            "select.dragUnit" => json!({"unit": "word", "start": {"block": 0, "off": 0}, "end": {"block": 0, "off": 2}, "pos": {"block": 0, "off": 2}}),
+            "document.paragraph" => json!({"path": [0]}),
+            "edit.goto" => json!({"bookmark": "here"}),
+            "review.thesaurus" => json!({"word": "big"}),
+            "tools.search" => json!({"query": "find"}),
+            "table.selectAt" => json!({"page": 0, "x": 80.0, "y": 120.0}),
+            _ => json!({}),
+        }
+    };
+    let before = s.doc.clone();
+    let mut ran = 0;
+    let mut failed = Vec::new();
+    for id in crate::whiq::READ_COMMANDS {
+        // the commands that work where the caret is: in the table, in the header
+        if id.starts_with("table.") {
+            s.sel = in_table.clone();
+        } else if id.starts_with("hf.") {
+            s.sel = in_header.clone();
+        }
+        let res = s.run(id, &params(id));
+        if let Err(e) = &res {
+            failed.push(format!("{id}: {e}"));
+        }
+        ran += res.is_ok() as usize;
+        assert!(s.doc == before, "{id} changed the document");
+        assert!(!s.dirty, "{id} marked the document changed");
+    }
+    // most run here (a few need a state this document is not in: an equation being edited, a header open, a mail merge)
+    assert!(ran * 10 >= crate::whiq::READ_COMMANDS.len() * 8, "only {ran} of {} ran: {failed:#?}", crate::whiq::READ_COMMANDS.len());
 }

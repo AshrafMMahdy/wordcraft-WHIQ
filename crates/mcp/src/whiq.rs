@@ -298,6 +298,11 @@ pub fn tool_definitions() -> Value {
             meta["whiq/reads_when"] = rw;
             t["_meta"] = meta;
         }
+        if let Some(ww) = writes_when(&name) {
+            let mut meta = t.get("_meta").cloned().unwrap_or(json!({}));
+            meta["whiq/writes_when"] = ww;
+            t["_meta"] = meta;
+        }
         // (item 29.8) the platform's own tools: the preview pane and the supervisor's memory; not lent to agents
         if PLATFORM_TOOLS.contains(&name.as_str()) {
             let mut meta = t.get("_meta").cloned().unwrap_or(json!({}));
@@ -758,17 +763,46 @@ fn reads_only(id: &str) -> bool {
     READ_COMMANDS.iter().any(|c| c.eq_ignore_ascii_case(id))
 }
 
-/// (item 29.8) The commands that only read: the one the read-only tool it replaced ran (get_text). The engine's own flag
-/// (`mutates: false`) is not this: it is also set on undo, styles.apply, file.saveAs and other commands that change the document
-/// or write a file.
-pub const READ_COMMANDS: &[&str] = &["document.text", "review.changeReport", "xml.read"]; // (item 64: the change list, as the `changes` tool's was)
+/// (item 29.8, point 162) The commands that only read: they change neither the document nor a file — the reads (find, text, counts,
+/// lists, inspections, checks) and the moves of the caret and the selection, as Word's own reading and navigation are. Read in each
+/// command's code, not from the engine's `mutates` flag: that one is also false on undo, styles.apply, file.saveAs, view settings
+/// the document keeps, and other commands that change the document or write a file. `document.markdown` reads only without `out`
+/// (the `params.out` rule below).
+pub const READ_COMMANDS: &[&str] = &[
+    // reads
+    "document.text", "document.inspect", "document.paragraph", "document.selection", "document.layout", "document.pageCount",
+    "document.preview", "document.markdown", "review.changeReport", "xml.read", "edit.find", "edit.findNext", "edit.findPrevious",
+    "edit.advancedFind", "edit.undoHistory", "edit.clipboardItems", "format.state", "styles.list", "styles.inspect", "list.get",
+    "font.list", "equation.get", "layout.section", "review.wordCount", "review.issues", "review.suggestions", "review.thesaurus",
+    "review.spelling", "file.info", "file.compatibility", "file.accessibility", "view.state", "outline.state", "link.targets",
+    "fields.selected", "mailings.checkErrors", "readAloud.status", "developer.control", "design.themes", "tools.search",
+    // moves of the caret and the selection
+    "caret.left", "caret.right", "caret.up", "caret.down", "caret.wordLeft", "caret.wordRight", "caret.home", "caret.end",
+    "caret.paraUp", "caret.paraDown", "caret.docStart", "caret.docEnd", "caret.pageUp", "caret.pageDown", "caret.set",
+    "caret.pastCitation", "select.all", "select.range", "select.word", "select.sentence", "select.paragraph", "select.dragUnit",
+    "select.line", "select.text", "select.collapse", "select.column", "select.similar", "select.extend", "select.addObject",
+    "select.objects", "edit.goto", "edit.goBack", "edit.copy", "table.selectTable", "table.selectRow", "table.selectColumn",
+    "table.selectCell", "table.selectAt", "outline.selectSubtree", "review.nextComment", "review.previousComment",
+    "review.nextChange", "review.previousChange", "references.nextFootnote", "fields.next", "fields.previous", "hf.next",
+    "hf.previous",
+];
 
 /// (item 29.8) `_meta["whiq/reads_when"]`: the values of an argument with which a call only reads (every value at the path one of
 /// them; `null`: the argument left out). The platform lets a planning chat and its read-only advisor make such a call.
 fn reads_when(name: &str) -> Option<Value> {
     match name {
-        "execute" => Some(json!({"command": READ_COMMANDS})),
-        "batch" => Some(json!({"commands[].command": READ_COMMANDS})),
+        "execute" => Some(json!({"command": READ_COMMANDS, "params.out": [null]})),
+        "batch" => Some(json!({"commands[].command": READ_COMMANDS, "commands[].params.out": [null]})),
+        _ => None,
+    }
+}
+
+/// (point 162) `_meta["whiq/writes_when"]`: the arguments that, set, make a call of a tool that otherwise only reads change something.
+/// A close without `discard` loses nothing (a document with unsaved changes is refused, or its work kept in a recovered file), as
+/// closing a document in Word that was only read; `discard: true` drops the unsaved changes.
+fn writes_when(name: &str) -> Option<Value> {
+    match name {
+        "close" => Some(json!(["discard"])),
         _ => None,
     }
 }
@@ -1354,7 +1388,8 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, a: &Value, limits: &Limits) ->
     let max = crate::answer_cap::MAX_ANSWER_CHARS;
     // (item 29.8) a call that only reads pages a long answer by size, as the read tools the commands replaced did (get_text,
     // list_changes, find_anchor): a command that changes nothing
-    let read_only = pages_by_size(&name) || (name == "execute" && args.get("command").and_then(Value::as_str).is_some_and(reads_only));
+    let read_only = pages_by_size(&name)
+        || (name == "execute" && args.get("command").and_then(Value::as_str).is_some_and(reads_only) && args.pointer("/params/out").is_none_or(Value::is_null));
     let from = if read_only { args.get("continue_from").and_then(Value::as_u64).unwrap_or(0) as usize } else { 0 };
     let dir = wordcraft_engine::file_access::current().and_then(|r| r.write_root().map(Path::to_path_buf));
     match out {
