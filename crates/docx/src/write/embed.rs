@@ -29,6 +29,13 @@ const STORY_PART: &str = "word/document.xml";
 pub(crate) struct EmbedWriter<'d> {
     manifest: EmbeddedManifest,
     passthrough: &'d BTreeMap<String, Arc<Vec<u8>>>,
+    /// The document's pictures and media, for a kept part that is the same file as one of them.
+    media: &'d wordcraft_doc::media::MediaMap,
+    /// Media part names (lower case) → their media key.
+    media_names: HashMap<String, String>,
+    /// Media part names (lower case) a kept part wrote under the media file's own name: the media
+    /// writer does not write them again.
+    pub shared: HashSet<String>,
     /// Part names in use (lower case): this writer's own, and parts written so far.
     taken: HashSet<String>,
     /// Next suffix to try when renaming a part.
@@ -79,6 +86,9 @@ impl<'d> EmbedWriter<'d> {
         EmbedWriter {
             manifest,
             passthrough: &doc.passthrough,
+            media: &doc.media,
+            media_names: HashMap::new(),
+            shared: HashSet::new(),
             taken,
             next: HashMap::new(),
             first: HashMap::new(),
@@ -96,10 +106,12 @@ impl<'d> EmbedWriter<'d> {
         }
     }
 
-    /// Reserve the names of the media files this writer writes.
-    pub fn reserve_media<'a>(&mut self, files: impl Iterator<Item = &'a String>) {
-        for f in files {
-            self.taken.insert(format!("word/media/{f}").to_ascii_lowercase());
+    /// Reserve the names of the media files this writer writes (media key, file name).
+    pub fn reserve_media<'a>(&mut self, files: impl Iterator<Item = (&'a String, &'a String)>) {
+        for (key, f) in files {
+            let lower = format!("word/media/{f}").to_ascii_lowercase();
+            self.taken.insert(lower.clone());
+            self.media_names.insert(lower, key.clone());
         }
     }
 
@@ -115,9 +127,22 @@ impl<'d> EmbedWriter<'d> {
     fn alloc(&mut self, orig: &str) -> String {
         // Suffixes cannot escape reserved directories or a .rels extension. Such a kept
         // part needs a different base name, otherwise every candidate would be reserved.
+        let orig_in = orig;
         let orig = if Self::reserved(&orig.to_ascii_lowercase()) { "word/embeddings/part.xml" } else { orig };
         let lower = orig.to_ascii_lowercase();
-        if !Self::reserved(&lower) && self.taken.insert(lower) {
+        if !Self::reserved(&lower) && self.taken.insert(lower.clone()) {
+            return orig.to_string();
+        }
+        // The same file as one of the document's pictures (an OLE object's preview, which the
+        // document also holds as its picture): one part under its own name, so that saving the
+        // saved file again names it the same
+        if orig == orig_in
+            && !self.shared.contains(&lower)
+            && let Some(key) = self.media_names.get(&lower)
+            && let (Some(kept), Some(media)) = (self.passthrough.get(orig), self.media.get(key))
+            && **kept == *media
+        {
+            self.shared.insert(lower);
             return orig.to_string();
         }
         let file_at = orig.rfind('/').map_or(0, |i| i + 1);

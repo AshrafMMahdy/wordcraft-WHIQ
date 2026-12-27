@@ -31,7 +31,7 @@ pub use crypt::{
 };
 pub use flat::{XmlKind, sniff_xml, write as write_flat};
 pub use fonts::embedded_fonts;
-pub use package::ReadSeek;
+pub use package::{ReadSeek, adopt_embedded};
 pub use read::{read, read_reader};
 
 /// Ledger point 128 (b): the fill and outline (colour, weight in points) a shape's kept style references (`wps:style`, as

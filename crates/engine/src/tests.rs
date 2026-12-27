@@ -7726,3 +7726,98 @@ fn xml_write_review_cases_content_controls_several_blocks_fields_and_protection(
         }
     }
 }
+
+fn ole_docx() -> Vec<u8> {
+    use std::io::Write;
+    const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let doc = format!(
+        r##"<w:document xmlns:w="{W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><w:body><w:p><w:r><w:t>Before</w:t></w:r></w:p><w:p><w:r><w:object w:dxaOrig="1440" w:dyaOrig="1440"><v:shape id="_x0000_i1025" type="#_x0000_t75" style="width:72pt;height:72pt" o:ole=""><v:imagedata r:id="rId4" o:title=""/></v:shape><o:OLEObject Type="Embed" ProgID="Package" ShapeID="_x0000_i1025" DrawAspect="Icon" ObjectID="_1700000001" r:id="rId5"/></w:object></w:r></w:p></w:body></w:document>"##
+    );
+    let ct = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="emf" ContentType="image/x-emf"/><Default Extension="bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
+    let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
+    let drels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.emf"/><Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/oleObject1.bin"/></Relationships>"#;
+    let mut emf = vec![1u8, 0, 0, 0, 108, 0, 0, 0];
+    emf.extend([0u8; 32]);
+    emf.extend(b" EMF");
+    emf.extend([0u8; 64]);
+    let mut ole = vec![0xd0u8, 0xcf, 0x11, 0xe0];
+    ole.extend([0u8; 508]);
+    let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, bytes) in [
+        ("[Content_Types].xml", ct.as_bytes().to_vec()),
+        ("_rels/.rels", rels.as_bytes().to_vec()),
+        ("word/document.xml", doc.into_bytes()),
+        ("word/_rels/document.xml.rels", drels.as_bytes().to_vec()),
+        ("word/media/image1.emf", emf),
+        ("word/embeddings/oleObject1.bin", ole),
+    ] {
+        zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zw.write_all(&bytes).unwrap();
+    }
+    zw.finish().unwrap().into_inner()
+}
+
+
+/// WHIQ (point 158): a Word-made document holding an OLE object takes an XML write: its paragraphs, the object's own
+/// paragraph and the settings, written back unchanged.
+#[test]
+fn xml_write_on_a_document_holding_an_ole_object() {
+    use serde_json::json;
+    let mut s = Session::new(wordcraft_docx::read(&ole_docx()).unwrap());
+    for b in [0, 1] {
+        let t = s.run("xml.read", &json!({"targets": [{"block": b}]})).unwrap()["targets"][0].clone();
+        let r = s.run("xml.write", &json!({"targets": [{"block": b, "revision": t["revision"], "xml": t["xml"]}]}));
+        assert!(r.is_ok(), "block {b}: {r:?}");
+    }
+    let t = s.run("xml.read", &json!({"targets": [{"block": 0}]})).unwrap()["targets"][0].clone();
+    let glow = t["xml"].as_str().unwrap().replace("<w:t>", r#"<w:rPr><w14:glow xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" w14:rad="63500"><w14:srgbClr w14:val="FFC000"/></w14:glow></w:rPr><w:t>"#);
+    let r = s.run("xml.write", &json!({"targets": [{"block": 0, "revision": t["revision"], "xml": glow}]}));
+    assert!(r.is_ok(), "{r:?}");
+}
+
+/// WHIQ (point 160): pictures a Markdown file links, brought in with Insert › Text from File, are saved with the
+/// document (they were shown and listed, but the save wrote neither their drawings nor their media parts).
+#[test]
+fn text_from_file_brings_the_files_pictures_into_the_saved_document() {
+    let dir = std::env::temp_dir().join(format!("wordcraft-text-from-file-pictures-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("site-photo.png"), tiny_png()).unwrap();
+    std::fs::write(dir.join("probe.md"), "# Site\n\n![one](site-photo.png)\n\nText between.\n\n![two](site-photo.png)\n").unwrap();
+    let mut s = s();
+    run(&mut s, "document.setText", json!({"text": "Before"}));
+    run(&mut s, "caret.docEnd", json!({}));
+    run(&mut s, "insert.textFromFile", json!({"path": dir.join("probe.md").to_str().unwrap()}));
+    let bytes = crate::io::save_bytes("out.docx", &s.doc).unwrap();
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let media: Vec<String> = z.file_names().filter(|n| n.starts_with("word/media/")).map(str::to_string).collect();
+    assert_eq!(media.len(), 1, "one picture file, used twice: {media:?}");
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    assert_eq!(xml.matches("<w:drawing>").count(), 2, "both pictures drawn: {xml}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// WHIQ (point 160, its sibling): an embedded object in a document brought in with Insert › Text from File is saved
+/// with its parts.
+#[test]
+fn text_from_file_brings_an_embedded_object_with_its_parts() {
+    let dir = std::env::temp_dir().join(format!("wordcraft-text-from-file-ole-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ole.docx"), ole_docx()).unwrap();
+    let mut s = s();
+    run(&mut s, "document.setText", json!({"text": "Before"}));
+    run(&mut s, "caret.docEnd", json!({}));
+    run(&mut s, "insert.textFromFile", json!({"path": dir.join("ole.docx").to_str().unwrap()}));
+    let bytes = crate::io::save_bytes("out.docx", &s.doc).unwrap();
+    let z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let names: Vec<String> = z.file_names().map(str::to_string).collect();
+    assert!(names.iter().any(|n| n.starts_with("word/embeddings/")), "the object's data: {names:?}");
+    // the same file again, into a document that holds its object already: the same parts, shared (the same bytes)
+    run(&mut s, "insert.textFromFile", json!({"path": dir.join("ole.docx").to_str().unwrap()}));
+    let bytes = crate::io::save_bytes("out.docx", &s.doc).unwrap();
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    assert_eq!(xml.matches("<o:OLEObject").count(), 2, "both objects saved as objects");
+    let _ = std::fs::remove_dir_all(&dir);
+}

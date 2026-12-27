@@ -228,7 +228,7 @@ fn write_parts_ex(doc: &Document, flavor: Flavor, mut deferred: Option<&mut BTre
         revision_attrs: crate::keep::revision_attrs(doc),
     };
     wr.assign_media();
-    wr.embeds.reserve_media(wr.media_files.values());
+    wr.embeds.reserve_media(wr.media_files.iter());
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
     let mut overrides: Vec<(String, String)> = Vec::new();
     let mut rels = PartRels::default();
@@ -474,6 +474,12 @@ fn write_parts_ex(doc: &Document, flavor: Flavor, mut deferred: Option<&mut BTre
     let mut media_types: BTreeMap<String, &str> = BTreeMap::new();
     for (key, file) in &wr.media_files {
         if !wr.used_media.contains(key) {
+            continue;
+        }
+        // written already, as the same file kept with an object (an OLE object's preview)
+        if wr.embeds.shared.contains(&format!("word/media/{file}").to_ascii_lowercase()) {
+            let ext = file.rsplit('.').next().unwrap_or("bin").to_ascii_lowercase();
+            media_types.insert(ext, content_type_for(file));
             continue;
         }
         if doc.media.contains_key(key) {

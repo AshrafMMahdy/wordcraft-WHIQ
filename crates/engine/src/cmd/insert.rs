@@ -142,8 +142,9 @@ pub fn specs() -> Vec<CommandSpec> {
                 )));
             }
             let doc = crate::io::open_path(std::path::Path::new(path)).map_err(CmdError::Failed)?;
-            let mut frag = doc.body_fragment();
-            super::paste::unlink_sections(&mut frag.blocks);
+            // the file's pictures, lists and styles come with its text, as Word's Insert › Text from File brings them
+            // (its paragraphs alone left their pictures pointing at the file's own store: shown, but not saved)
+            let frag = super::paste::adopt(s, doc, false);
             let at = delete_selection(s)?;
             let end = s.doc.insert_fragment(&at, &frag)?;
             s.sel = Selection::caret(end);

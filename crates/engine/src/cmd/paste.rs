@@ -143,9 +143,9 @@ fn paste_special(s: &mut Session, v: &Value) -> CmdResult {
         "html" => {
             let mut doc = wordcraft_formats::html::import(html_fragment(&src));
             crate::io::fit_automatic_tables(&mut doc, Some(super::page::sect(s).text_width()));
-            adopt(s, doc)
+            adopt(s, doc, true)
         }
-        _ => adopt(s, wordcraft_formats::rtf::import(src.as_bytes()).map_err(|e| CmdError::Failed(format!("bad RTF: {e}")))?),
+        _ => adopt(s, wordcraft_formats::rtf::import(src.as_bytes()).map_err(|e| CmdError::Failed(format!("bad RTF: {e}")))?, true),
     };
     insert(s, frag)?;
     let mut r = sel_result(s)?;
@@ -215,7 +215,7 @@ pub fn rich_fragment(s: &mut Session, v: &Value) -> Option<Fragment> {
             doc
         }
     };
-    Some(adopt(s, doc))
+    Some(adopt(s, doc, true))
 }
 
 /// What Paste inserts: WordCraft's own copy while the system clipboard still holds it, else
@@ -410,14 +410,61 @@ pub(crate) fn unlink_sections(blocks: &mut [Block]) {
     }
 }
 
+/// An object's references renamed to ours (a picture's media key, a group's members, a drawing's pictures, the parts a
+/// kept object — a chart, a diagram, an OLE object — refers to).
+fn remap_media(o: &mut wordcraft_doc::InlineObject, media: &BTreeMap<String, String>, parts: &BTreeMap<String, String>) {
+    use wordcraft_doc::InlineObject;
+    let refs = |rs: &mut Vec<wordcraft_doc::graphic::EmbeddedRef>| {
+        for r in rs.iter_mut().filter(|r| !r.external) {
+            if let Some(t) = parts.get(&r.target) {
+                r.target = t.clone();
+            }
+        }
+    };
+    match o {
+        InlineObject::Image { media: key, ole, .. } => {
+            if let Some(k) = media.get(key.as_str()) {
+                *key = k.clone();
+            }
+            if let Some(e) = ole.as_mut() {
+                refs(&mut Arc::make_mut(e).refs);
+            }
+        }
+        InlineObject::Group { children, .. } => {
+            for c in children {
+                remap_media(&mut c.obj, media, parts);
+            }
+        }
+        InlineObject::Graphic { graphic, .. } => {
+            let g = Arc::make_mut(graphic);
+            for i in &mut g.items {
+                if let wordcraft_doc::graphic::GraphicItem::Image { media: m, .. } = i
+                    && let Some(k) = media.get(m.as_str())
+                {
+                    *m = k.clone();
+                }
+            }
+            if let Some(e) = g.source.as_mut() {
+                refs(&mut Arc::make_mut(e).refs);
+            }
+        }
+        InlineObject::Opaque { refs: rs, .. } => refs(rs),
+        _ => {}
+    }
+}
+
 /// Turn an imported document into a fragment of the session's document: bring over the media,
 /// lists and styles it refers to (renumbered so they can't collide with ours).
-fn adopt(s: &mut Session, src: Document) -> Fragment {
+/// `fit`: pictures wider than our text fit it, as pasted pictures do (Insert › Text from File keeps the file's sizes, as
+/// Word does).
+pub(crate) fn adopt(s: &mut Session, src: Document, fit: bool) -> Fragment {
     let mut media = BTreeMap::new();
     for (key, data) in &src.media {
         let ext = key.rsplit_once('.').map(|(_, e)| e).unwrap_or("png");
         media.insert(key.clone(), s.doc.add_media(data.to_vec(), ext));
     }
+    // the parts its kept objects (charts, diagrams, OLE objects) need, or they would be saved without them
+    let parts_map = wordcraft_docx::adopt_embedded(&mut s.doc, &src);
     let next_abs = s.doc.numbering.abstracts.iter().map(|a| a.id.saturating_add(1)).max().unwrap_or(0);
     let mut abs_map = BTreeMap::new();
     for (i, a) in src.numbering.abstracts.iter().enumerate() {
@@ -448,9 +495,11 @@ fn adopt(s: &mut Session, src: Document) -> Fragment {
     };
     let mut blocks: Vec<Block> = src.body.iter().map(|b| (**b).clone()).collect();
     // Pasted pictures fit our text width, like Insert › Pictures (layout keeps their size).
-    let max_w = crate::io::text_width(&s.doc);
-    for b in &mut blocks {
-        crate::io::fit_block_pictures(b, max_w);
+    if fit {
+        let max_w = crate::io::text_width(&s.doc);
+        for b in &mut blocks {
+            crate::io::fit_block_pictures(b, max_w);
+        }
     }
     for b in &mut blocks {
         each_para(b, 0, &mut |p| {
@@ -475,11 +524,7 @@ fn adopt(s: &mut Session, src: Document) -> Fragment {
                 _ => p.props.num_change = None,
             }
             for o in &mut p.objects {
-                if let wordcraft_doc::InlineObject::Image { media: key, .. } = o
-                    && let Some(k) = media.get(key.as_str())
-                {
-                    *key = k.clone();
-                }
+                remap_media(o, &media, &parts_map);
             }
         });
     }
@@ -488,6 +533,21 @@ fn adopt(s: &mut Session, src: Document) -> Fragment {
     }
     unlink_sections(&mut blocks);
     // Text box stories the imported shapes show; pasting gives each a new story of its own.
-    let parts = src.parts.into_iter().filter(|(_, p)| p.kind == wordcraft_doc::PartKind::TextBox).collect();
+    // (their pictures renamed to ours, as the body's)
+    let parts = src
+        .parts
+        .into_iter()
+        .filter(|(_, p)| p.kind == wordcraft_doc::PartKind::TextBox)
+        .map(|(id, mut part)| {
+            for b in part.blocks.iter_mut() {
+                each_para(Arc::make_mut(b), 0, &mut |p| {
+                    for o in &mut p.objects {
+                        remap_media(o, &media, &parts_map);
+                    }
+                });
+            }
+            (id, part)
+        })
+        .collect();
     Fragment { blocks, parts }
 }

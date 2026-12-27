@@ -705,3 +705,47 @@ mod tests {
         wordcraft_doc::media::set_memory_share(0);
     }
 }
+
+/// WHIQ (point 160): the parts `src`'s kept objects (charts, diagrams, OLE objects) refer to, carried into `dst` when its
+/// content comes into `dst` (Insert › Text from File, a document pasted): each part under its own name when that is free
+/// in `dst` or holds the same bytes there, else under a free name. Answers `src`'s part names → `dst`'s, for the objects'
+/// references.
+pub fn adopt_embedded(dst: &mut wordcraft_doc::Document, src: &wordcraft_doc::Document) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    let Some(sm) = src.passthrough.get(EMBEDDED_PARTS).map(|m| EmbeddedManifest::parse(m)) else { return map };
+    let mut dm = dst.passthrough.get(EMBEDDED_PARTS).map(|m| EmbeddedManifest::parse(m)).unwrap_or_default();
+    let taken = |name: &str, dst: &wordcraft_doc::Document, dm: &EmbeddedManifest| {
+        let lower = name.to_ascii_lowercase();
+        dst.passthrough.keys().any(|k| k.to_ascii_lowercase() == lower) || dm.parts.keys().any(|k| k.to_ascii_lowercase() == lower)
+    };
+    for name in sm.parts.keys() {
+        let Some(bytes) = src.passthrough.get(name) else { continue };
+        let same = dst.passthrough.get(name).is_some_and(|b| b == bytes);
+        let new = if same || !taken(name, dst, &dm) {
+            name.clone()
+        } else {
+            let file_at = name.rfind('/').map_or(0, |i| i + 1);
+            let (stem, ext) = match name.rfind('.').filter(|i| *i > file_at) {
+                Some(i) => (&name[..i], &name[i..]),
+                None => (name.as_str(), ""),
+            };
+            (2u64..).map(|n| format!("{stem}_{n}{ext}")).find(|c| !taken(c, dst, &dm)).unwrap_or_else(|| name.clone())
+        };
+        map.insert(name.clone(), new);
+    }
+    for (name, part) in &sm.parts {
+        let (Some(new), Some(bytes)) = (map.get(name), src.passthrough.get(name)) else { continue };
+        if dm.parts.contains_key(new) {
+            continue;
+        }
+        let rels = part
+            .rels
+            .iter()
+            .map(|r| Rel { target: if r.external { r.target.clone() } else { map.get(&r.target).cloned().unwrap_or_else(|| r.target.clone()) }, ..r.clone() })
+            .collect();
+        dm.parts.insert(new.clone(), EmbeddedPart { content_type: part.content_type.clone(), rels });
+        dst.passthrough.insert(new.clone(), bytes.clone());
+    }
+    dst.passthrough.insert(EMBEDDED_PARTS.to_string(), std::sync::Arc::new(dm.to_bytes()));
+    map
+}
